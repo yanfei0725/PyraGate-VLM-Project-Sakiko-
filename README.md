@@ -80,11 +80,11 @@ Paths for data / checkpoints / teacher weights are supplied at runtime via CLI a
 - **注意力后端**：`attn_backend="flash2"` 默认。安装社区 Triton 后端 wheel（`flash_attn 2.8.4 win-rocm` + `amd_aiter`，纯 Triton kernel 无需 MSVC）后自动走 `fa2_package`；未安装时降级 torch SDPA FLASH（2048 序列实测 3.45× vs math）；CPU/fp32 明确降级 math，不伪装。
 - **torch.compile**：本平台实测首次编译 89–210s 且编译后慢 2.4–5.6×（inductor 不支持 complex 算子），不建议启用。
 - **显存**：bf16 全参 + 梯度检查点 + Adafactor；`mem_frac` 熔断默认 0.93、硬上限 0.95；周期重启清 HIP 碎片；存档串行化避免多线程同时驻留大 state_dict 的内存尖峰。
-- **构建 4B 模型**：避免 `with torch.device('cuda')`（本机 ROCm 会 0xC0000005），用 `build_model(...).to(device).to(dtype)`。
+- **构建大模型（3–4B 级）**：避免 `with torch.device('cuda')`（本机 ROCm 会 0xC0000005），用 `build_model(...).to(device).to(dtype)`。
 
 - Backend: on RDNA3 + Windows ROCm the Triton backend is 1.8-2.3x faster than SDPA on mid/long sequences; default is fine.
 - `torch.compile`: first compile 89-210s and compiled run 2.4-5.6x slower on this platform (inductor lacks complex operators); not recommended.
-- Training memory: bf16 full parameters (weights + grads ~14.3GB @4.0B) + gradient checkpointing + Adafactor; `mem_frac` circuit breaker defaults to 0.93, hard cap 0.95; periodic clean restart (exit 43) clears fragmentation; checkpoint saving is serialized to avoid multi-thread state_dict memory spikes.
+- Training memory: bf16 full parameters (weights + grads ~14.3GB @4.0B, v2.0 measurement) + gradient checkpointing + Adafactor; `mem_frac` circuit breaker defaults to 0.93, hard cap 0.95; periodic clean restart (exit 43) clears fragmentation; checkpoint saving is serialized to avoid multi-thread state_dict memory spikes.
 
 **CPU 测试**：11 个测试文件、92 项测试通过；边界校验器 `n_unwired=0`、无 WARN/BREAK、`ARCH_BOUNDARY_OK`；侧车冒烟 16/16 回读成功。覆盖：
 
@@ -94,7 +94,7 @@ Paths for data / checkpoints / teacher weights are supplied at runtime via CLI a
 - 五模块接线契约（生产消费者计数、null 契约、侧车路径校验）
 - 参数量硬断言（meta device）
 
-**GPU 实测**（RX 7900 XT，ROCm 7.2.1）：4.0B 级 bf16 真前向、Triton kernel 前反向数值对齐、FA2（Triton 后端）五组配置数值对齐均通过。
+**GPU 实测**（RX 7900 XT，ROCm 7.2.1，均在 **v2.0 时期 4.0B 模型**上完成）：bf16 真前向、Triton kernel 前反向数值对齐、FA2（Triton 后端）五组配置数值对齐均通过。**v3.0 的 3.653B 结构尚未在 GPU 上重跑**，见下方诚实边界。
 
 ## 诚实边界
 
@@ -117,4 +117,22 @@ Paths for data / checkpoints / teacher weights are supplied at runtime via CLI a
 
 ## License
 
-[BSL 1.1](LICENSE) (Business Source License): source is viewable, modifiable and redistributable; research and non-production use is open.
+[**BUSL-1.1**](LICENSE)（Business Source License 1.1）：源码可见、可修改、可再分发；研究、教学、评估等非生产用途开放。生产/商业使用需等 Change Date（2030-01-01）后按 GPL-3.0-or-later 使用，或向 Licensor 单独取得授权。
+
+> SPDX 标识为 `BUSL-1.1`。注意不要简写成 `BSL-1.1`——SPDX 无此标识，而 `BSL-1.0` 是 Boost Software License，与本源码可用许可无关。
+
+## Citation
+
+若在研究中引用本工作，请使用仓库根目录的 [`CITATION.cff`](CITATION.cff)；GitHub 仓库页右侧 **"Cite this repository"** 可直接导出 BibTeX / APA。
+
+```bibtex
+@software{pyragate_vlm_sakiko_v3,
+  title   = {PyraGate-VLM (Project Sakiko): a 3.653B SDS single-dual-single
+             3D DiT backbone for video flow matching},
+  author  = {{yanfei0725}},
+  year    = {2026},
+  version = {3.0},
+  license = {BUSL-1.1},
+  url     = {https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-}
+}
+```

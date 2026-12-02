@@ -1,16 +1,41 @@
 cff-version: 1.2.0
-title: "PyraGate-VLM (Project Sakiko): a 4.0B 3D U-ViT video-generation backbone"
 message: >-
   If you use this software, please cite it using the metadata from this file.
+title: >-
+  PyraGate-VLM (Project Sakiko): a 3.653B SDS single-dual-single 3D DiT
+  backbone for video flow matching
 type: software
+version: "3.0"
+date-released: "2026-12-02"
+license: BUSL-1.1
 authors:
   - alias: yanfei0725
 repository-code: "https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-"
-license: BSL-1.1
-date-released: "2026-11-22"
+url: "https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v3.0"
+keywords:
+  - video generation
+  - diffusion transformer
+  - flow matching
+  - diffusion models
+  - 3D attention
+  - world model
+  - PyTorch
+  - ROCm
 abstract: >-
-  A pure-PyTorch 3D U-ViT backbone (Udit, 4.0B parameters) for video
-  flow-matching generation: teacher-style AdaLN conditioning, 2+1D
-  spatial-temporal attention with optional GSA gating, Dual-Act SwiGLU,
-  global conditional-space MoE experts, real-form 3D RoPE, and a distilled
-  training pipeline (CFG-A teacher targets, Adafactor, staged freezing).
+  A pure-PyTorch 3.653B backbone for video flow-matching generation built on an
+  SDS (single-dual-single) topology: 8 shared stem layers (dim 3072), a
+  12-layer asymmetric dual-chain core, and 8 shared tail layers. The dual core
+  pairs an S strand (Structure, dim 1536, joint attention) with an R strand
+  (Rendering, dim 2304, spatial attention), exchanging information through a
+  rank-256 low-rank cross-strand path coupled every two layers. Feature
+  extraction uses teacher-style AdaLN conditioning and an HG-ConvGLU-S FFN
+  (spatial depthwise convolution plus a GLU gate), with an additional
+  zero-initialized temporal operator on the R strand. Output heads are fully
+  gated and start as exact identities. Geometry is held in a single world-state
+  encoding and exposed read-only through a parameter-free view, so plan
+  conditioning, dual-prior task dispatch, partial sidecars, and ASP compilation
+  all consume one state rather than duplicating it. Every optional module is
+  off by default. Structural and numerical behaviour is covered by 92 CPU
+  checks; GPU forward, sampling quality, and end-to-end convergence are not
+  claimed. Licensed under the Business Source License 1.1, converting to
+  GPL-3.0-or-later on 2030-01-01.

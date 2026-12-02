@@ -83,13 +83,13 @@ CI runs the same suite on every push (see `.github/workflows/selftest.yml`).
 - **Attention backend**: default `flash2`. With community Triton-backend wheels (`flash_attn 2.8.4 win-rocm` + `amd_aiter`) it resolves to the Triton FA2 implementation — on RDNA3 mid/long sequences it measured 1.8–2.3× faster than SDPA; without the package it falls back to torch SDPA FLASH (3.45× vs math); CPU/fp32 degrades to math explicitly.
 - **torch.compile**: measured harmful on this platform (first compile 89–210s, then 2.4–5.6× slower — inductor lacks complex-op support); not recommended.
 - **Training memory**: bf16 full-parameter + activation checkpointing + Adafactor; `mem_frac` fuse default 0.93, hard-capped 0.95; periodic clean restart clears HIP fragmentation; checkpoint saving is serialized to avoid multi-threaded state_dict RAM spikes.
-- **Building a 4B model**: avoid `with torch.device('cuda')` (segfaults on this ROCm setup); use `build_model(...).to(device).to(dtype)`.
+- **Building a large model (3–4B class)**: avoid `with torch.device('cuda')` (segfaults on this ROCm setup); use `build_model(...).to(device).to(dtype)`.
 
 ## Verification status
 
 - **CPU tests: 11 test files / 92 checks passing** — gate=0 bitwise identity regressions (`torch.equal`), real-vs-complex RoPE equivalence (≤1 ULP), checkpoint forward/backward equivalence, zero-gate identities, five-module wiring contracts, meta-device parameter hard assertion.
 - **Boundary contract**: `arch_boundaries.py` reports `n_unwired=0`, no WARN/BREAK, `ARCH_BOUNDARY_OK`; sidecar smoke 16/16 read-back.
-- **GPU verified (RX 7900 XT)**: 4.0B-class bf16 forward with finite outputs; Triton kernel forward/backward parity; Triton-backend FA2 parity across 5 configurations.
+- **GPU verified (RX 7900 XT), on the v2.0 4.0B model**: bf16 forward with finite outputs; Triton kernel forward/backward parity; Triton-backend FA2 parity across 5 configurations. **The v3.0 3.653B topology has not been re-run on GPU** — see the honest boundaries below.
 
 ## Honest boundaries
 
@@ -102,4 +102,8 @@ CI runs the same suite on every push (see `.github/workflows/selftest.yml`).
 
 ## License
 
-[BSL 1.1](../LICENSE): source-available, copy/modify/redistribute allowed, non-production use permitted; converts to GPL-3.0 on 2030-01-01.
+[**BUSL-1.1**](../LICENSE) (Business Source License 1.1): source-available, copy/modify/redistribute allowed, non-production use permitted; converts to GPL-3.0-or-later on 2030-01-01. The SPDX identifier is `BUSL-1.1` — not `BSL-1.1`, which does not exist in SPDX (`BSL-1.0` is the unrelated Boost Software License).
+
+## Citation
+
+If you use this work in research, cite it via [`CITATION.cff`](../CITATION.cff); GitHub's **"Cite this repository"** button exports BibTeX or APA directly.

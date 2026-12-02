@@ -1,10 +1,23 @@
 Business Source License 1.1
 
-Licensor: PyraGate-VLM Authors
-Licensed Work: PyraGate-VLM (3D U-ViT video generation backbone, training tooling, and documentation)
-Additional Use Grant: You may make use of the Licensed Work for research, education, evaluation, and other non-production purposes. Production use is permitted only after the Change Date or under a separate license from the Licensor.
-Change Date: 2030-01-01
-Change License: GNU General Public License v3.0 or later
+Parameters
+
+Licensor:             PyraGate-VLM Authors
+
+Licensed Work:        PyraGate-VLM (Project Sakiko) — SDS single-dual-single
+                      3D DiT video flow-matching backbone (v3.0, 3.653B),
+                      training tooling, and documentation.
+                      The Licensed Work is (c) 2026 PyraGate-VLM Authors.
+
+Additional Use Grant: You may make use of the Licensed Work for research,
+                      education, evaluation, and other non-production
+                      purposes. Production use is permitted only after the
+                      Change Date or under a separate license from the
+                      Licensor.
+
+Change Date:          2030-01-01
+
+Change License:       GNU General Public License v3.0 or later
 
 Terms
 

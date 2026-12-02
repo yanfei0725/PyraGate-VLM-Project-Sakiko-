@@ -60,6 +60,12 @@ All notable changes to PyraGate-VLM are documented here.
 ### Path handling
 - All local absolute paths (VAE / teacher / text encoder / ComfyUI root / venv python) replaced with `PYRAGATE_*` environment variables and relative defaults.
 
+### License & citation
+- `LICENSE` restored to the canonical BUSL-1.1 parameter block (adds the `Parameters` header; `Licensed Work` re-scoped from the v2.0 "3D U-ViT" wording to the v3.0 SDS 3.653B backbone).
+- SPDX identifier corrected from the non-existent `BSL-1.1` to `BUSL-1.1`. Note that `BSL-1.0` is the unrelated Boost Software License, so the old shorthand was actively misleading.
+- `CITATION.cff` rewritten for v3.0: SDS title and abstract, `version: "3.0"`, `date-released: "2026-12-02"`, `license: BUSL-1.1`, keywords, release URL. Validated against the official CFF 1.2.0 schema with 0 errors.
+- `README.md` and `docs/README_EN.md` gained an explicit Citation section with a BibTeX block; GPU-forward claims re-attributed to the v2.0 4.0B model instead of reading as v3.0 results.
+
 ## [2.0] - 2026-11-22
 
 ### Backbone (uvit3d.py)

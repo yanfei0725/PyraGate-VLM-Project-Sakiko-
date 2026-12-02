@@ -1,6 +1,6 @@
 # 模型卡 · PyraGate-VLM（Sakiko 3.653B SDS 主干）
 
-> Model card — 中文为主，关键术语附英文。最后更新：2026-12-02 · 版本 v3.0 · License: BSL 1.1
+> Model card — 中文为主，关键术语附英文。最后更新：2026-12-02 · 版本 v3.0 · License: BUSL-1.1
 
 ## 1. 模型概述
 
@@ -17,7 +17,7 @@
 | MoE（可选） | 全局条件空间三专家，Top1 硬路由 + α 门控加法注入，α=0 严格恒等 |
 | 目标范式 | 流匹配（Flow Matching）速度场预测，20 步采样对齐教师 |
 | 语言/实现 | Python / 纯 PyTorch（无 diffusers、flash-attn 硬依赖） |
-| License | BSL 1.1（Change License: GPL-3.0，Change Date: 2030-01-01） |
+| License | **BUSL-1.1**（Business Source License 1.1；Change License: GPL-3.0-or-later，Change Date: 2030-01-01） |
 
 ## 2. 结构示意
 
@@ -71,7 +71,7 @@ flowchart TB
 |---|---|---|
 | 结构/契约测试 | 11 个测试文件、92 项纯 CPU 测试（gate=0 位级恒等、RoPE 实数/复数等价 ≤1 ULP、检查点前后数值一致、α=0 回退、五模块接线契约、参数量硬断言） | ✅ 通过 |
 | 边界契约 | `arch_boundaries.py`：`n_unwired=0`、无 WARN/BREAK、`ARCH_BOUNDARY_OK` | ✅ |
-| 前向实测 | RX 7900 XT bf16：4.0B 级真前向，输出有限值 | ✅ |
+| 前向实测 | RX 7900 XT bf16：**v2.0 时期 4.0B 模型**真前向，输出有限值；**v3.0 的 3.653B 结构尚未在 GPU 上重跑** | ⚠️ 部分 |
 | 生成质量 | flicker / identity / LPIPS / PSNR / SSIM 全套脚本就绪；教师锚点 flicker **0.0244** / 身份 **0.9892** | ⏳ 待首训 |
 
 > **92 项 CPU 测试是结构/契约验证，不等价于 GPU 真实 ckpt 前向、采样画质或端到端收敛验证。**
