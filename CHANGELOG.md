@@ -2,9 +2,16 @@
 
 All notable changes to PyraGate-VLM are documented here.
 
-## [3.0]
+## [3.0] - 2026-12-02
 
-### Architecture extensions (uvit3d.py / full_gated_head.py / text_cross_attn.py / syntax_compiler.py)
+### Backbone (sakiko.py, renamed from uvit3d.py)
+- **SDS single-dual-single topology**: shared stem 8 layers (dim 3072) → asymmetric dual-chain core 12 layers → shared tail 8 layers. 3.653B parameters (meta-device verified 3,652,972,704).
+- **Asymmetric dual chain**: S (Structure, dim 1536, JointAttention) + R (Rendering, dim 2304, SpatialAttention); low-rank cross-strand communication rank=256, coupled every 2 layers (6 bidirectional groups over 12 layers).
+- **HG-ConvGLU-S FFN** as default for SDS/HELIOS paths (spatial depthwise conv + GLU gate; R-chain additionally carries a temporal operator with zero-init `gate_temporal` for strict identity at start).
+- `uvit3d.py` reduced to a 24-line compatibility shim that binds `sys.modules[__name__]` to the `sakiko` module object (same instance, shared global state).
+- HELIOS full dual-helix path retained as an alternative branch (`helios_full=True`), with cross-strand interface and unified x0 head.
+
+### Architecture extensions (full_gated_head.py / text_cross_attn.py / syntax_compiler.py / freq_router.py)
 - Full-gated token head: frequency-band residual heads (low/mid/high, band-limited in latent space), embedded dual-act gate, 2D relative position embedding, anti-aliasing, pyramid shortcut, per-frame high-pass path with sigma attenuation.
 - `text_cross`: low-rank UMT5 token cross-attention attached to selected bottleneck/encoder/decoder blocks, sigma-gated via a single shared `sigma_gate` entry; text K/V optional freeze; initialization from official cross-attention weights supported.
 - `AdaLNZeroText`: low-rank text-pooled AdaLN parallel residual, zero-initialized.
@@ -26,19 +33,6 @@ All notable changes to PyraGate-VLM are documented here.
 - Quality/scene/sigma grouping gate with configurable thresholds; sigma transform from cached fields.
 - Offline latent pre-encoding and CFG-A teacher target pre-encoding (in-process teacher inference, no service dependency).
 
-### Verification & hygiene
-- All active Python modules compile cleanly; CPU self tests for syntax zero-init identity, detach/aux gradient path, and head gradient unlock.
-- No machine-specific absolute paths, no internal notes, no absolute checkpoints or logs included; runtime paths come from CLI arguments or environment variables.
-
-## [3.0] - 2026-12-02
-
-### Backbone (sakiko.py, renamed from uvit3d.py)
-- **SDS single-dual-single topology**: shared stem 8 layers (dim 3072) → asymmetric dual-chain core 12 layers → shared tail 8 layers. 3.653B parameters (meta-device verified 3,652,972,704).
-- **Asymmetric dual chain**: S (Structure, dim 1536, JointAttention) + R (Rendering, dim 2304, SpatialAttention); low-rank cross-strand communication rank=256, coupled every 2 layers (6 bidirectional groups over 12 layers).
-- **HG-ConvGLU-S FFN** as default for SDS/HELIOS paths (spatial depthwise conv + GLU gate; R-chain additionally carries a temporal operator with zero-init `gate_temporal` for strict identity at start).
-- `uvit3d.py` reduced to a 24-line compatibility shim that binds `sys.modules[__name__]` to the `sakiko` module object (same instance, shared global state).
-- HELIOS full dual-helix path retained as an alternative branch (`helios_full=True`), with cross-strand interface and unified x0 head.
-
 ### Unified world state / plan conditioning (new)
 - `n3d_view.py`: parameter-free, immutable geometry view derived read-only from HWM `WorldStateEncoding` (54-dim); missing geometry explicitly marked unknown.
 - `plan_cond_proj.py`: plan nodes/edges → zero-init S/R dual outlets injected into the SDS backbone (`plan_cond_enabled`).
@@ -54,6 +48,9 @@ All notable changes to PyraGate-VLM are documented here.
 - `NASR_GROUPS` lacked a plan entry, keeping projection gates at 0.
 
 ### Verification
+- All active Python modules compile cleanly; CPU self tests for syntax zero-init identity, detach/aux gradient path, and head gradient unlock.
+- No machine-specific absolute paths, no internal notes, no absolute checkpoints or logs included; runtime paths come from CLI arguments or environment variables.
+
 - 11 test files / 92 CPU tests passing; `arch_boundaries.py` reports `n_unwired=0`, no WARN/BREAK, `ARCH_BOUNDARY_OK`; sidecar smoke 16/16 read-back.
 - **Not covered**: GPU forward, real-checkpoint forward, or sampling-quality evaluation. Structural/numerical verification does not substitute for these.
 
