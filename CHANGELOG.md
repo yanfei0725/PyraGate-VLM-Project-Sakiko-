@@ -2,6 +2,36 @@
 
 All notable changes to PyraGate-VLM are documented here. Dates are 2026.
 
+## [3.0] - 2026-12-02
+
+### Backbone (sakiko.py, renamed from uvit3d.py)
+- **SDS single-dual-single topology**: shared stem 8 layers (dim 3072) → asymmetric dual-chain core 12 layers → shared tail 8 layers. 3.653B parameters (meta-device verified 3,652,972,704).
+- **Asymmetric dual chain**: S (Structure, dim 1536, JointAttention) + R (Rendering, dim 2304, SpatialAttention); low-rank cross-strand communication rank=256, coupled every 2 layers (6 bidirectional groups over 12 layers).
+- **HG-ConvGLU-S FFN** as default for SDS/HELIOS paths (spatial depthwise conv + GLU gate; R-chain additionally carries a temporal operator with zero-init `gate_temporal` for strict identity at start).
+- `uvit3d.py` reduced to a 24-line compatibility shim that binds `sys.modules[__name__]` to the `sakiko` module object (same instance, shared global state).
+- HELIOS full dual-helix path retained as an alternative branch (`helios_full=True`), with cross-strand interface and unified x0 head.
+
+### Unified world state / plan conditioning (new)
+- `n3d_view.py`: parameter-free, immutable geometry view derived read-only from HWM `WorldStateEncoding` (54-dim); missing geometry explicitly marked unknown.
+- `plan_cond_proj.py`: plan nodes/edges → zero-init S/R dual outlets injected into the SDS backbone (`plan_cond_enabled`).
+- `semantic_world_plan.py`: semantic world plan compilation (nodes/edges/constraints).
+- `dual_prior_tasks.py`: dual-prior task dispatch with per-task loss/σ statistics (`--dual-prior`).
+- `partial_sidecar.py`: pointer sidecar for text/latent path mapping, avoiding full duplication (`--partial-sidecar`).
+- `asp_compiler.py`: real prompt → `ASPPlan` compilation and injection (`--asp-plan`).
+- `arch_boundaries.py`: boundary contract validator (production-consumer count `n_unwired`, switch defaults, null contract, sidecar contract).
+
+### Fixes
+- `PartialSidecar(path)` previously constructed an empty object without loading; now uses `.load()` (smoke test reproduced `KeyError`).
+- NASR step counter was never written, leaving warmup permanently at 0; training side now writes `_train_step` with an `internal_counter` fallback.
+- `NASR_GROUPS` lacked a plan entry, keeping projection gates at 0.
+
+### Verification
+- 11 test files / 92 CPU tests passing; `arch_boundaries.py` reports `n_unwired=0`, no WARN/BREAK, `ARCH_BOUNDARY_OK`; sidecar smoke 16/16 read-back.
+- **Not covered**: GPU forward, real-checkpoint forward, or sampling-quality evaluation. Structural/numerical verification does not substitute for these.
+
+### Path handling
+- All local absolute paths (VAE / teacher / text encoder / ComfyUI root / venv python) replaced with `PYRAGATE_*` environment variables and relative defaults.
+
 ## [2.0] - 2026-11-22
 
 ### Backbone (uvit3d.py)

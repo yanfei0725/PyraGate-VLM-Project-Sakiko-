@@ -1,5 +1,9 @@
 # PyraGate-VLM（Project Sakiko）技术白皮书 v2.0（U-ViT 底座版）
 
+> ⚠️ **版本路标（2026-12-02）**：本白皮书正文对应 **v2.0 对称 U-ViT 底座**。当前主干已演进到 **v3.0 SDS 单-双-单**（3.653B；共享 stem 8 / 双链核心 12 / 共享 tail 8）。
+> v3.0 的架构、参数量与模块清单以 [README.md](../README.md)、[MODEL_CARD.md](MODEL_CARD.md)、[CHANGELOG.md](../CHANGELOG.md) 为准。
+> 本白皮书中与底座强绑定的章节（主干结构、参数量、量化分层）请对照上述文档阅读；其余工程资产（数据管线、评测体系、部署链、工程纪律）仍然适用。
+
 > 版本：v2.0 = v1.2 全部底座无关资产继承 + 底座路线整体替换（Hummingbird-XT 零训练 → 自研 3D U-ViT 蒸馏 + 通用增强专家 + 16G 混合量化部署）·定位通用化修订
 > 定位：面向通用场景的全能型本地单卡视频生成系统——更高画质、更快采样、更强能力（I2V / T2V 全覆盖，不绑定特定题材或画风）
 > 目标硬件：**16GB 显存单卡为主战场**（项目定案）；20GB 档为宽裕档
@@ -511,7 +515,7 @@ ViT/LLM 主干 INT8；旁路小头按卡矩阵（RDNA3 → BF16/INT8，gfx1201 �
 
 ### 6.6.1 北大桥（连接器，预训练权重可直接复用）
 
-本地参考：`backups/baseline_v1_20261121/custom_nodes_ComfyUI-WanVLMBridge/wan_vlm_bridge.py`（逐行对齐 LoomVideo `loomvideo.py:30-58`）：
+参考实现（逐行对齐 LoomVideo `loomvideo.py:30-58`）：
 
 ```
 Qwen3-VL hidden [B,L,4096]

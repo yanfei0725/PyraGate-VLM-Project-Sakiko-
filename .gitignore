@@ -1,23 +1,35 @@
 # ---- data / artifacts (never publish) ----
 __pycache__/
 *.pyc
+*.pyo
 ckpt/
-ckpt_bench/
-ckpt_speedtest/
-latents_real/
-latents_test/
+ckpt_*/
+latents_*/
+teacher_*/
+text_*/
 logs/
 runs/
 synth/
+artifacts/
 nohup.out
 daemon_nohup.log
 daemon_run.log
 training_daemon.log
+*.log
 
 # ---- internal history snapshots ----
+bak_*.py
+bak_*/
+*_smoke*/
+_smoke_*/
 *.bak-*
 *.bak
+_audit_tmp_*
+_docbak/
+*.zip
 
 # ---- editors / OS ----
 .DS_Store
 Thumbs.db
+.idea/
+.vscode/

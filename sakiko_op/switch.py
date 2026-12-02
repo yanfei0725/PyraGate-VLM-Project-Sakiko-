@@ -62,8 +62,10 @@ def gated_residual(x: torch.Tensor, branch: torch.Tensor, gate, tag: str = "defa
         return fused_gate_residual(x, branch, gate)
     _record(tag, "native")
     if isinstance(gate, torch.Tensor):
-        if gate.ndim == 0 and float(gate) == 0.0:
-            return x
+        # 2026-11-23 修复：这里原来有 `if float(gate)==0.0: return x` 的短路。
+        # gate 是零初始化的可学习标量时（GatedSkip / MoE α 都是），短路会把整条分支
+        # 从计算图里摘掉 —— gate 拿不到梯度、永远停在 0，等于该旁路永久死亡。
+        # x + 0*branch 与 x 数值等价，但保留梯度；不能按值短路。
         return x + gate * branch
     if float(gate) == 0.0:
         return x

@@ -1,48 +1,77 @@
-# PyraGate-VLM · 3D U-ViT Backbone (Udit) — English Overview
+# PyraGate-VLM · Sakiko 3D DiT Backbone — English Overview
 
 > 中文详见 [README.md](../README.md)。This file is a condensed English summary of the Chinese README.
 
 Pure-PyTorch video flow-matching DiT backbone. No diffusers / flash-attn hard dependencies; instantiates and self-tests on pure CPU; GPU forward and training pipeline verified on AMD Radeon RX 7900 XT (ROCm 7.2.1, Windows).
 
-## Model at a glance
+## Model at a glance (v3.0)
 
-- **Scale**: 4.0B parameters (meta-device verified: 3,999,944,893). Symmetric U-shape: encoder 12 / bottleneck 6 / decoder 12 (30 blocks), dim 3072, 24 heads (head_dim 128).
-- **Conditioning**: teacher-style AdaLN — a shared two-layer embedder plus per-block (1, 6, dim) zero-init tables (replaces per-block `Linear(dim, 6*dim)`; saves ~1.45B parameters / ~2.9GB of weights).
-- **Attention**: 2+1D spatial/temporal decomposition (alternating), full-3D joint bottleneck; optional GSA gated-mixing strategy (`attn_strategy="gsa"`); 3D RoPE with t/h/w frequency split using a real-valued fp32 shared table (batched, no per-sample loop).
-- **FFN**: Dual-Act piecewise-activation SwiGLU (`|z| < t` → SiLU, `|z| ≥ t` → smooth compression, learnable threshold; parameter parity with a native ratio-4 GELU MLP). w1/w2 fused into one GEMM; q/k/v fused into one GEMM.
-- **Output head**: velocity main head + temporal aux head + DDT-style high-frequency detail head (all zero-gated, exactly identity at init).
-- **Condition extension**: VLM north bridge (4096→3072, strict-load pretrained weights supported) + low-rank per-token CrossAttn injection chain; hierarchical style-condition encoder (72M) and reference-frame resample-alignment encoder (68.5M).
-- **MoE (stage 2, optional)**: global conditional-space experts `GlobalConditionalMoE` (3 experts × ~330M = 0.991B), Top1 hard routing with straight-through gradients, α-gated additive injection into blocks 7–12; α=0 is a bit-exact fallback to the expert-free trunk.
-- **Distillation setup**: flow-matching velocity MSE against a 20-step teacher pipeline (temporal anchors: flicker 0.0244 / identity 0.9892); four-term loss (velocity + layer-feature alignment + temporal consistency + flicker regularizer).
+- **Scale**: 3.653B parameters (meta-device verified: 3,652,972,704). **SDS single-dual-single** topology: shared stem 8 layers (dim 3072) → asymmetric dual-chain core 12 layers → shared tail 8 layers.
+- **Dual-chain core**: S strand (Structure, dim 1536, JointAttention) + R strand (Rendering, dim 2304, SpatialAttention); low-rank cross-strand communication rank=256, coupled every 2 layers (6 bidirectional groups over 12 layers).
+- **FFN**: HG-ConvGLU-S (spatial depthwise conv + GLU gate; R strand additionally carries a temporal operator with zero-init `gate_temporal` → strict identity at start).
+- **Conditioning**: teacher-style AdaLN — a shared two-layer embedder plus per-block (1, 6, dim) zero-init tables (replaces per-block `Linear(dim, 6*dim)`; saves ~1.45B parameters).
+- **Attention**: 2+1D spatial/temporal decomposition; 3D RoPE with t/h/w frequency split using a real-valued fp32 shared table (batched, no per-sample loop).
+- **Output head**: `FullGatedTokenHead` (77.27M total, 22.39M trainable) + velocity main head + temporal aux head + DDT-style high-frequency detail head (all zero-gated, exactly identity at init).
+- **Condition extension**: VLM north bridge (4096→3072) + low-rank per-token CrossAttn injection chain; hierarchical style encoder and reference-frame resample-alignment encoder; optional global conditional-space MoE (bit-exact fallback at α=0).
+
+## Unified world state & plan conditioning (v3.1)
+
+Single state, multiple views: geometry is **not** duplicated — it is derived read-only from the HWM `WorldStateEncoding` (54-dim).
+
+| Module | Role | Production entry | Switch (default off) |
+|---|---|---|---|
+| `n3d_view.py` | Parameter-free, immutable geometry view; missing geometry marked unknown | Consumed by `plan_cond_proj` | with `plan_cond_enabled` |
+| `plan_cond_proj.py` | Plan nodes/edges → zero-init S/R dual outlets into the backbone | `sakiko.py` SDS branch | `plan_cond_enabled` |
+| `semantic_world_plan.py` | Semantic world plan compilation (nodes/edges/constraints) | `plan_cond_proj` / `asp_compiler` | `plan_cond_enabled` |
+| `dual_prior_tasks.py` | Dual-prior task dispatch + per-task loss/σ stats | `train_staged.py` TaskSampler | `--dual-prior` |
+| `partial_sidecar.py` | Pointer sidecar for text/latent path mapping | `train_staged.py` | `--partial-sidecar` |
+| `asp_compiler.py` | Real prompt → `ASPPlan` compilation and injection | `tools/sample_video.py` | `--asp-plan` |
+
+`arch_boundaries.py` validates the boundary contract: production-consumer count (`n_unwired`), switch defaults, null contract, sidecar contract.
 
 ## Repository layout
 
 | Path | Content |
 |---|---|
-| `model/uvit3d.py` | Full backbone structure (AdaLN / 2+1D / GSA / SwiGLU / GatedSkip / pyramid / output heads / global MoE / real-form RoPE) |
+| `model/sakiko.py` | Full backbone (AdaLN / 2+1D / GSA / SwiGLU / GatedSkip / pyramid / output heads / RoPE / SDS dual chain / HELIOS full dual helix) |
+| `model/uvit3d.py` | Backward-compatibility shim (24 lines; `sys.modules` bound to `sakiko`, same module instance) |
+| `model/helios_sds.py` | SDS core: `LowRankCrossComm` / `SDSCoreBlock` / `SDSMerge` / `SDSUnify` |
+| `model/helios_full.py` | HELIOS full dual helix: `CrossStrandInterface` / `UnifiedX0Head` |
+| `model/hg_convglu.py` | HG-ConvGLU FFN (default for SDS / HELIOS) |
+| `model/full_gated_head.py` | Full gated output head (channel-freq / head-scale / group-mask / time-mod / Sobel / pyramid) |
+| `model/text_cross_attn.py` | Text cross-attn, low-rank linear, tier context tokens, σ sliding adapter |
 | `model/vlm_bridge.py` | VLM north bridge (4096→3072) + multi-scale layered injector |
 | `model/cond_encoders.py` | Style-condition encoder + reference-alignment encoder |
 | `model/attn_backend.py` | Attention backend chain: flash_attn (Triton) → SDPA FLASH → SDPA → math |
+| `model/wavelet_loss.py` | LWT / WPT / DTCWPT / DCT transforms and band losses |
+| `model/srf/` | Semantic representation feedback + semantic planner |
+| `sakiko_op/` | Optional gated-residual custom operator package (graceful fallback if absent) |
+| `model_causal/` / `model_hwm/` | Causal graph compilation / world state & modules |
+| `model/train_staged.py` | Staged training loop (dual-prior tasks, sidecar, checkpoint policy) |
+| `model/train_backbone.py` | Base training loop (Adafactor, bf16, checkpointing) |
 | `model/distill_loss.py` | Four-term distillation loss (differentiable) |
-| `model/quant_plan.py` | Mixed-precision quantization layer plan (sensitive layers fp16, others int8) |
-| `model/train_backbone.py` | Training loop (Adafactor, bf16, checkpointing, pre-encoded teacher-target mode) |
-| `model/run_training_daemon.py` | Training daemon (crash restart, OOM degrade ladder, fragmentation-clearing cycles) |
-| `model/preencode_latent.py` | Video → VAE latent offline pre-encoding |
-| `model/preencode_teacher.py` | CFG-A teacher velocity-target pre-encoding scaffold |
-| `model/teacher_warmstart.py` | Shape-exact embed/head warm-start from teacher checkpoint |
-| `model/selftest_uvit3d.py` | Pure-CPU selftest (139 checks incl. bitwise regressions) |
-| `model/sakiko_op/` | Optional gated-residual custom operator package (graceful fallback if absent) |
+| `model/quant_plan.py` | Mixed-precision quantization layer plan (plan only, not executed) |
+| `model/arch_boundaries.py` | Architecture boundary contract validator |
+| `tests/` | 11 CPU test files (92 checks: structure / contracts / numeric parity / parameter assertion) |
 | `docs/TECHNICAL_WHITEPAPER.md` | Full technical whitepaper (CN) |
 
 ## Quick start (CPU selftest)
 
 ```bash
 cd model
-python selftest_uvit3d.py       # 139 structural checks
+pytest tests/ -q                # core suite (92 checks)
+python arch_boundaries.py       # boundary contract validation
 python distill_loss.py
 python quant_plan.py
-python ablation_matrix.py
-python engineering_hygiene.py
+```
+
+Path-like arguments (VAE / teacher / text encoder / ComfyUI root) are read from environment variables:
+
+```bash
+export PYRAGATE_VAE_PATH=/path/to/Hummingbird-Wan2.2-VAE_bf16.safetensors
+export PYRAGATE_TEACHER=/path/to/Wan5B_fastwan_m85.safetensors
+export PYRAGATE_TEXT_ENCODER=/path/to/umt5_xxl_int8.safetensors
+export PYRAGATE_COMFY_ROOT=/path/to/ComfyUI
 ```
 
 CI runs the same suite on every push (see `.github/workflows/selftest.yml`).
@@ -51,20 +80,23 @@ CI runs the same suite on every push (see `.github/workflows/selftest.yml`).
 
 - **Attention backend**: default `flash2`. With community Triton-backend wheels (`flash_attn 2.8.4 win-rocm` + `amd_aiter`) it resolves to the Triton FA2 implementation — on RDNA3 mid/long sequences it measured 1.8–2.3× faster than SDPA; without the package it falls back to torch SDPA FLASH (3.45× vs math); CPU/fp32 degrades to math explicitly.
 - **torch.compile**: measured harmful on this platform (first compile 89–210s, then 2.4–5.6× slower — inductor lacks complex-op support); not recommended.
-- **Training memory**: bf16 full-parameter (~14.3GB weights+grads at 4.0B) + activation checkpointing + Adafactor; `mem_frac` fuse default 0.93, hard-capped 0.95; periodic clean restart clears HIP fragmentation; checkpoint saving is serialized to avoid multi-threaded 9GB state_dict RAM spikes.
+- **Training memory**: bf16 full-parameter + activation checkpointing + Adafactor; `mem_frac` fuse default 0.93, hard-capped 0.95; periodic clean restart clears HIP fragmentation; checkpoint saving is serialized to avoid multi-threaded state_dict RAM spikes.
+- **Building a 4B model**: avoid `with torch.device('cuda')` (segfaults on this ROCm setup); use `build_model(...).to(device).to(dtype)`.
 
 ## Verification status
 
-- **CPU selftest: 139 checks passing** — gate=0 bitwise identity regressions (`torch.equal`), real-vs-complex RoPE equivalence (≤1 ULP), F.rms_norm parity, checkpoint forward/backward equivalence, 4.0B parameter hard assertion, zero-gate identities, MoE α=0 fallback.
-- **GPU verified (RX 7900 XT 21.46GB)**: 4.0B bf16 forward (peak 11.91GB / 3.8s at T=16, 64×64 latent); Triton kernel forward error 2.7e-3 with aligned gradients; Triton-backend FA2 forward+backward parity across 5 configurations.
+- **CPU tests: 11 test files / 92 checks passing** — gate=0 bitwise identity regressions (`torch.equal`), real-vs-complex RoPE equivalence (≤1 ULP), checkpoint forward/backward equivalence, zero-gate identities, five-module wiring contracts, meta-device parameter hard assertion.
+- **Boundary contract**: `arch_boundaries.py` reports `n_unwired=0`, no WARN/BREAK, `ARCH_BOUNDARY_OK`; sidecar smoke 16/16 read-back.
+- **GPU verified (RX 7900 XT)**: 4.0B-class bf16 forward with finite outputs; Triton kernel forward/backward parity; Triton-backend FA2 parity across 5 configurations.
 
 ## Honest boundaries
 
-1. **No completed distillation training yet**: losses and pipeline are defined and self-tested; the training line depends on data and the pre-encoded teacher-target flow.
-2. **Forward pass ≠ quality target met**: structure, red lines and numerics are automated-verified; quality metrics require rendered-video evaluation.
-3. **GSA is a skeleton**: gate source currently uses the pooled condition vector (per-token features are a drop-in future change); GSA-vs-2+1D needs a real ablation.
-4. **VAE is path configuration only**; decode/tiled-decode belongs to the deployment chain, not this backbone.
-5. Deployment-side mechanisms (scheduling / caching / verification chains / output post-processing) are described in the whitepaper, not part of this repository.
+1. **Structural verification ≠ quality target met**: the 92 CPU tests do **not** include GPU real-checkpoint forward, sampling-quality evaluation, or end-to-end convergence.
+2. **Plan conditioning and dual-prior are opt-in**: `plan_cond_enabled`, `--dual-prior`, `--partial-sidecar`, `--asp-plan` default off; verify compatibility with your own pipeline when enabling.
+3. **No completed distillation training yet**: losses and pipeline are defined and self-tested; the training line depends on data and the pre-encoded teacher-target flow.
+4. **GSA is a skeleton**: gate source currently uses the pooled condition vector (per-token features are a drop-in future change); GSA-vs-2+1D needs a real ablation.
+5. **VAE is path configuration only**; decode/tiled-decode belongs to the deployment chain, not this backbone.
+6. Deployment-side mechanisms (scheduling / caching / verification chains / output post-processing) are described in the whitepaper, not part of this repository.
 
 ## License
 

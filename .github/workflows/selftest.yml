@@ -15,14 +15,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install CPU torch + safetensors
+      - name: Install CPU torch + deps
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install safetensors
-      - name: Structure selftest (139 checks, pure CPU)
-        run: |
-          cd model
-          python selftest_uvit3d.py
+          pip install safetensors pytest numpy
+      - name: Architecture boundary contract
+        run: python model/arch_boundaries.py
+      - name: Core test suite (11 files / 92 checks)
+        run: pytest tests/ -q
       - name: Distill loss selftest
         run: python model/distill_loss.py
       - name: Quant plan selftest
