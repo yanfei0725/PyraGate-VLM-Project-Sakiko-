@@ -56,7 +56,7 @@ flowchart TB
 | 配套分数 | aesthetic / motion / temporal-consistency / camera-motion 列可用于课程筛选（未启用） |
 | 许可注意 | OpenVidHD 为研究许可；**本仓库只发布代码与配对脚本，不随仓库分发任何数据片段** |
 
-## 5. 训练配置（管线已就绪）
+## 5. 训练配置
 
 - 教师：20 步采样管线（双轴混血权重 + 时序低通算子），CFG-A 合成速度场 → 学生推理可 CFG-free。
 - 热启动：教师 embed/head 级同构张量直拷（形状校验映射）；其余新模块以教师谱 `N(0, 0.02)` 初始化。

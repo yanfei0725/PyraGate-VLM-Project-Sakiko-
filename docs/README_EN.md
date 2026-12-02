@@ -1,8 +1,8 @@
 # PyraGate-VLM · Sakiko 3D DiT Backbone — English Overview
 
-> 中文详见 [README.md](../README.md)。This file is a condensed English summary of the Chinese README.
+> 中文详见 [README.md](../README.md)。Condensed English overview of the project.
 
-Pure-PyTorch video flow-matching DiT backbone. No diffusers / flash-attn hard dependencies; instantiates and self-tests on pure CPU; GPU forward and training pipeline verified on AMD Radeon RX 7900 XT (ROCm 7.2.1, Windows).
+Pure-PyTorch video flow-matching DiT backbone. No diffusers / flash-attn hard dependencies; instantiates and self-tests on CPU; GPU forward and staged training validated on AMD Radeon RX 7900 XT (ROCm 7.2.1, Windows).
 
 ## Model at a glance (v3.0)
 
@@ -55,6 +55,8 @@ Single state, multiple views: geometry is **not** duplicated — it is derived r
 | `tests/` | 11 CPU test files (92 checks: structure / contracts / numeric parity / parameter assertion) |
 | `docs/TECHNICAL_WHITEPAPER.md` | Full technical whitepaper (CN) |
 
+Runtime paths for data / checkpoints / teacher weights come from CLI arguments or environment variables (e.g. `COMFYUI_DIR`, `PYTHON`); no machine-specific absolute paths are stored.
+
 ## Quick start (CPU selftest)
 
 ```bash
@@ -100,8 +102,4 @@ CI runs the same suite on every push (see `.github/workflows/selftest.yml`).
 
 ## License
 
-[BSL 1.1](../LICENSE): source-available, copy/modify/redistribute allowed, non-production use permitted; converts to GPL-3.0 on 2030-01-01 (Change Date). Production/commercial licensing: contact the authors.
-
-## Citation
-
-See [CITATION.cff](../CITATION.cff).
+[BSL 1.1](../LICENSE): source-available, copy/modify/redistribute allowed, non-production use permitted; converts to GPL-3.0 on 2030-01-01.

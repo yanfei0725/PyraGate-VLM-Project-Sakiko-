@@ -29,9 +29,9 @@
 
 `arch_boundaries.py` 提供边界契约校验：生产消费者计数（`n_unwired`）、开关默认值、null 契约、侧车契约。
 
-## 文件
+## Files
 
-| 文件 | 内容 |
+| File | Content |
 |---|---|
 | `model/sakiko.py` | 主干全部结构（AdaLN / 2+1D / GSA / SwiGLU / GatedSkip / 金字塔 / 输出头 / RoPE / SDS 双链 / HELIOS 完整双链） |
 | `model/uvit3d.py` | 向后兼容垫片（24 行，`sys.modules` 指向 `sakiko`，与 `sakiko` 同一模块实例） |
@@ -56,7 +56,7 @@
 | `model/arch_boundaries.py` | 架构边界契约校验器 |
 | `tests/` | 11 个 CPU 测试文件（92 项：结构 / 契约 / 数值等价 / 参数量硬断言） |
 
-## 快速开始（CPU 自检）
+## Quick start (CPU self test)
 
 ```bash
 cd model
@@ -75,14 +75,16 @@ export PYRAGATE_TEXT_ENCODER=/path/to/umt5_xxl_int8.safetensors
 export PYRAGATE_COMFY_ROOT=/path/to/ComfyUI
 ```
 
-## 平台注意事项（ROCm / Windows 实测）
+Paths for data / checkpoints / teacher weights are supplied at runtime via CLI arguments or environment variables (e.g. `COMFYUI_DIR`, `PYTHON`); no machine-specific absolute paths are stored in this repository.
 
 - **注意力后端**：`attn_backend="flash2"` 默认。安装社区 Triton 后端 wheel（`flash_attn 2.8.4 win-rocm` + `amd_aiter`，纯 Triton kernel 无需 MSVC）后自动走 `fa2_package`；未安装时降级 torch SDPA FLASH（2048 序列实测 3.45× vs math）；CPU/fp32 明确降级 math，不伪装。
 - **torch.compile**：本平台实测首次编译 89–210s 且编译后慢 2.4–5.6×（inductor 不支持 complex 算子），不建议启用。
 - **显存**：bf16 全参 + 梯度检查点 + Adafactor；`mem_frac` 熔断默认 0.93、硬上限 0.95；周期重启清 HIP 碎片；存档串行化避免多线程同时驻留大 state_dict 的内存尖峰。
 - **构建 4B 模型**：避免 `with torch.device('cuda')`（本机 ROCm 会 0xC0000005），用 `build_model(...).to(device).to(dtype)`。
 
-## 验证结果
+- Backend: on RDNA3 + Windows ROCm the Triton backend is 1.8-2.3x faster than SDPA on mid/long sequences; default is fine.
+- `torch.compile`: first compile 89-210s and compiled run 2.4-5.6x slower on this platform (inductor lacks complex operators); not recommended.
+- Training memory: bf16 full parameters (weights + grads ~14.3GB @4.0B) + gradient checkpointing + Adafactor; `mem_frac` circuit breaker defaults to 0.93, hard cap 0.95; periodic clean restart (exit 43) clears fragmentation; checkpoint saving is serialized to avoid multi-thread state_dict memory spikes.
 
 **CPU 测试**：11 个测试文件、92 项测试通过；边界校验器 `n_unwired=0`、无 WARN/BREAK、`ARCH_BOUNDARY_OK`；侧车冒烟 16/16 回读成功。覆盖：
 
@@ -115,4 +117,4 @@ export PYRAGATE_COMFY_ROOT=/path/to/ComfyUI
 
 ## License
 
-[BSL 1.1](LICENSE)（Business Source License）：源码可查、可修改、可再分发，研究与非生产用途开放；**2030-01-01（Change Date）后自动转为 GPL-3.0 开源**。生产/商用授权请联系作者。
+[BSL 1.1](LICENSE) (Business Source License): source is viewable, modifiable and redistributable; research and non-production use is open.
