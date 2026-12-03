@@ -4,6 +4,8 @@
 
 纯 PyTorch 实现的视频流匹配 DiT 主干。无 diffusers / flash-attn 硬依赖，可在纯 CPU 上实例化与自检；GPU 前向与训练管线已在 AMD Radeon RX 7900 XT（ROCm 7.2.1，Windows）上实测。
 
+> **版本口径**：v3.0 = 架构快照（3.653B SDS 主干）；v3.1 = 全模块接线 + 训练/诊断实测阶段。**v3.1 画质尚未达标**，详见下方「v3.1 实测状态」与「诚实边界」。
+
 ## 模型概览（v3.0）
 
 - **规模**：3.653B（meta device 精确统计 3,652,972,704）。**SDS 单-双-单**拓扑：共享 stem 8 层（dim 3072）→ 非对称双链核心 12 层 → 共享 tail 8 层。
@@ -28,6 +30,22 @@
 | `asp_compiler.py` | 真 prompt → `ASPPlan` 编译与注入 | `tools/sample_video.py` | `--asp-plan` |
 
 `arch_boundaries.py` 提供边界契约校验：生产消费者计数（`n_unwired`）、开关默认值、null 契约、侧车契约。
+
+## v3.1 实测状态（2026-12-03）
+
+以下是训练与诊断的**实测结论**，用于区分「架构已接线」与「能力已生效」。**画质尚未达标，不得据本节宣称收敛或可用性。**
+
+| 项目 | 实测结论 |
+|---|---|
+| 马赛克根因 | VAE 解码链路正常（真 latent 解码清晰）；step1600 采样块状马赛克来自**模型 latent 未收敛**，不是 VAE、也不是 σ 调度 |
+| σ 调度对照 | 三档（teacher shift8 / shift3 / uniform）同 seed 20 步：闪烁 A=0.126 < B=0.147 < C=0.158（反预期），三档肉眼均为马赛克；**σ 调度错配不是高 σ 主因** |
+| 五模块有效性 | step1600 ckpt 中 plan_cond / world / n3d / asp / sidecar / dual_prior 权重数**全为 0**——是 v3.1 能力储备，未参与该 ckpt，不能解释或修复当前画质 |
+| 分段训练 | step1601→2100 第一段完成，20 步采样较 step1600 块状减轻但无明确语义结构；第二段两次 NaN（step2500 / step2350），首个非有限在 step2136、σ≈0.1484，模型 forward 输出整张 NaN |
+| NaN 定位 | gnorm 阈值 15→30 未解决；125 步短跑表明是**学习率过热**（lr-scale 20→10 后稳定）；最新干净 ckpt step2250 |
+| 采样对照 | 同 seed 20 步真实对照：step2250 高频噪点比 step2100 更重、结构更散，**无可辨认提升反而退化**；按「有提升才继续」标准已停止该路线 |
+| 性能瓶颈 | profiler：纯前反向 0.939 s/it vs 训练 2.74 s/step，瓶颈是 **host 同步**（`aten::_local_scalar_dense` 占 46%），换 FA2 / WSL 治不了；已将 62 处统计累加改为 GPU 张量、日志步才取回 |
+| 优化器状态 | `opt_gate` 实测 109.285M 参数，fp32 状态 ≈874 MB → 8-bit ≈219 MB（省 ≈655 MB）；新增 `--adamw8bit-gate`（只换 opt_gate，主干 Adafactor 不动，强制 `--reset-optim`） |
+| bf16 小 scale | `pre_proj_scale` 在 bf16 1.0 处量子吞掉更新；直接 promote fp32 会破坏前向 dtype（已撤销）；正确做法是 SR master 配 `--sr-modules` 正则覆盖，参数本体保持 bf16 |
 
 ## Files
 
@@ -94,13 +112,13 @@ Paths for data / checkpoints / teacher weights are supplied at runtime via CLI a
 - 五模块接线契约（生产消费者计数、null 契约、侧车路径校验）
 - 参数量硬断言（meta device）
 
-**GPU 实测**（RX 7900 XT，ROCm 7.2.1，均在 **v2.0 时期 4.0B 模型**上完成）：bf16 真前向、Triton kernel 前反向数值对齐、FA2（Triton 后端）五组配置数值对齐均通过。**v3.0 的 3.653B 结构尚未在 GPU 上重跑**，见下方诚实边界。
+**GPU 实测**：v2.0 时期 4.0B 模型上 bf16 真前向、Triton 前反向数值对齐、FA2 五组配置对齐通过。v3.0/3.1 的 3.653B 结构已做真实 GPU 分段训练与 20 步采样（见「v3.1 实测状态」），但**画质未达标、未收敛**，不把链路健康等同于能力生效。
 
 ## 诚实边界
 
 1. **结构验证 ≠ 画质达标**：上述 92 项为 CPU 结构/数值测试，**未**包含 GPU 真实 ckpt 前向、采样画质评测或端到端收敛验证。结构、红线、数值等价有自动化验证；画质/时序指标需成片评测。
 2. **计划条件与双先验为 opt-in**：`plan_cond_enabled`、`--dual-prior`、`--partial-sidecar`、`--asp-plan` 默认关闭，开启后需自行验证与既有训练流程的兼容性。
-3. **不含已执行的完整训练**：训练层脚本已就绪，`distill_loss.py` 只定义 loss 与自检；真训练需数据与教师预编码管线。
+3. **训练未收敛、画质未达标**：已完成分段训练到 step2250，但step2250 采样较 step2100 退化、第二段两次 NaN，训练路线已暂停；`distill_loss.py` 仍只定义 loss 与自检。
 4. **GSA 为骨架实现**：门控源当前用条件向量，可换 per-token 特征；与 2+1D 的对照需真消融。
 5. **VAE 仅路径配置**：解码 / tiled decode 属部署链，不在本骨架内。
 6. 部署侧机制（调度 / 缓存 / 校验链 / 输出后处理）见技术白皮书，不在本仓库代码范围内。

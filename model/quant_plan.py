@@ -28,8 +28,7 @@ import torch.nn as nn
 SENSITIVE_PATTERNS: Tuple[str, ...] = (
     "temporal",          # 时序注意力（含 causal / rope）
     "skips",             # skip 融合 + 门控 α（GatedSkip）
-    "ada_embedder",      # AdaLN-Zero 调制层/头（v3: TeacherAdaLN）
-    "adaLN_modulation",  # 旧命名兼容
+    "adaLN_modulation",  # AdaLN-Zero 调制层/头
     "bottleneck",        # 3D 联合注意力瓶颈
     "head",              # 输出预测速度场 Head（OutputHead）
 )
@@ -121,7 +120,7 @@ def _selftest() -> None:
 
     # 1) 敏感层逐类验证：每类至少命中一个模块且全为 fp16
     for key, need in [("skips", "skip 门控"),
-                      ("ada_embedder", "AdaLN 调制"), ("bottleneck", "瓶颈"),
+                      ("adaLN_modulation", "AdaLN 调制"), ("bottleneck", "瓶颈"),
                       ("head", "输出头")]:
         hits = {p: v for p, v in plan.items() if key.lower() in p.lower()}
         ck(len(hits) > 0, f"{need}：命中 {len(hits)} 个模块")

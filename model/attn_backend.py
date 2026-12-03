@@ -42,6 +42,22 @@ _WARNED: set = set()
 
 
 @functools.lru_cache(maxsize=1)
+def sageattn_available() -> bool:
+    """ROCm 版 SageAttention（8-bit attention）是否可导入。默认启用，可用 SAKIKO_SAGEATTN=0 关闭。"""
+    if str(os.environ.get("SAKIKO_SAGEATTN", "1")).lower() in ("0", "false", "no"):
+        return False
+    try:
+        from sageattention.rocm import sageattn_rocm  # noqa: F401
+        return callable(sageattn_rocm)
+    except Exception:
+        try:
+            import sageattention                   # noqa: F401
+            return callable(getattr(sageattention, "sageattn", None))
+        except Exception:
+            return False
+
+
+@functools.lru_cache(maxsize=1)
 def flash2_package_version():
     """flash_attn 包是否可 import。
 
@@ -141,6 +157,26 @@ def attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
               is_causal: bool = False, backend: str = "auto",
               softmax_scale=None, with_info: bool = False):
     """统一注意力入口。q/k/v: [B, H, N, D] -> [B, H, N, D]。"""
+    # 2026-12-03：ROCm 上优先走 SageAttention-ROCm 的 8-bit attention。
+    # 它直接吃 [B,H,N,D]，与 SDPA 同布局；失败时自动回落到原后端链。
+    if (sageattn_available() and q.is_cuda and q.dtype in _HALF_DTYPES):
+        try:
+            # 优先 ROCm 原生 HIP kernel；通用 Triton 路径在本机 Triton 编译器上
+            # 会报 PassManager::run failed，不能作为主路径。
+            try:
+                from sageattention.rocm import sageattn_rocm as _sage_fn
+            except Exception:
+                import sageattention as _sage_mod
+                _sage_fn = _sage_mod.sageattn
+            y = _sage_fn(
+                q, k, v, tensor_layout="HND", is_causal=is_causal,
+                sm_scale=softmax_scale)
+            if with_info:
+                return y, {"requested": backend, "actual": "sageattn_rocm",
+                           "reason": "8bit_attention_dropin"}
+            return y
+        except Exception as _sage_exc:
+            _warn_once("sdpa", f"sageattn_fallback: {str(_sage_exc)[:160]}", backend)
     actual, reason = resolve_backend(backend, q)
     if backend == "flash2":
         _warn_once(actual, reason, backend)

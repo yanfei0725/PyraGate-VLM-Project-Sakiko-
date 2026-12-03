@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """R2 教师权重热启动（2026-11-22，用户拍板「权重热启动 + CFG-A」）。
 
-教师 Wan5B M85 混血权重（Wan5B_fastwan_m85.safetensors，约 10GB）
+教师 Wan5B M85 混血权重（K:/ai/cache/Wan5B_fastwan_m85.safetensors，10GB）
 里同构的 embed/head 级张量直接拷进学生，作为训练初值 —— 主干从教师附近
 微调，而不是从零训。审计 R2 修正版：**只直拷 embed/head 级 3 类**，
 撤回 qkvo/SwiGLU/GSA 直拷（形状/结构不同构，改走按学生形状重拟合）。
@@ -26,8 +26,7 @@ from typing import Dict, List, Tuple
 
 import torch
 
-TEACHER_DEFAULT = os.environ.get(
-    "PYRAGATE_TEACHER", "Wan5B_fastwan_m85.safetensors")
+TEACHER_DEFAULT = r"K:/ai/cache/Wan5B_fastwan_m85.safetensors"
 
 # (教师 key, 学生 key, 期望形状) —— 形状不匹配则跳过并报告，绝不 partial copy
 WARMSTART_MAP: List[Tuple[str, str, tuple]] = [

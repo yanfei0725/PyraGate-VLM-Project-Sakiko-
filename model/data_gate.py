@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 """训练数据门禁：先筛质量，再按 σ + 场景分组；缺组直接报警。
 
-数据门禁规则：
+这是用户 2026-11-26 定下的硬规则：
     所有训练数据必须先筛质量并按场景/σ 分组，不许混池直接训。
 
-用法：
-    python model/data_gate.py \
-        --cache model/teacher_targets ^
-        --out outputs/data_groups.json \
-        --sigma-field t --sigma-transform none \
+用法（主机）：
+    K:/ComfyUI-rocm/venv/Scripts/python.exe model/data_gate.py ^
+        --cache model/teacher_targets_v7_uncond2200 ^
+        --out outputs/data_groups_20261126.json ^
+        --sigma-field t --sigma-transform none ^
         --min-per-group 20
 
 只读缓存，不删文件、不改训练集；输出分组清单和拒绝原因。

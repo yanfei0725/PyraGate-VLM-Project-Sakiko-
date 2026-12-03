@@ -94,7 +94,7 @@ class GSPXController(nn.Module):
         self.gate_s = nn.Parameter(torch.tensor(-2.0))
         self.gate_r = nn.Parameter(torch.tensor(-2.5))
         self.gate_cond = nn.Parameter(torch.tensor(-3.0))
-        self._last_stats: Dict[str, float] = {}
+        self._last_stats: Dict[str, torch.Tensor] = {}
 
     def _make_group_index(self) -> torch.Tensor:
         idx = []
@@ -147,12 +147,15 @@ class GSPXController(nn.Module):
         d_s = self.to_s(p_s).to(cond.dtype) * gs
         d_r = self.to_r(p_r).to(cond.dtype) * gr
         d_c = self.to_cond(plan.mean(dim=1)).to(cond.dtype) * gc
+        # 2026-12-03 通信优化：这些只是诊断遥测，原先每次 forward 做 5 次
+        # GPU→CPU 同步（accum=2 时每步 10 次）。保留 GPU 标量，等真正打印时
+        # 再由 f-string 的 __format__ 取回，不改变数值、不影响辅助 loss。
         self._last_stats = {
-            "sigma_mean": float(s.float().mean()),
-            "gate_s": float(gs.float().mean()),
-            "gate_r": float(gr.float().mean()),
-            "plan_norm": float(plan.float().norm()),
-            "aux": float(aux.detach()),
+            "sigma_mean": s.detach().float().mean(),
+            "gate_s": gs.detach().float().mean(),
+            "gate_r": gr.detach().float().mean(),
+            "plan_norm": plan.detach().float().norm(),
+            "aux": aux.detach().float(),
         }
         return {"plan": plan, "d_s": d_s.unsqueeze(1), "d_r": d_r.unsqueeze(1),
                 "d_cond": d_c.unsqueeze(1), "aux_loss": aux, "stats": self._last_stats}

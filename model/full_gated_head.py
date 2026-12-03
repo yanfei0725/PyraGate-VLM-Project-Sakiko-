@@ -860,7 +860,7 @@ class FullGatedTokenHead(nn.Module):
 
         # 2026-11-24：金字塔/RPE 支路独立时间缩放 + 支路专属 RMSNorm。
         # 不与主干共享 timestep 调制和 Norm；最后线性层零权重、bias 0.02，
-        # 初始只给支路 2% 幅度，接续既有训练时不会推翻已学好的分支。
+        # 初始只给支路 2% 幅度，接续 step1200 时不会推翻已学好的分支。
         self.head_norm = nn.RMSNorm(self.Cmax, eps=1e-6)
         self.head_scale_emb = nn.Sequential(
             nn.Linear(t_emb_dim, 128), nn.SiLU(), nn.Linear(128, self.Cmax)
@@ -870,7 +870,7 @@ class FullGatedTokenHead(nn.Module):
 
         # 2026-11-24 A+B+C+D：投影前可学习缩放。只新增 1 个 Cmax 向量，
         # 放在 proj_out 之后、final_proj 之前，给 final_proj 一个幅值条件更好的输入。
-        # 初始全 1，接续既有训练时前向零扰动；训练只学额外增益。
+        # 初始全 1，接续 step1800 时前向零扰动；训练只学额外增益。
         self.pre_proj_scale = nn.Parameter(torch.ones(self.Cmax))
         self.pre_proj_low_l2 = 1e-5
         self.pre_proj_high_l2 = 1e-4

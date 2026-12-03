@@ -25,6 +25,7 @@ HELIOS-X 的新 FFN 候选，融合两种互补机制：
 """
 
 import math
+import os
 from typing import Optional, Tuple
 
 import torch
@@ -131,7 +132,10 @@ class HGConvGLU(nn.Module):
             raise ValueError(f"HGConvGLU grid {grid} -> {T*H*W} != token N {N}")
         # token 顺序与 uvit3d patchify 一致：view(B,T,H,W,C) 行优先。
         g4 = g.view(B, T, H, W, Cw).permute(0, 1, 4, 2, 3)  # [B,T,Cw,H,W]
-        if self.gate_spatial is not None:
+        if (self.gate_spatial is not None
+                and os.environ.get("SAKIKO_DISABLE_DEPTHWISE") != "1"):
+            # 2026-12-03 NaN 定位：ROCm + expandable_segments + depthwise conv
+            # 的 bf16 回退路径疑似产生 NaN。该开关只绕过前向，权重与 ckpt 完全不变。
             gs = self.gate_spatial(g4.reshape(B * T, Cw, H, W))
             gs = gs.view(B, T, Cw, H, W)
             g4 = g4 + gs

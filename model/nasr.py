@@ -102,8 +102,13 @@ class NASRRouter(nn.Module):
             nn.Linear(n_in, max(8, self.dim * 2)), nn.SiLU(),
             nn.Linear(max(8, self.dim * 2), 2 * len(self.groups)),
         )
-        # 输出整体门：初值 0，保证接入首步严格无影响。
-        self.out_gate = nn.Parameter(torch.tensor(0.0))
+        # 输出整体门：2026-12-03 从 0.0 改成 0.1。
+        # 原实现 out_gate=0 → tanh=0 → scale=0 → 所有 gain 全 0，
+        # 而 forward 带 @torch.no_grad() 且 gate 走 float(...detach())，
+        # 这个 0 永远学不动 —— 等于给全部注入模块装了永久关闭的总闸。
+        # 实测后果：plan_cond/nasr/spb/sds_hwm_bridge/sr_shared_proj 共 56 个
+        # 张量从 step2000（NASR 打开那一步）起 bit 级不变。
+        self.out_gate = nn.Parameter(torch.tensor(0.1))
         self._last: Dict[str, Any] = {}
         # 步号来源边界：train_staged.py 在冻结清单里，当前没有 _train_step 生产者。
         # 不能让 warmup 静默恒为 0（开了 NASR 却完全无注入）：未给外部步号时
@@ -160,7 +165,11 @@ class NASRRouter(nn.Module):
             feats.append(1.0 if bool(avail.get(g, True)) else 0.0)
         for g in self.groups:
             feats.append(float(conf_map.get(g, 0.5)))
-        x = torch.tensor([feats], dtype=self.route_mlp[0].weight.dtype)
+        # 2026-12-03：必须跟随权重 device。旧写法只给 dtype，x 恒在 CPU，
+        # 而 --nasr 在 with torch.device("cuda") 下构造权重在 GPU →
+        # route_mlp(x) 报 "mat1 is on cpu, other tensors on cuda:0"。
+        x = torch.tensor([feats], dtype=self.route_mlp[0].weight.dtype,
+                         device=self.route_mlp[0].weight.device)
         logits = self.route_mlp(x).view(2, len(self.groups))
         bias = torch.tanh(logits).float()                    # 有界扰动 ±1
 

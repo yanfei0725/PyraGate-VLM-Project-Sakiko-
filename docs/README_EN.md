@@ -2,7 +2,9 @@
 
 > 中文详见 [README.md](../README.md)。Condensed English overview of the project.
 
-Pure-PyTorch video flow-matching DiT backbone. No diffusers / flash-attn hard dependencies; instantiates and self-tests on CPU; GPU forward and staged training validated on AMD Radeon RX 7900 XT (ROCm 7.2.1, Windows).
+Pure-PyTorch video flow-matching DiT backbone. No diffusers / flash-attn hard dependencies; instantiates and self-tests on CPU; GPU forward and staged training run on AMD Radeon RX 7900 XT (ROCm 7.2.1 / 10.2, Windows).
+
+> **Version scope**: v3.0 = architecture snapshot (3.653B SDS backbone); v3.1 = full module wiring + training/diagnostic stage. **v3.1 has NOT reached visual quality targets** — see "v3.1 measured status" and "Honest boundaries".
 
 ## Model at a glance (v3.0)
 
@@ -28,6 +30,22 @@ Single state, multiple views: geometry is **not** duplicated — it is derived r
 | `asp_compiler.py` | Real prompt → `ASPPlan` compilation and injection | `tools/sample_video.py` | `--asp-plan` |
 
 `arch_boundaries.py` validates the boundary contract: production-consumer count (`n_unwired`), switch defaults, null contract, sidecar contract.
+
+## v3.1 measured status (2026-12-03)
+
+Measured training/diagnostic findings — meant to separate "wired" from "actually effective". **Visual quality has NOT met the target; do not read this section as convergence or readiness.**
+
+| Item | Measured finding |
+|---|---|
+| Mosaic root cause | The VAE decode path is healthy (real latents decode cleanly); step1600 blocky samples come from **unconverged model latents**, not the VAE and not the σ schedule |
+| σ schedule A/B | Three schedules (teacher shift8 / shift3 / uniform), same seed, 20 steps: flicker A=0.126 < B=0.147 < C=0.158 (counter-intuitive), all visually blocky — **schedule mismatch is not the high-σ cause** |
+| Five modules | In the step1600 checkpoint, plan_cond / world / n3d / asp / sidecar / dual_prior have **zero weights** — v3.1 capability reserve, absent from that ckpt, cannot explain or fix current quality |
+| Staged training | step1601→2100 completed; 20-step sampling is less blocky than step1600 but lacks clear semantics. Second stage hit NaN twice (step2500 / step2350); first non-finite at step2136, σ≈0.1484, whole forward output NaN |
+| NaN cause | gnorm threshold 15→30 did not help; 125-step runs point to **overheated learning rate** (lr-scale 20→10 is stable); latest clean ckpt is step2250 |
+| Sampling comparison | Same-seed 20-step check: step2250 has heavier high-frequency noise and looser structure than step2100 — **no visible gain, slight regression**; route paused per the "continue only on improvement" rule |
+| Bottleneck | Profiler: pure fwd/bwd 0.939 s/it vs 2.74 s/step training; bottleneck is **host sync** (`aten::_local_scalar_dense` 46%); swapping FA2 / WSL does not fix it; 62 stat accumulations moved to GPU tensors, read back on log steps only |
+| Optimizer state | `opt_gate` measured 109.285M params; fp32 state ≈874 MB → 8-bit ≈219 MB (≈655 MB saved). Added `--adamw8bit-gate` (opt_gate only, backbone Adafactor untouched, requires `--reset-optim`) |
+| bf16 small scale | `pre_proj_scale` updates are swallowed by bf16 quantization at 1.0; promoting to fp32 breaks forward dtype (reverted); correct fix is SR master with `--sr-modules` regex, keeping parameter itself bf16 |
 
 ## Repository layout
 
@@ -89,13 +107,13 @@ CI runs the same suite on every push (see `.github/workflows/selftest.yml`).
 
 - **CPU tests: 11 test files / 92 checks passing** — gate=0 bitwise identity regressions (`torch.equal`), real-vs-complex RoPE equivalence (≤1 ULP), checkpoint forward/backward equivalence, zero-gate identities, five-module wiring contracts, meta-device parameter hard assertion.
 - **Boundary contract**: `arch_boundaries.py` reports `n_unwired=0`, no WARN/BREAK, `ARCH_BOUNDARY_OK`; sidecar smoke 16/16 read-back.
-- **GPU verified (RX 7900 XT), on the v2.0 4.0B model**: bf16 forward with finite outputs; Triton kernel forward/backward parity; Triton-backend FA2 parity across 5 configurations. **The v3.0 3.653B topology has not been re-run on GPU** — see the honest boundaries below.
+- **GPU measurements**: on the v2.0 4.0B model — bf16 forward with finite outputs, Triton forward/backward parity, FA2 parity across 5 configs. The v3.0/3.1 3.653B topology has since had real GPU staged training and 20-step sampling (see "v3.1 measured status"), but **quality is below target and not converged**; a healthy pipeline is not evidence of capability.
 
 ## Honest boundaries
 
 1. **Structural verification ≠ quality target met**: the 92 CPU tests do **not** include GPU real-checkpoint forward, sampling-quality evaluation, or end-to-end convergence.
 2. **Plan conditioning and dual-prior are opt-in**: `plan_cond_enabled`, `--dual-prior`, `--partial-sidecar`, `--asp-plan` default off; verify compatibility with your own pipeline when enabling.
-3. **No completed distillation training yet**: losses and pipeline are defined and self-tested; the training line depends on data and the pre-encoded teacher-target flow.
+3. **Training not converged, quality below target**: staged training reached step2250, but step2250 sampling regressed vs step2100 and the second stage hit NaN twice; the training route is paused. `distill_loss.py` still only defines losses and self-tests.
 4. **GSA is a skeleton**: gate source currently uses the pooled condition vector (per-token features are a drop-in future change); GSA-vs-2+1D needs a real ablation.
 5. **VAE is path configuration only**; decode/tiled-decode belongs to the deployment chain, not this backbone.
 6. Deployment-side mechanisms (scheduling / caching / verification chains / output post-processing) are described in the whitepaper, not part of this repository.

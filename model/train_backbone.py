@@ -23,10 +23,15 @@ VLM / 北大桥 / cond_mod / t阈值 / OPS / Claude断言 / MoE 三专家 全部
 
 退出码：0=正常结束 / 42=OOM / 43=周期重启（均由 run_training_daemon.py 处理）。
 """
+import functools
 import os
 # ============ ROCm / MIOpen 调优（必须在 import torch 之前）============
 # 显存碎片治理（本机 ROCm 实测 expandable_segments 不生效，保留无害）
 os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:True")
+# ROCm Triton 调度/异步拷贝优化（不改数值，须早于 Triton kernel 首次编译）
+os.environ.setdefault("TRITON_HIP_USE_BLOCK_PINGPONG", "1")
+os.environ.setdefault("TRITON_HIP_USE_ASYNC_COPY", "1")
+os.environ.setdefault("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "1")
 # MIOpen 算法缓存：首次搜索最优 conv/norm 算法后落盘，后续重启不再重搜
 # （本模型大量 LayerNorm，norm 算法次优时每步多 0.2~0.4s）
 _MIOPEN_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miopen_cache")
@@ -103,6 +108,28 @@ def build_model(kind: str, args) -> UViT3D:
     cfg.band_cond_enabled = bool(getattr(args, "band_cond", False))
     cfg.helios_struct_mem = bool(getattr(args, "helios_struct_mem", False))
     cfg.helios_ebm_gate = bool(getattr(args, "helios_ebm_gate", False))
+    # 2026-12-03 v3.1 全模块：CLI 显式开关 → UViT3DConfig。默认 False/legacy，
+    # 与冻结 ckpt 构图一致；只有显式传 --plan-cond / --nasr / --spb 等才改图。
+    cfg.plan_cond_enabled = bool(getattr(args, "plan_cond", False))
+    cfg.nasr_enabled = bool(getattr(args, "nasr", False))
+    cfg.spb_enabled = bool(getattr(args, "spb", False))
+    cfg.sds_hwm_direct = bool(getattr(args, "sds_hwm_direct", False))
+    cfg.sr_shared_proj_enabled = bool(getattr(args, "sr_shared_proj", False))
+    cfg.sr_cond_mode = str(getattr(args, "sr_cond_mode", "legacy") or "legacy")
+    # split 模式必须让 S/R 链条件不同，否则 SRConditionConfig.__post_init__ 会拒绝。
+    def _off_list(raw):
+        return tuple(x.strip() for x in str(raw or "").split(",") if x.strip())
+    cfg.sr_cond_s_off = _off_list(getattr(args, "sr_cond_s_off", ""))
+    cfg.sr_cond_r_off = _off_list(getattr(args, "sr_cond_r_off", ""))
+    # 这些维度决定新模块的权重形状；训练与采样必须读同一组值，否则 ckpt
+    # 权重会 size mismatch 被 strict=False 丢弃。默认值与 sakiko 工厂一致。
+    cfg.plan_cond_rank = int(getattr(args, "plan_cond_rank", 64) or 64)
+    cfg.plan_cond_max_nodes = int(getattr(args, "plan_cond_max_nodes", 32) or 32)
+    cfg.sr_shared_proj_rank = int(getattr(args, "sr_shared_proj_rank", 64) or 64)
+    cfg.sds_hwm_state_dim = int(getattr(args, "sds_hwm_state_dim", 54) or 54)
+    cfg.spb_sem = int(getattr(args, "spb_sem", 256) or 256)
+    cfg.spb_slots = int(getattr(args, "spb_slots", 16) or 16)
+    cfg.spb_align_weight = float(getattr(args, "spb_align_weight", 0.05) or 0.05)
     # 2026-12-02 SRF / MSP（默认开；--srf 0 / --msp 0 用于 A 组消融）
     cfg.srf_enabled = bool(int(getattr(args, "srf", 1)))
     cfg.msp_enabled = bool(int(getattr(args, "msp", 1)))
@@ -304,6 +331,7 @@ def sinusoidal_timestep_embedding(t, dim, max_period=10000.0, t_scale=1000.0):
     return emb
 
 
+@functools.lru_cache(maxsize=8192)
 def _load_external_text_emb(path, device, dtype, cond_dim):
     """Read offline UMT5 cache; missing/zero must hard-fail, never silently zero."""
     p = str(path)

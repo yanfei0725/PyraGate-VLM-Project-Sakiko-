@@ -21,9 +21,25 @@ PyraGate Sakiko - 阶段感知训练器（16000 步总序列，适配当前 7900
 
 退出码：0 正常 / 42 OOM / 43 周期重启（由守护脚本拉起续训）。
 """
+import math
 import os
+
+# 2026-12-03 死机修复：device 0 是核显，其显存来自系统 RAM。必须在 import torch
+# 之前隐藏，避免默认设备分配把系统内存吃满。1 = RX 7900 XT。
+os.environ.setdefault("HIP_VISIBLE_DEVICES",
+                      os.environ.get("PYRAGATE_CUDA_DEVICE", "1"))
+
 # ===== ROCm / MIOpen 调优：必须在 import torch 之前（与 train_backbone.py 一致）=====
-os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:True")
+# 2026-12-03：本机 ROCm + HGConvGLU 3x3 depthwise conv 的 bf16 回退路径，
+# expandable_segments 疑似触发 NaN。PYRAGATE_NO_EXPANDABLE=1 可关闭做验证。
+if os.environ.get("PYRAGATE_NO_EXPANDABLE") != "1":
+    os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:True")
+# ROCm Triton：改善 AMD GPU 上 kernel 调度与异步拷贝；不改变数值。
+# 必须在 import torch / 首次编译 Triton kernel 之前设置。
+os.environ.setdefault("TRITON_HIP_USE_BLOCK_PINGPONG", "1")
+os.environ.setdefault("TRITON_HIP_USE_ASYNC_COPY", "1")
+# ROCm SDPA 若被 AOTriton 实验路径拖慢可达 12x；显式开启以拿到正常 kernel。
+os.environ.setdefault("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "1")
 _MIOPEN_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miopen_cache")
 os.makedirs(_MIOPEN_DB, exist_ok=True)
 os.environ.setdefault("MIOpenFindDbPath", _MIOPEN_DB)
@@ -753,10 +769,28 @@ def make_optimizers(model, args, param_source=None):
                                 "lr": 2e-4,
                                 "weight_decay": 0.0,
                                 "dual_sem_group": True})
-        opt_gate = torch.optim.AdamW(gate_groups, lr=args.gate_lr,
-                                     weight_decay=args.gate_wd,
-                                     betas=(0.9, 0.95), eps=1e-8)
-        print(f"[opt-gate] AdamW n_gate={len(gate)} n_head_final={len(head_final)} "
+        _use_8bit = bool(getattr(args, "adamw8bit_gate", False))
+        if _use_8bit:
+            try:
+                import bitsandbytes as bnb
+            except Exception as _bnb_err:
+                raise SystemExit(
+                    f"[fatal] --adamw8bit-gate 需要 bitsandbytes，但导入失败: {_bnb_err}"
+                ) from _bnb_err
+            if not bool(getattr(args, "reset_optim", False)):
+                raise SystemExit(
+                    "[fatal] --adamw8bit-gate 必须搭配 --reset-optim："
+                    "旧 fp32 AdamW 动量无法安全灌入 8-bit 状态。")
+            opt_gate = bnb.optim.AdamW8bit(
+                gate_groups, lr=args.gate_lr, weight_decay=args.gate_wd,
+                betas=(0.9, 0.95), eps=1e-8, min_8bit_size=4096)
+            _gate_kind = "AdamW8bit(uint8 state, >=4096 elems)"
+        else:
+            opt_gate = torch.optim.AdamW(gate_groups, lr=args.gate_lr,
+                                         weight_decay=args.gate_wd,
+                                         betas=(0.9, 0.95), eps=1e-8)
+            _gate_kind = "AdamW"
+        print(f"[opt-gate] {_gate_kind} n_gate={len(gate)} n_head_final={len(head_final)} "
               f"n_band_cond={len(band_cond)} n_band_head={len(band_head)} "
               f"n_freqrouter={len(freqrouter)} n_dual_sem={len(dual_sem)} "
               f"n_new_module={len(new_module)} lr={float(args.new_module_lr):.3e} "
@@ -2155,6 +2189,9 @@ def parse_args():
                          "full_head.pre_proj_scale）。默认 on；关闭则这类小 scale 仍原位 bf16。"
                          "注：sakiko promote_gate_params_fp32 跳过 dim=1，bf16_sr 旧 exclude 也"
                          "曾排除 pre_proj_scale，双重点排除。")
+    ap.add_argument("--adamw8bit-gate", action="store_true",
+                    help="opt_gate 改用 bitsandbytes AdamW8bit（>=4096 元素张量状态为 uint8）。"
+                         "必须搭配 --reset-optim；small tensors(<4096) 仍按 bitsandbytes 设计用 fp32。")
     ap.add_argument("--data-gate-report-dir", default="",
                     help="ds1 每批采样统计落盘目录（σ 分桶/质量分/来源分布，jsonl + 每 50 批 rollup）。"
                          "空=关闭。既有 --data-gate-report 仍是 ds2 门禁 JSON 输入，二者不冲突。")
@@ -2408,6 +2445,25 @@ def parse_args():
                     help="full/partial/uncond 微批权重")
     ap.add_argument("--partial-sidecar", default="",
                     help="partial 侧车 jsonl 路径；partial 任务按 sample_id 读取池化文本指针")
+    # 2026-12-03 v3.1 全模块：这些字段原先只在 UViT3DConfig 里，训练 CLI 没有入口，
+    # 导致 --arch new 也只能开 HAFB/FSDTCWPT/FusedLNGRN/HGMFused，开不到下面六项。
+    ap.add_argument("--plan-cond", action="store_true",
+                    help="启用 SemanticWorldPlan 节点/边投影（plan_cond_enabled）")
+    ap.add_argument("--nasr", action="store_true",
+                    help="启用 NASR 路由（out_gate 零初始化）")
+    ap.add_argument("--spb", action="store_true",
+                    help="启用 SPB 结构先验桥（无 spb_targets 时只有对齐损失）")
+    ap.add_argument("--sds-hwm-direct", action="store_true",
+                    help="SDS 世界状态绕过 ASTSceneInject 池化直连")
+    ap.add_argument("--sr-shared-proj", action="store_true",
+                    help="共享 trunk + S/R 双出口投影（出口零初始化）")
+    ap.add_argument("--sr-cond-mode", choices=("legacy", "split"), default="legacy",
+                    help="S/R 条件模式；split 才启用分离条件")
+    ap.add_argument("--sr-cond-s-off", default="",
+                    help="split 模式下 S 链关闭的条件类，逗号分隔；合法值 text/plan/state/event/geometry/pooled")
+    ap.add_argument("--sr-cond-r-off", default="",
+                    help="split 模式下 R 链关闭的条件类，逗号分隔；合法值同上。"
+                         "S/R 必须不同，否则 sr_condition_config 会拒绝（identical chains are legacy）")
     ap.add_argument("--multi-scale-align-weight", type=float, default=0.0,
                     help="多尺度文本特征对齐总权重；0=关")
     ap.add_argument("--align-w-shallow", type=float, default=0.05)
@@ -2739,9 +2795,7 @@ def _startup_trace(msg):
     """启动阶段落盘打点：PowerShell 重定向有缓冲，日志看不到时用它定位卡点。"""
     try:
         import time as _t, os as _os
-        _trace_path = _os.environ.get("PYRAGATE_TRACE_LOG") or _os.path.join(
-            _os.path.dirname(_os.path.abspath(__file__)), "..", "logs", "startup_trace.log")
-        with open(_trace_path, "a", encoding="utf-8") as _f:
+        with open(r"K:/ai/_engines/_bridge/pyragate/logs/startup_trace.log", "a", encoding="utf-8") as _f:
             _f.write(f"{_t.strftime('%H:%M:%S')} pid={_os.getpid()} {msg}\n")
     except Exception:
         pass
@@ -2777,6 +2831,10 @@ def main():
         return
 
     _load_runtime()  # 真正开训前才 import torch；dry-run 不触发 ROCm
+    # 2026-12-03：torch 2.14+rocm10.2 下 device 0 是核显(gfx1036)，且 FLASH/EFFICIENT
+    # SDPA 后端在 gfx1100 上报 hipErrorInvalidImage。统一选独显 + 强制 MATH。
+    from gpu_env_fix import apply_gpu_env_fix
+    apply_gpu_env_fix()
     _startup_trace("runtime imported")
     # 2026-11-25: seed 设置原先在 _load_runtime() 之前引用 torch，带 --seed 必 NameError。
     if getattr(args, "seed", 0):
@@ -2851,6 +2909,39 @@ def main():
             torch.set_default_dtype(torch.bfloat16)
             model = build_model(args.model, args)
         model = model.to(device).to(dtype).train()
+        # NAN_MOD=1：按模块名挂前向探针，定位第一个输出非有限的模块。
+        # 默认关闭；只在 NAN_MOD 环境变量显式开启时注册，生产路径零开销。
+        if os.environ.get("NAN_MOD") == "1":
+            _nan_watch = ("gspx", "nasr", "spb", "sr_shared_proj",
+                          "sds_hwm_bridge", "plan_cond", "helios_struct_mem",
+                          "helios_ebm_gate", "msp", "full_head",
+                          "enc_blocks.", "dec_blocks.", "bottleneck.")
+            _nan_hits = {"n": 0}
+
+            def _mk_nan_hook(_nm):
+                def _hook(_mod, _inp, _out):
+                    if _nan_hits["n"] >= 12:
+                        return
+                    _tensors = []
+                    if isinstance(_out, torch.Tensor):
+                        _tensors = [_out]
+                    elif isinstance(_out, (tuple, list)):
+                        _tensors = [x for x in _out if torch.is_tensor(x)]
+                    elif isinstance(_out, dict):
+                        _tensors = [x for x in _out.values() if torch.is_tensor(x)]
+                    for _t in _tensors:
+                        if _t.numel() and not torch.isfinite(_t.detach()).all():
+                            _nan_hits["n"] += 1
+                            print(f"[NAN-MODULE] {_nm} shape={tuple(_t.shape)} "
+                                  f"bad={int((~torch.isfinite(_t.detach())).sum())} "
+                                  f"hit={_nan_hits['n']}", flush=True)
+                            break
+                return _hook
+
+            for _nm, _mod in model.named_modules():
+                if any(_nm == w or _nm.startswith(w) for w in _nan_watch):
+                    _mod.register_forward_hook(_mk_nan_hook(_nm))
+            print("[nan-mod] 前向 NaN 探针已注册", flush=True)
         # 2026-11-30 审计 P2：SDS 工厂 repa_dim=0（无 repa_proj/tap），
         # 若 CLI 仍带默认 --repa-weight>0，训练循环会 fatal。此处显式归零+告警，
         # 保留非 SDS 模型的 fail-fast 接线保护不变。
@@ -2933,7 +3024,11 @@ def main():
     resume_train_state = {}
     resume_optim_state = {}
     if args.resume and os.path.isfile(args.resume):
-        ck = torch.load(args.resume, map_location="cpu", weights_only=False)
+        # 2026-12-03：ckpt 直落 GPU。旧路径 map_location="cpu" 把 7.41GB 权重
+        # + 0.48GB optimizer_state 全读进系统 RAM，再叠加 GPU 上构建的 4B 模型，
+        # 实测系统 free RAM 从 13.6GiB 暴跌到 1.2GiB 触发内存保险丝。
+        # 与 sample_video.py 一致：张量直落已选独显，CPU RSS 峰值 <0.5GiB。
+        ck = torch.load(args.resume, map_location=device, weights_only=False)
         resume_train_state = dict(ck.get("train_state") or {})
         resume_optim_state = dict(ck.get("optimizer_state") or {})
         resume_optim_names = dict(ck.get("optimizer_param_names") or {})
@@ -3126,6 +3221,8 @@ def main():
             start_step = int(ck.get("step", 0)) + 1
         del ck, ck_sd
         gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()  # 释放 ckpt 直载 GPU 占用的临时显存
         print(f"[resume] {args.resume} -> step {start_step}（ck 已释放）", flush=True)
     elif args.resume:
         raise SystemExit(f"[fatal] resume 文件不存在: {args.resume}")
@@ -3154,6 +3251,35 @@ def main():
                 # 让高流成为真正的零残差，之后由 x0/hp 损失决定是否长出来。
                 fh.high_out.weight.zero_()
                 fh.high_out.bias.zero_()
+        # 2026-12-03：修复"死门"。这几个门在旧 ckpt 里是 0，续训按 key 加载会把
+        # 构造期的非零初始化覆盖回 0，于是整条注入链永久失效：
+        #   nasr.out_gate=0        → tanh=0 → scale=0 → 所有 gain 全 0
+        #   sds_hwm_bridge.gate=0  → 与零初始化出口构成双零，梯度互相抵消
+        # 实测：plan_cond/nasr/spb/sds_hwm_bridge/sr_shared_proj 共 56 个张量
+        # 从 step2000 起 bit 级不变。这里做一次显式下限修复并打印。
+        with torch.no_grad():
+            _nr = getattr(model, "nasr", None)
+            if _nr is not None and hasattr(_nr, "out_gate"):
+                _ov = float(_nr.out_gate)
+                if abs(_ov) < 1e-6:
+                    _nr.out_gate.data.fill_(0.1)
+                    print("[init] nasr.out_gate 死门修复 0 -> 0.1"
+                          "（否则所有注入 gain 恒 0）", flush=True)
+                # warmup 用的是 NASR 内部计数器，每个进程从 0 重新数；
+                # 续训段只有 150 步 → warm=0.15，实测 gain 只有 7e-5。
+                # 全局步号早已远超 warmup，这里显式置 0 表示不再 warmup。
+                if int(getattr(_nr, "warmup_steps", 0) or 0) > 0:
+                    print(f"[init] nasr.warmup_steps {int(_nr.warmup_steps)} -> 0"
+                          "（续训内部计数器每进程归零，warm 恒≈0 会压死注入）",
+                          flush=True)
+                    _nr.warmup_steps = 0
+            _br = getattr(model, "sds_hwm_bridge", None)
+            if _br is not None and hasattr(_br, "gate"):
+                _bv = float(_br.gate)
+                if abs(_bv) < 1e-6:
+                    _br.gate.data.fill_(1e-2)
+                    print("[init] sds_hwm_bridge.gate 死门修复 0 -> 1e-2"
+                          "（出口零初始化 + 门零 = 双零死锁）", flush=True)
                 print("[init] full_head.high_out 清零：高流从零残差开始", flush=True)
 
     if args.resume_state:
@@ -3768,71 +3894,132 @@ def main():
             prof = {"data": 0.0, "fwd": 0.0, "aux": 0.0, "bwd": 0.0,
                     "clip": 0.0, "opt": 0.0}
             prof_step0 = time.time()
+            # 2026-12-03 提速#4：辅助统计留 GPU 累加，只在日志步取回。
+            # step_loss/step_zero/step_cos/step_cos_dc/step_hi_gnorm 仍是 Python float：
+            # 它们参与 running/best_loss/min() 每步控制流，改张量会把同步挪到别处。
+            _ZERO = torch.zeros((), device=device, dtype=torch.float32)
+            def _stat_t(v):
+                return (v.detach().float() if isinstance(v, torch.Tensor)
+                        else torch.as_tensor(float(v), device=device, dtype=torch.float32))
             step_loss, step_zero, step_cos = 0.0, 0.0, 0.0
             step_cos_dc = 0.0
-            step_patch = 0.0
-            step_anti = 0.0
-            step_detail = 0.0
-            step_skipreg = 0.0
-            step_boundary = 0.0
-            step_patchbnd = 0.0
-            step_chstd = 0.0
-            step_psd = 0.0
-            step_frame = 0.0
-            step_tokenbd = 0.0
-            step_corr = 0.0
-            step_corr_pen = 0.0
-            step_tbdf = 0.0
-            step_vmag = 0.0
-            step_corr_w = 0.0
-            step_rms_w = 0.0
-            step_scale_reg = 0.0
-            step_pre_l2 = 0.0
-            step_flat = 0.0
-            step_std = 0.0
-            step_local = 0.0
-            step_spec = 0.0
-            step_temporal = 0.0
-            step_fdiff = 0.0
-            step_lag_patch = 0.0
-            step_lag_hf = 0.0
-            step_lag_fdiff = 0.0
-            step_msc = 0.0
+            step_patch = _ZERO.clone()
+
+            step_anti = _ZERO.clone()
+
+            step_detail = _ZERO.clone()
+
+            step_skipreg = _ZERO.clone()
+
+            step_boundary = _ZERO.clone()
+
+            step_patchbnd = _ZERO.clone()
+
+            step_chstd = _ZERO.clone()
+
+            step_psd = _ZERO.clone()
+
+            step_frame = _ZERO.clone()
+
+            step_tokenbd = _ZERO.clone()
+
+            step_corr = _ZERO.clone()
+
+            step_corr_pen = _ZERO.clone()
+
+            step_tbdf = _ZERO.clone()
+
+            step_vmag = _ZERO.clone()
+
+            step_corr_w = _ZERO.clone()
+
+            step_rms_w = _ZERO.clone()
+
+            step_scale_reg = _ZERO.clone()
+
+            step_pre_l2 = _ZERO.clone()
+
+            step_flat = _ZERO.clone()
+
+            step_std = _ZERO.clone()
+
+            step_local = _ZERO.clone()
+
+            step_spec = _ZERO.clone()
+
+            step_temporal = _ZERO.clone()
+
+            step_fdiff = _ZERO.clone()
+
+            step_lag_patch = _ZERO.clone()
+
+            step_lag_hf = _ZERO.clone()
+
+            step_lag_fdiff = _ZERO.clone()
+
+            step_msc = _ZERO.clone()
+
             _lag_metrics = {}
-            step_x0 = 0.0
-            step_msnr = 0.0
-            step_hi_lowfreq = 0.0
-            step_ms_anti = 0.0
-            step_antigrid = 0.0
-            step_x0cos = 0.0
-            step_coarse = 0.0
-            step_repa = 0.0
-            step_syn = 0.0
-            step_gspx = 0.0
-            step_hi_mult = 0.0
-            step_dc = 0.0
-            step_stdreg = 0.0
-            step_x0hp = 0.0
-            step_x0f = 0.0
-            step_x0f_low = 0.0
-            step_x0f_mid = 0.0
-            step_x0f_high = 0.0
+            step_x0 = _ZERO.clone()
+
+            step_msnr = _ZERO.clone()
+
+            step_hi_lowfreq = _ZERO.clone()
+
+            step_ms_anti = _ZERO.clone()
+
+            step_antigrid = _ZERO.clone()
+
+            step_x0cos = _ZERO.clone()
+
+            step_coarse = _ZERO.clone()
+
+            step_repa = _ZERO.clone()
+
+            step_syn = _ZERO.clone()
+
+            step_gspx = _ZERO.clone()
+
+            step_hi_mult = _ZERO.clone()
+
+            step_dc = _ZERO.clone()
+
+            step_stdreg = _ZERO.clone()
+
+            step_x0hp = _ZERO.clone()
+
+            step_x0f = _ZERO.clone()
+
+            step_x0f_low = _ZERO.clone()
+
+            step_x0f_mid = _ZERO.clone()
+
+            step_x0f_high = _ZERO.clone()
+
             step_x0fft = 0.0          # 阶段1独立 FFT 分支
             step_x0wpt = 0.0          # 阶段1独立 WPT 分支
             step_x0dtc = 0.0          # DTCWPT 双树复小波包分支
             step_x0fft_n = 0          # 触发次数（accum 内 micro 数）
             step_x0wpt_n = 0
             step_x0dtc_n = 0
-            step_vbl = 0.0
-            step_vbm = 0.0
-            step_vbh = 0.0
-            step_bsreg = 0.0
-            step_ltv = 0.0
-            step_lc = 0.0
-            step_t_sum = 0.0
+            step_vbl = _ZERO.clone()
+
+            step_vbm = _ZERO.clone()
+
+            step_vbh = _ZERO.clone()
+
+            step_bsreg = _ZERO.clone()
+
+            step_ltv = _ZERO.clone()
+
+            step_lc = _ZERO.clone()
+
+            # 2026-12-03：σ 统计留 GPU 累加，避免每个 micro 都 float() 同步。
+            # 只在日志步（--log-every，默认20）一次性取回，同步从每步3次降到每20步3次。
+            step_t_sum = torch.zeros((), device=device, dtype=torch.float32)
             step_t_n = 0
-            step_t_min = float("inf")
-            step_t_max = float("-inf")
+            step_t_min = torch.tensor(float("inf"), device=device, dtype=torch.float32)
+            step_t_max = torch.tensor(float("-inf"), device=device, dtype=torch.float32)
             step_boosted = 0
             step_hi_gnorm = 0.0
             skip_update = False
@@ -4080,7 +4267,10 @@ def main():
                     _keep_text = _text_dir_on and (
                         spec.mode == "distill" or bool(getattr(args, "self_text", True)))
                     if _keep_text:
-                        if text_emb is None or float(text_emb.abs().max()) == 0.0:
+                        # 2026-12-03：用布尔全零判定替代 float(abs().max())，
+                        # 后者每步一次 GPU→CPU 标量同步；bool(tensor.all()) 同为该开销，
+                        # 但可配合下方条件只在配置了 text-emb-dir 时执行（本轮未配，恒跳过）。
+                        if text_emb is None or bool((text_emb == 0).all()):
                             raise RuntimeError(
                                 f"text_emb_dir 已设置但本步 text_emb 为零/为空 "
                                 f"(mode={spec.mode}, ds={spec.ds})")
@@ -4258,9 +4448,10 @@ def main():
                 # 记录本 micro 实际生效的 σ（rollout/self-renoise 重采样后的最终 t），
                 # 供日志统计 mean/min/max 证明高/低 σ 区间真的落到训练步上。
                 _t_flat = t.detach().float().reshape(-1)
-                step_t_sum += float(_t_flat.mean())
-                step_t_min = min(step_t_min, float(_t_flat.min()))
-                step_t_max = max(step_t_max, float(_t_flat.max()))
+                # 异步化：张量留在 GPU 上累加，不再每个 micro 都 float() 拉回 CPU。
+                step_t_sum = step_t_sum + _t_flat.mean()
+                step_t_min = torch.minimum(step_t_min, _t_flat.min())
+                step_t_max = torch.maximum(step_t_max, _t_flat.max())
                 step_t_n += 1
                 # 双流 Head 的幅值目标：按当前 batch 真实 target v=noise-x0 的
                 # per-sample RMS 动态给，废除固定 0.06+0.22*sigmoid 曲线。
@@ -4354,7 +4545,7 @@ def main():
                         _msc = (1.0 - torch.nn.functional.cosine_similarity(
                             _fa_p, _fb_p, dim=1, eps=1e-6)).mean()
                         loss = loss + args.msc_weight * _msc
-                        step_msc += float(_msc.detach())
+                        step_msc += _stat_t(_msc.detach())
                 # ------------------------------------------------------------------
                 # Lazy-guard: a flow model can lower MSE by predicting a smooth
                 # constant / washed-out field.  This check is deliberately
@@ -4464,7 +4655,7 @@ def main():
                                             float(args.x0_hi_balance_max))
                                 _hyb_x0_w = torch.where(
                                     _hi_mask, _hyb_x0_w * _mult, _hyb_x0_w)
-                                step_hi_mult += float(_mult[_hi_mask].mean().detach())
+                                step_hi_mult += _stat_t(_mult[_hi_mask].mean().detach())
                     else:
                         _hi_mask = _sig_flat >= float(args.x0_high_sigma_threshold)
                 else:
@@ -4612,7 +4803,7 @@ def main():
                                 _repa_scale = 0.0
                             loss = (loss + float(args.repa_weight)
                                     * _repa_scale * _repa_loss)
-                            step_repa += float(_repa_loss.detach())
+                            step_repa += _stat_t(_repa_loss.detach())
                         except Exception as _repa_e:
                             # fail-fast：cache 缺失/维度不符/对齐失败直接中断，不静默跳过。
                             raise RuntimeError(
@@ -4628,7 +4819,7 @@ def main():
                     _tv_w = (_low_tv[..., :, 1:] - _low_tv[..., :, :-1]).abs().mean()
                     _tv = 0.5 * (_tv_h + _tv_w)
                     loss = loss + args.low_tv_loss * _tv
-                    step_ltv += float(_tv.detach())
+                    step_ltv += _stat_t(_tv.detach())
                 if (args.rollout2_low_consistency > 0
                         and _rollout_x0_pred0 is not None):
                     # 两步 rollout 的低频结构一致性：第二部 x0hat 的 low band
@@ -4640,7 +4831,7 @@ def main():
                     _lc = torch.nn.functional.mse_loss(
                         _lc_a.float() / _lc_rms, _lc_b.float() / _lc_rms)
                     loss = loss + args.rollout2_low_consistency * _lc
-                    step_lc += float(_lc.detach())
+                    step_lc += _stat_t(_lc.detach())
                 _sig_w = 1.0
                 if args.x0_sigma_weight or args.x0_sigma_power != 1.0:
                     # 2026-11-27 修复：必须逐样本按 σ 加权，不能取 batch mean。
@@ -4659,7 +4850,7 @@ def main():
                     _msnr_w = (float(args.min_snr_gamma) / _snr.clamp_min(1e-6)
                                ).clamp(max=1.0)
                     _sig_w = _sig_w * _msnr_w
-                    step_msnr += float(_msnr_w.mean().detach())
+                    step_msnr += _stat_t(_msnr_w.mean().detach())
                 _x0_w = _sig_w * _hyb_x0_w
                 _x0_ref = x0.float()
                 if (args.x0_target == "teacher" and teacher_nt is not None
@@ -4689,7 +4880,7 @@ def main():
                     if bool(_hi_mask.any()):
                         _x0_loss_hi = args.x0_loss * (
                             (_x0_w * _x0_se)[_hi_mask]).mean()
-                    step_x0 += float(x0_mse.detach())
+                    step_x0 += _stat_t(x0_mse.detach())
                 if args.x0_coarse_weight > 0:
                     # NCR 粗粒度布局：高σ 先把 2×2 均值池化后的全局布局对齐，
                     # 不新增 coarse 参数头；必须复用 _x0_ref，不能改回 real x0。
@@ -4711,7 +4902,7 @@ def main():
                         _coarse_loss = args.x0_coarse_weight * (
                             (_x0_w * _coarse_se)[_coarse_mask]).mean()
                         loss = loss + _coarse_loss
-                        step_coarse += float(_coarse_loss.detach())
+                        step_coarse += _stat_t(_coarse_loss.detach())
                 if args.x0_dc_loss > 0:
                     # DC 对齐（不是压零）：x0hat 的每通道(T,H,W)均值必须等于真实 x0 的
                     # 同口径均值。真实 latent 本身允许有正常偏色（每通道均值可达 ±0.4），
@@ -4720,14 +4911,14 @@ def main():
                     _dc_t = _x0_ref_freq.mean(dim=(2, 3, 4)).detach()
                     dc_reg = torch.nn.functional.mse_loss(_dc, _dc_t)
                     loss = loss + args.x0_dc_loss * dc_reg
-                    step_dc += float(dc_reg.detach())
+                    step_dc += _stat_t(dc_reg.detach())
                 if args.x0_std_loss > 0:
                     # 幅值正则：每样本每通道 std 对齐真实 x0 的 std（真实侧 detach）。
                     _sd = _x0hat_freq.std(dim=(2, 3, 4), unbiased=False)
                     _sd_t = _x0_ref_freq.std(dim=(2, 3, 4), unbiased=False).detach()
                     std_reg = torch.nn.functional.mse_loss(_sd, _sd_t)
                     loss = loss + args.x0_std_loss * std_reg
-                    step_stdreg += float(std_reg.detach())
+                    step_stdreg += _stat_t(std_reg.detach())
                 if args.x0_cos_high_weight > 0:
                     # 高 σ 方向监督：MSE 可被幅值/DC 项主导，cos 直接罚方向。
                     _cos_x0 = _masked_cos_x0(x0hat, _x0_ref, _frame_valid)
@@ -4735,7 +4926,7 @@ def main():
                     if bool(_cos_mask.any()):
                         cos_high = (1.0 - _cos_x0[_cos_mask]).mean()
                         loss = loss + args.x0_cos_high_weight * cos_high
-                        step_x0cos += float(cos_high.detach())
+                        step_x0cos += _stat_t(cos_high.detach())
                 if args.x0_hp_loss > 0 or "hf" in args._lag_set:
                     # 只盯 2x2 patch 内高频，专门防 x0hat 退化成 32px 色块。
                     _B0, _C0, _T0, _H0, _W0 = x0hat.shape
@@ -4746,7 +4937,7 @@ def main():
                     hp_mse = _masked_mean_all(
                         (_xh - _x0h.detach()).pow(2), _frame_valid)
                     loss = loss + args.x0_hp_loss * _sig_w * hp_mse
-                    step_x0hp += float(hp_mse.detach())
+                    step_x0hp += _stat_t(hp_mse.detach())
                     if "hf" in args._lag_set:
                         _hf_ratio = _xh.std(dim=(4, 6)).mean() / (
                             _x0h.std(dim=(4, 6)).mean() + 1e-6)
@@ -4757,7 +4948,7 @@ def main():
                         _hf_viol = torch.relu(
                             float(args.lagrange_hf_target) - _hf_ratio)
                         loss = loss + _hf_coef * _hf_viol
-                        step_lag_hf += float(_hf_viol.detach())
+                        step_lag_hf += _stat_t(_hf_viol.detach())
                         _lag_metrics["hf"] = float(_hf_ratio.detach())
                 if args.x0_fourier_loss > 0:
                     # 2026-11-29: 默认 WPT 局部频带 loss（逐 patch、逐通道），
@@ -4781,7 +4972,7 @@ def main():
                         weight=float(args.x0_fourier_loss),
                             sigma=sigma, sigma_weighted=bool(args.fourier_sigma_weight))
                     loss = loss + x0f_loss
-                    step_x0f += float(x0f_loss.detach())
+                    step_x0f += _stat_t(x0f_loss.detach())
                     with torch.no_grad():
                         if _SPECTRUM_BACKEND == 'wpt':
                             from wavelet_loss import wpt_band_ratios
@@ -4790,9 +4981,9 @@ def main():
                                 levels=int(getattr(args, 'wpt_levels', 3))).mean(dim=0)
                         else:
                             _br = x0_band_energy_ratios(x0hat.detach()).mean(dim=0)
-                    step_x0f_low += float(_br[0])
-                    step_x0f_mid += float(_br[1])
-                    step_x0f_high += float(_br[2])
+                    step_x0f_low += _stat_t(_br[0])
+                    step_x0f_mid += _stat_t(_br[1])
+                    step_x0f_high += _stat_t(_br[2])
                 # 2026-11-30 阶段1最小拆分：独立 FFT / WPT 分支。
                 # 只有显式传新权重才计算；legacy --x0-fourier-loss 路径完全不碰，
                 # 因此 B0(全关) 与旧行为的唯一差别就是这两个 if 都不进。
@@ -4801,7 +4992,7 @@ def main():
                         _x0hat_freq, _x0_ref_freq, weight=float(args.x0_fft_loss),
                         sigma=sigma, sigma_weighted=bool(args.fourier_sigma_weight))
                     loss = loss + x0fft_loss
-                    step_x0fft += float(x0fft_loss.detach())
+                    step_x0fft += _stat_t(x0fft_loss.detach())
                     step_x0fft_n += 1
                 if args.x0_wpt_loss > 0:
                     from wavelet_loss import x0_wavelet_band_loss as _x0_wpt_loss_fn
@@ -4814,7 +5005,7 @@ def main():
                         collapse_grad_mode=str(getattr(args, 'wpt_collapse_mode', 'ema')),
                         collapse_ema_decay=float(getattr(args, 'wpt_collapse_ema_decay', 0.9)))
                     loss = loss + x0wpt_loss
-                    step_x0wpt += float(x0wpt_loss.detach())
+                    step_x0wpt += _stat_t(x0wpt_loss.detach())
                     step_x0wpt_n += 1
                 if args.x0_dtcwpt_loss > 0:
                     from wavelet_loss import x0_dtcwpt_band_loss as _x0_dtc_loss_fn
@@ -4829,7 +5020,7 @@ def main():
                         collapse_ema_key='dtcwpt',
                         shift=int(getattr(args, 'dtcwpt_shift', 1)))
                     loss = loss + x0dtc_loss
-                    step_x0dtc += float(x0dtc_loss.detach())
+                    step_x0dtc += _stat_t(x0dtc_loss.detach())
                     step_x0dtc_n += 1
                 # 2026-11-29 MRSE-UDiT / UAAP-UDiT：E6 可靠性监督 + E5 route-shift（隔步触发）
                 # 二者共用同一套 e6/e5 loss，只是可靠性图来源与权重前缀不同。
@@ -4910,9 +5101,9 @@ def main():
                     _vbm = args.v_band_loss * float(args.v_band_w_mid) * _bm
                     _vbh = args.v_band_loss * float(args.v_band_w_high) * _bhh
                     loss = loss + _vbl + _vbm + _vbh
-                    step_vbl += float(_bl.detach())
-                    step_vbm += float(_bm.detach())
-                    step_vbh += float(_bhh.detach())
+                    step_vbl += _stat_t(_bl.detach())
+                    step_vbm += _stat_t(_bm.detach())
+                    step_vbh += _stat_t(_bhh.detach())
                 if args.band_head_lr and args.v_band_loss > 0:
                     # bandlr：low 是软直接预测（final_low = base_low + g*(head_low-base_low)），
                     # mid/high 是残差。监督对象仍是 v_teacher=noise-x0 的三频带残差；
@@ -4941,15 +5132,15 @@ def main():
                                     "enable_band_lr_high", False)):
                         _bh2 = _bl_mse(_blh[2], _vt_h2 - _blb[2])
                         _vbh2 = args.v_band_loss * float(args.v_band_w_high) * _bh2
-                        step_vbh += float(_bh2.detach())
+                        step_vbh += _stat_t(_bh2.detach())
                     loss = loss + _vbl2 + _vbm2 + _vbh2
-                    step_vbl += float(_bl2.detach())
-                    step_vbm += float(_bm2.detach())
+                    step_vbl += _stat_t(_bl2.detach())
+                    step_vbm += _stat_t(_bm2.detach())
                     _sreg = getattr(model, "_last_bandlr_structure_reg", None)
                     if args.bandlr_structure_loss > 0 and _sreg is not None:
                         _sr = args.bandlr_structure_loss * _sreg
                         loss = loss + _sr
-                        step_bsreg += float(_sr.detach())
+                        step_bsreg += _stat_t(_sr.detach())
                 if (args.patch_mean_loss > 0 or args.anti_collapse > 0
                         or args.boundary_loss > 0 or args.patch_boundary_loss > 0
                         or args.channel_std_loss > 0 or args.psd_loss > 0
@@ -4974,7 +5165,7 @@ def main():
                         std_ratio = sp_std / (st_std + 1e-6)
                         std_loss = torch.relu(0.95 - std_ratio).pow(2).mean()
                         loss = loss + args.std_loss * std_loss
-                        step_std += float(std_loss.detach())
+                        step_std += _stat_t(std_loss.detach())
                     pm_pred = x0hat.reshape(B0, C0, T0, H0 // pph, pph,
                                             W0 // ppw, ppw).mean(dim=(4, 6))
                     if args.corr_loss > 0:
@@ -4991,7 +5182,7 @@ def main():
                     if args.patch_mean_loss > 0:
                         patch_loss = torch.nn.functional.mse_loss(pm_pred, pm_tgt)
                         loss = loss + args.patch_mean_loss * patch_loss
-                        step_patch += float(patch_loss.detach())
+                        step_patch += _stat_t(patch_loss.detach())
                     if args.local_contrast_loss > 0:
                         # patch 均值的一阶差分幅值：直接约束 32px 块之间的局部对比，
                         # 不要求整块均值对齐，避免 patch_mean MSE 把画面拉成常色块。
@@ -5002,11 +5193,11 @@ def main():
                         local_loss = 0.5 * (torch.nn.functional.l1_loss(dp_h, dt_h)
                                             + torch.nn.functional.l1_loss(dp_w, dt_w))
                         loss = loss + args.local_contrast_loss * local_loss
-                        step_local += float(local_loss.detach())
+                        step_local += _stat_t(local_loss.detach())
                     if args.spectrum_loss > 0:
                         spec_loss = spectrum_shape_loss(x0hat, x0)
                         loss = loss + args.spectrum_loss * spec_loss
-                        step_spec += float(spec_loss.detach())
+                        step_spec += _stat_t(spec_loss.detach())
                     if args.temporal_loss > 0 and x0hat.shape[2] > 1:
                         # 时间差分匹配：约束帧间变化幅值和方向，而不是简单压成静态。
                         td_p = x0hat[:, :, 1:] - x0hat[:, :, :-1]
@@ -5014,7 +5205,7 @@ def main():
                         temporal_loss = _masked_mean_transition(
                             (td_p - td_t).abs(), _frame_valid)
                         loss = loss + args.temporal_loss * temporal_loss
-                        step_temporal += float(temporal_loss.detach())
+                        step_temporal += _stat_t(temporal_loss.detach())
                     if args.anti_collapse > 0 or "patch" in args._lag_set:
                         # 非对称防方块：32px 方块的判据不是“patch 均值方差低”，而是
                         # **patch 内细节方差低 + patch 边界跳变**。这里只惩罚前者：
@@ -5028,7 +5219,7 @@ def main():
                                  (det_t.std(dim=(4, 6)) + 1e-6))
                         anti_loss = torch.relu(0.85 - ratio).pow(2).mean()
                         loss = loss + args.anti_collapse * anti_loss
-                        step_anti += float(anti_loss.detach())
+                        step_anti += _stat_t(anti_loss.detach())
                     if "patch" in args._lag_set:
                         # 自适应 λ：约束 c = patch_ratio - target >= 0。
                         # 与 anti_collapse 的“patch 内 std / target std”不同，
@@ -5042,7 +5233,7 @@ def main():
                         _viol = torch.relu(
                             float(args.lagrange_patch_target) - _patch_ratio)
                         loss = loss + _coef * _viol
-                        step_lag_patch += float(_viol.detach())
+                        step_lag_patch += _stat_t(_viol.detach())
                         _lag_metrics["patch"] = float(_patch_ratio.detach())
                     if args.boundary_loss > 0:
                         # 32px 方块在 latent 上就是 2px patch 边界周期跳变。
@@ -5059,7 +5250,7 @@ def main():
                         b_ratio = (bh + bw) / (inner + 1e-6)
                         bnd_loss = torch.relu(b_ratio - args.boundary_margin).pow(2)
                         loss = loss + args.boundary_loss * bnd_loss
-                        step_boundary += float(bnd_loss.detach())
+                        step_boundary += _stat_t(bnd_loss.detach())
                     if args.patch_boundary_loss > 0:
                         # 32px 方块的核心是相邻 2x2 token 均值整块跳变，而不是块内像素。
                         # 以干净 x0 的同位置 patch 均值跳变为基准，只罚 pred 超出
@@ -5074,7 +5265,7 @@ def main():
                             jp_w - args.patch_boundary_margin * jt_w - 1e-4).pow(2)
                         pb_loss = 0.5 * (pb_h.mean() + pb_w.mean())
                         loss = loss + args.patch_boundary_loss * pb_loss
-                        step_patchbnd += float(pb_loss.detach())
+                        step_patchbnd += _stat_t(pb_loss.detach())
                     if args.channel_std_loss > 0:
                         # 逐通道 std 匹配：全局 std 正常但通道塌缩时，VAE 解码会变糊/出网格。
                         # 只罚 pred 低于 target 的部分，避免把噪声当细节奖励。
@@ -5084,11 +5275,11 @@ def main():
                         chstd_loss = torch.relu(
                             args.channel_std_target - ch_ratio).pow(2).mean()
                         loss = loss + args.channel_std_loss * chstd_loss
-                        step_chstd += float(chstd_loss.detach())
+                        step_chstd += _stat_t(chstd_loss.detach())
                     if args.psd_loss > 0:
                         psd_loss = radial_psd_loss(x0hat, x0)
                         loss = loss + args.psd_loss * psd_loss
-                        step_psd += float(psd_loss.detach())
+                        step_psd += _stat_t(psd_loss.detach())
                     if args.flat_penalty > 0:
                         # 呼应 4：flat_ratio 与 patch_within_std 同源，只罚
                         # “块内/块间 std 比”超过阈值，避免抬幅值时把画面碎成噪声。
@@ -5100,7 +5291,7 @@ def main():
                         flat_ratio = fr_within / (fr_between + 1e-6)
                         flat_pen = torch.relu(flat_ratio - args.flat_target)
                         loss = loss + args.flat_penalty * flat_pen
-                        step_flat += float(flat_ratio.detach())
+                        step_flat += _stat_t(flat_ratio.detach())
                     if ((args.frame_diff_ratio_loss > 0
                          or "fdiff" in args._lag_set)
                         and x0hat.shape[2] > 1):
@@ -5114,7 +5305,7 @@ def main():
                         _fd_loss = torch.relu(
                             float(args.frame_diff_ratio_target) - _fd_ratio).pow(2).mean()
                         loss = loss + args.frame_diff_ratio_loss * _fd_loss
-                        step_fdiff += float(_fd_loss.detach())
+                        step_fdiff += _stat_t(_fd_loss.detach())
                         if "fdiff" in args._lag_set:
                             _fd_coef = lagrange_coef(
                                 _lag_lam.get("fdiff", 0.0), _fd_ratio.mean(),
@@ -5123,7 +5314,7 @@ def main():
                             _fd_viol = torch.relu(
                                 float(args.lagrange_fdiff_target) - _fd_ratio).mean()
                             loss = loss + _fd_coef * _fd_viol
-                            step_lag_fdiff += float(_fd_viol.detach())
+                            step_lag_fdiff += _stat_t(_fd_viol.detach())
                             _lag_metrics["fdiff"] = float(_fd_ratio.mean().detach())
                 # ===== 2026-11-29 效果栈引导层 + 兜底层 =====
                 if (float(args.hi_lowfreq_loss) > 0
@@ -5157,7 +5348,7 @@ def main():
                         _lf_se = (_bp - _bt).pow(2).flatten(1).mean(dim=1)
                         _lf_loss = _anneal * float(args.hi_lowfreq_loss) * (_lf_se[_hi_sel]).mean()
                         loss = loss + _lf_loss
-                        step_hi_lowfreq += float(_lf_loss.detach())
+                        step_hi_lowfreq += _stat_t(_lf_loss.detach())
                     # 2) 多尺度 anti-collapse：1/2、1/4 分辨率补 patch 方差惩罚
                     if (float(args.multiscale_anti) > 0
                             and int(args.msanti_every) > 0
@@ -5193,7 +5384,7 @@ def main():
                                 _ratio_p, _ratio_t)
                         _ms_anti_loss = _anneal * float(args.multiscale_anti) * _ms_loss_acc
                         loss = loss + _ms_anti_loss
-                        step_ms_anti += float(_ms_anti_loss.detach())
+                        step_ms_anti += _stat_t(_ms_anti_loss.detach())
                     # 3) 频域反网格。2026-11-29 优化：
                     #    - 通道维先 mean（48→1，周期伪影通道间高度相关），计算量降 48×
                     #    - method=dct: DCT-II 纯实数 matmul 中频环带（旧行为，默认）
@@ -5216,7 +5407,7 @@ def main():
                             _peak = (_coef * _mid).mean()
                         _ag_loss = _anneal * float(args.antigrid_fft_loss) * _peak
                         loss = loss + _ag_loss
-                        step_antigrid += float(_ag_loss.detach())
+                        step_antigrid += _stat_t(_ag_loss.detach())
                 if (args.shortcut_audit_every > 0
                         and step % int(args.shortcut_audit_every) == 0):
                     # no-grad 偷懒审计：不改 loss，只把“patch 内细节 / 帧复制 /
@@ -5281,31 +5472,31 @@ def main():
                         hf_p = dx0 - dx0.mean(dim=(4, 6), keepdim=True)
                         detail_loss = torch.nn.functional.mse_loss(hf_p, hf_t)
                         loss = loss + args.detail_aux * detail_loss
-                        step_detail += float(detail_loss.detach())
+                        step_detail += _stat_t(detail_loss.detach())
                 if getattr(args, "gspx_aux_weight", 0.0) > 0:
                     _gaux = _main_aux.get("gspx")
                     if _gaux is not None:
                         loss = loss + float(args.gspx_aux_weight) * _gaux
-                        step_gspx += float(_gaux.detach())
+                        step_gspx += _stat_t(_gaux.detach())
                 if args.frame_aux > 0:
                     faux = _main_aux["faux"]
                     if faux is not None:
                         loss = loss + args.frame_aux * faux
-                        step_frame += float(faux.detach())
+                        step_frame += _stat_t(faux.detach())
                 if args.syntax_aux_weight > 0:
                     syn_aux = _main_aux.get("syntax")
                     if syn_aux is not None:
                         loss = loss + args.syntax_aux_weight * syn_aux
-                        step_syn += float(syn_aux.detach())
+                        step_syn += _stat_t(syn_aux.detach())
                 if args.token_bd_loss > 0:
                     tbd = _main_aux["tbd"]
                     if tbd is not None:
                         loss = loss + args.token_bd_loss * tbd
-                        step_tokenbd += float(tbd.detach())
+                        step_tokenbd += _stat_t(tbd.detach())
                         if args.token_bd_floor > 0 and args.token_bd_floor_loss > 0:
                             tbdf = torch.relu(tbd.new_tensor(args.token_bd_floor) - tbd)
                             loss = loss + args.token_bd_floor_loss * tbdf
-                            step_tbdf += float(tbdf.detach())
+                            step_tbdf += _stat_t(tbdf.detach())
                 if args.corr_loss > 0:
                     corr_defect = _main_aux["corr"]
                     if corr_defect is not None:
@@ -5329,27 +5520,27 @@ def main():
                             cw = cw * torch.sigmoid(
                                 args.corr_amp_gate * (out_rms - rms_tgt))
                         loss = loss + cw * corr_pen
-                        step_corr += float(corr_defect.detach())
-                        step_corr_pen += float(corr_pen.detach())
-                        step_corr_w += float(cw.detach())
+                        step_corr += _stat_t(corr_defect.detach())
+                        step_corr_pen += _stat_t(corr_pen.detach())
+                        step_corr_w += _stat_t(cw.detach())
                 if args.vmag_loss > 0:
                     vmag = _main_aux["vmag"]
                     if vmag is not None:
                         rms_w = (args.rms_warmup_weight
                                  if step <= args.rms_warmup_until else args.vmag_loss)
                         loss = loss + rms_w * vmag
-                        step_vmag += float(vmag.detach())
-                        step_rms_w += float(rms_w)
+                        step_vmag += _stat_t(vmag.detach())
+                        step_rms_w += _stat_t(rms_w)
                 fh_reg = getattr(model, "full_head", None)
                 if fh_reg is not None:
                     sreg = getattr(fh_reg, "_last_scale_t_reg", None)
                     if sreg is not None:
                         loss = loss + sreg
-                        step_scale_reg += float(sreg.detach())
+                        step_scale_reg += _stat_t(sreg.detach())
                     pl2 = getattr(fh_reg, "_last_pre_proj_l2", None)
                     if pl2 is not None:
                         loss = loss + pl2
-                        step_pre_l2 += float(pl2.detach())
+                        step_pre_l2 += _stat_t(pl2.detach())
                 if args.skip_reg > 0:
                     skips = getattr(model, "skips", None) or []
                     if skips:
@@ -5358,12 +5549,12 @@ def main():
                         a = torch.stack([s.alpha.float().mean() for s in skips])
                         skip_pen = torch.relu(a - args.skip_reg_target).mean()
                         loss = loss + args.skip_reg * skip_pen
-                        step_skipreg += float(skip_pen.detach())
+                        step_skipreg += _stat_t(skip_pen.detach())
                 if prof_on:
                     torch.cuda.synchronize()
                     prof["aux"] += time.time() - prof_t0
                     prof_t0 = time.time()
-                step_zero += float(torch.nn.functional.mse_loss(
+                step_zero += _stat_t(torch.nn.functional.mse_loss(
                     torch.zeros_like(target), target).detach())
                 with torch.no_grad():
                     # 统一口径：cos 必须比较「同一参数化的预测」和「同一参数化的目标」。
@@ -5371,13 +5562,13 @@ def main():
                     # 会得到负 cos（2026-11-27 实测 step200 cos=-0.35，纯属口径错）。
                     # 这里在 x0 模式下改用 v_pred=(xt-x0hat)/σ 与 target(v) 比。
                     _cos_pred = v_pred.float() if args.predict_x0 else pred.float()
-                    step_cos += float(_masked_cos_x0(
+                    step_cos += _stat_t(_masked_cos_x0(
                         _cos_pred.float(), target.float(), _frame_valid).mean())
                     # 去 DC 后的 cos：把每样本全局均值减掉再算，专门暴露
                     # “cos 很高但其实只对齐了亮度常数”的假阳性。
                     _pd = _cos_pred - _cos_pred.mean(dim=(1, 2, 3, 4), keepdim=True)
                     _td = target.float() - target.float().mean(dim=(1, 2, 3, 4), keepdim=True)
-                    step_cos_dc += float(torch.nn.functional.cosine_similarity(
+                    step_cos_dc += _stat_t(torch.nn.functional.cosine_similarity(
                         _pd.flatten(1), _td.flatten(1), dim=1).mean())
                 if _task_stats is not None and _prior_task_label is not None:
                     from dual_prior_tasks import PriorTask as _PT
@@ -5386,6 +5577,17 @@ def main():
                         sigma.detach().float().reshape(-1).tolist())
                 if not torch.isfinite(loss):
                     print(f"[EXPLODE] step {step} loss 非有限，跳过 micro", flush=True)
+                    if os.environ.get("NAN_DIAG") == "1":
+                        # 扫描当前 micro 的所有局部张量，找出最先非有限的 loss 分量。
+                        bad_loc = []
+                        for nm, val in list(locals().items()):
+                            if torch.is_tensor(val) and not torch.isfinite(val.detach()).all():
+                                bad_loc.append((nm, tuple(val.shape),
+                                                int((~torch.isfinite(val.detach())).sum())))
+                        print(f"[NAN-DIAG-LOSS] step={step} micro={micro} "
+                              f"sigma={float(sigma.detach().float().mean()):.4f} "
+                              f"loss={float(loss.detach()):.4f} bad_locals={len(bad_loc)} "
+                              f"first={bad_loc[:15]}", flush=True)
                     opt.zero_grad(set_to_none=True)
                     if opt_gate is not None:
                         opt_gate.zero_grad(set_to_none=True)
@@ -5438,7 +5640,15 @@ def main():
                             continue
                         tot = float(torch.sqrt(sum(g.float().pow(2).sum() for g in gs)))
                         print(f"[dbg-grp] {pref:18s} gnorm={tot:.3e} n={len(gs)}", flush=True)
-                step_loss += float(loss.detach())
+                step_loss += _stat_t(loss.detach())
+                # 2026-12-03 NaN 时序修复：去掉大量 float(tensor) 同步后，异步算子
+                # 暴露出对时序敏感的非有限输出（两次长跑分别 step2350/2500 NaN，
+                # 而挂了逐模块 isfinite 探针的短跑反而存活）。这里每个 micro 反向后
+                # 显式 device 同步一次，恢复原来的串行化；代价约 1~2ms/step。
+                # SAKIKO_NO_SYNC_FIX=1 可关闭，供后续受控复核。
+                if (os.environ.get("SAKIKO_NO_SYNC_FIX") != "1"
+                        and torch.cuda.is_available()):
+                    torch.cuda.synchronize()
             # A/C：final_proj 方向梯度若被压到极小值，预热段单层 boost；
             # 只对该层梯度乘系数，不污染主干 DiT。
             fh_boost = getattr(model, "full_head", None)
@@ -5450,23 +5660,64 @@ def main():
                     if fg < args.final_grad_min:
                         fp.weight.grad.mul_(args.final_grad_boost)
                         step_boosted = 1
+            # 2026-12-03：注入模块梯度探针。用于区分"根本没被调用"（grad=None）
+            # 与"调用了但被门控归零"（grad 全 0）。GRAD_PROBE=1 时只在首步打印。
+            if (os.environ.get("GRAD_PROBE") == "1"
+                    and step == start_step):
+                for _pfx in ("plan_cond.", "nasr.", "spb.", "sds_hwm_bridge.",
+                             "sr_shared_proj.", "text_state_proj."):
+                    _none = _zero = _nz = 0
+                    _tot = 0.0
+                    _mx = 0.0
+                    for _pn, _pp in model.named_parameters():
+                        if not _pn.startswith(_pfx):
+                            continue
+                        if _pp.grad is None:
+                            _none += 1
+                            continue
+                        _gv = float(_pp.grad.detach().float().norm())
+                        if _gv == 0.0:
+                            _zero += 1
+                        else:
+                            _nz += 1
+                            _tot += _gv
+                            _mx = max(_mx, _gv)
+                    print(f"[grad-probe] {_pfx:22s} none={_none} zero={_zero} "
+                          f"nonzero={_nz} sumnorm={_tot:.4e} maxnorm={_mx:.4e}",
+                          flush=True)
             grad_norm = torch.nn.utils.clip_grad_norm_(
                 model.parameters(), float(getattr(args, "grad_clip", 1.0)))
             if prof_on:
                 torch.cuda.synchronize()
                 prof["clip"] += time.time() - prof_t0
                 prof_t0 = time.time()
-            if not torch.isfinite(grad_norm):
+            # 一次 GPU→CPU 取回同时供有限性判断、阈值判断与日志使用
+            # （原先 isfinite 的 bool 同步 + float(grad_norm) 是两次）。
+            _gn = float(grad_norm)
+            if not math.isfinite(_gn):
                 print(f"[EXPLODE] step {step} gnorm 非有限，跳过更新", flush=True)
+                if os.environ.get("NAN_DIAG") == "1":
+                    # 定位首个非有限梯度来自哪个参数/权重，避免只看到 gnorm 数字。
+                    bad_g, bad_w = [], []
+                    for nm, p in model.named_parameters():
+                        g = p.grad
+                        if g is not None and not torch.isfinite(g).all():
+                            bad_g.append((nm, tuple(g.shape),
+                                          int((~torch.isfinite(g)).sum())))
+                        if not torch.isfinite(p.detach()).all():
+                            bad_w.append((nm, tuple(p.shape),
+                                          int((~torch.isfinite(p.detach())).sum())))
+                    print(f"[NAN-DIAG] step={step} micro={micro} bad_grad={len(bad_g)} "
+                          f"first={bad_g[:8]} bad_weight={len(bad_w)} "
+                          f"first_w={bad_w[:8]}", flush=True)
                 opt.zero_grad(set_to_none=True)
                 if opt_gate is not None:
                     opt_gate.zero_grad(set_to_none=True)
                 continue
-            skip_update = bool(args.gnorm_skip > 0
-                               and float(grad_norm) > args.gnorm_skip)
+            skip_update = bool(args.gnorm_skip > 0 and _gn > args.gnorm_skip)
             if skip_update:
                 # 硬尖峰防护：这一小步的梯度方向不可信，不写进 Adafactor/AdamW 状态。
-                print(f"[GNORM-SKIP] step {step} gnorm={float(grad_norm):.3f} "
+                print(f"[GNORM-SKIP] step {step} gnorm={_gn:.3f} "
                       f"> {args.gnorm_skip:.3f}，跳过 optimizer.step", flush=True)
                 opt.zero_grad(set_to_none=True)
                 if opt_gate is not None:
@@ -5607,13 +5858,24 @@ def main():
                           f"peak={torch.cuda.max_memory_allocated()/2**30:.2f}GB", flush=True)
                 if (args.weight_health_max > 0 and args.weight_check_every > 0
                         and step % args.weight_check_every == 0):
-                    _bad = []
+                    # 2026-12-03 通信优化：原先逐个参数 float(max) 是 1790 次同步。
+                    # 先在 GPU 上聚合成一个标量张量，只在最后取回一次。
+                    _names, _maxes = [], []
                     for _n, _p in model.named_parameters():
                         if not torch.is_tensor(_p):
                             continue
-                        _mx = float(_p.detach().abs().max()) if _p.numel() else 0.0
-                        if not torch.isfinite(torch.tensor(_mx)) or _mx > args.weight_health_max:
-                            _bad.append((_n, _mx))
+                        _names.append(_n)
+                        _maxes.append(_p.detach().abs().max() if _p.numel()
+                                      else _p.new_full((), 0.0))
+                    _all_max = torch.stack(_maxes)
+                    _bad_mask = ~torch.isfinite(_all_max)
+                    _finite = torch.where(_bad_mask, torch.zeros_like(_all_max), _all_max)
+                    _bad_idx = torch.nonzero(
+                        _bad_mask | (_finite > float(args.weight_health_max))
+                    ).flatten().tolist()
+                    _bad_vals = _all_max[_bad_idx].tolist()
+                    _bad = [(_names[i], _bad_vals[j])
+                            for j, i in enumerate(_bad_idx)]
                     if _bad:
                         for _n, _mx in _bad[:8]:
                             print(f"[WEIGHT-HEALTH][fatal] {_n} max={_mx:.4g}", flush=True)
@@ -5738,8 +6000,9 @@ def main():
                       f"{step_vbh/args.accum:.5f} "
                       f"bsreg={step_bsreg/args.accum:.6f} "
                       f"ltv={step_ltv/args.accum:.6f} lc={step_lc/args.accum:.5f} "
-                      f"sig={(step_t_sum/max(1,step_t_n)):.3f}/"
-                      f"{step_t_min:.3f}/{step_t_max:.3f} "
+                      # σ 统计只在日志步取回 GPU→CPU（--log-every=20 时每20步3次）
+                      f"sig={(float(step_t_sum)/max(1,step_t_n)):.3f}/"
+                      f"{float(step_t_min):.3f}/{float(step_t_max):.3f} "
                       f"bcn={(0.0 if bcn_now is None else float(bcn_now)):.2e} "
                       f"bhr={bhr_str} "
                       f"dcg={(0.0 if dcg_now is None else float(dcg_now)):.4f} "

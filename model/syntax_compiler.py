@@ -2,11 +2,11 @@
 # -*- coding: utf-8 -*-
 """PAU-DiT 语法平面：SyntaxCompiler + 金字塔 tier 调度（默认全关，零门控恒等）。
 
-设计契约（保既有 ckpt 热启动）：
+设计契约（保 step3200 热启动）：
 - 所有输出投影 **零初始化** + 主 gate 零初始化 → 起步输出严格为 0。
 - 输出 0 时：skip_blocks=None / ffn_modulation=None / crossmodal_budget=None /
   tier_mod=None → 前向逐值等价 a2_v2 融合后的主线（已验证 maxdiff=0）。
-- 不 reshape、不改任何现有权重；`strict=False` 直载既有 ckpt 只补新参数。
+- 不 reshape、不改任何现有权重；`strict=False` 直载 step3200 只补新参数。
 
 三层信号：
 1. skip_logits [B, n_blocks]：按块跳过调度（ASTree 在环的接口）。

@@ -107,7 +107,12 @@ class PlanConditionProjection(nn.Module):
 
     def forward(self, plan: Any) -> PlanProjectionOutput:
         feat, diag = self._pool(plan)
-        h = self.trunk(feat)
+        # 2026-12-03：_pool 按原设计输出 fp32（世界状态是 fp32），但主干在 bf16
+        # 训练时 trunk 权重是 bf16 —— 原实现直接 self.trunk(feat) 会
+        # "mat1 and mat2 must have the same dtype"。该模块此前从未被真正调用，
+        # 所以这个 dtype 缺陷一直没暴露。这里按 trunk 权重 dtype 对齐。
+        _w = self.trunk[0].weight
+        h = self.trunk(feat.to(device=_w.device, dtype=_w.dtype))
         gs, gr = torch.tanh(self.gate_s), torch.tanh(self.gate_r)
         delta_s = self.out_s(h) * gs
         delta_r = self.out_r(h) * gr

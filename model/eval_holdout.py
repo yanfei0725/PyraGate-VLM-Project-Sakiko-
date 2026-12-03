@@ -7,7 +7,7 @@ import sys
 
 import torch
 
-ROOT = r"."
+ROOT = r"K:/ai/_engines/_bridge/pyragate"
 sys.path.insert(0, os.path.join(ROOT, "model"))
 from train_backbone import build_model, sinusoidal_timestep_embedding  # noqa: E402
 

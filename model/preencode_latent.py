@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-真实视频 → Wan VAE latent 离线预编码（绕开网络，用本地视频素材）
+真实视频 → Wan VAE latent 离线预编码（绕开网络，用本机已有视频）— 2026-11-22
 
 背景：开源数据集（WebVid/AnimeRun）下载全域名不通；本机有 465 个 mp4（ComfyUI 产出 +
 工具 demo）。用 ComfyUI 的 comfy.sd.VAE 加载 Wan2.2 VAE，把视频采样成短片段编码成
@@ -21,17 +21,17 @@ os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:True")
 
 import argparse
 import glob
+import os
 import sys
 import time
 
 import torch
 
-COMFY = os.environ.get("PYRAGATE_COMFY_ROOT", "ComfyUI")
+COMFY = r"K:/ComfyUI-rocm/ComfyUI"
 sys.path.insert(0, COMFY)
 # 用户指定：复用本地蜂鸟 XT 轻量 VAE（调研报告锁定，TurboVAED 同源，1.4GB bf16）
 # 不依赖 ComfyUI API/服务，只借它的 VAE 加载与编码实现
-VAE_PATH = os.environ.get(
-    "PYRAGATE_VAE_PATH", "Hummingbird-Wan2.2-VAE_bf16.safetensors")
+VAE_PATH = r"K:/ai/cache/Hummingbird-Wan2.2-VAE_bf16.safetensors"
 
 
 def load_vae(device):
@@ -88,7 +88,7 @@ def read_frames(path, n_frames, height, width, pad_mode="replicate"):
     n = min(n_frames, total)
     idxs = [int(i * (total - 1) / max(1, n - 1)) for i in range(n)] if n > 1 else [0]
     imgs = vr.get_batch(idxs).asnumpy()            # [n,H0,W0,3] uint8
-    # 黑片/废片预筛：std 太低没有训练价值，跳过
+    # 黑片/废片预筛：std 太低没有训练价值，跳过（本机 output 里约 13% 是全黑 demo）
     if float(imgs.std()) < 5.0:
         return None
     x = torch.from_numpy(imgs).permute(0, 3, 1, 2).float() / 255.0    # [n,3,H0,W0] [0,1]

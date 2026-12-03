@@ -2,6 +2,27 @@
 
 All notable changes to PyraGate-VLM are documented here.
 
+## [3.1] - 2026-12-03
+
+Diagnostic/training stage on top of the v3.0 architecture snapshot. **Visual quality has not met the target; the training route is paused.** Documentation-only release: architecture and parameter count are unchanged from v3.0.
+
+### Training & diagnosis (measured)
+- Mosaic root cause: VAE decode path verified healthy (real latents decode cleanly); step1600 blocky output traced to **unconverged model latents**, not VAE and not σ-schedule mismatch. Three-schedule A/B (teacher shift8 / shift3 / uniform, same seed, 20 steps) gave flicker 0.126 / 0.147 / 0.158 — all visually blocky.
+- Five v3.1 modules (plan_cond / world / n3d / asp / sidecar / dual_prior) have **zero weights in the step1600 checkpoint** — capability reserve, never enabled in that run.
+- Staged training: step1601→2100 completed; second stage hit NaN twice (step2500, step2350). First non-finite at step2136, σ≈0.1484, with the whole forward output NaN. gnorm threshold 15→30 did not help; 125-step runs point to overheated learning rate (lr-scale 20→10 stable). Latest clean ckpt: step2250.
+- Same-seed 20-step sampling comparison: step2250 shows heavier high-frequency noise and looser structure than step2100 — no visible gain, slight regression; training paused accordingly.
+
+### Engineering
+- `train_staged.py` / `train_backbone.py`: full module CLI entry points (`--plan-cond / --nasr / --spb / --sds-hwm-direct / --sr-shared-proj / --sr-cond-mode`), S/R condition off flags, `--adamw8bit-gate`.
+- `tools/sample_video.py`: checkpoint config restored from `train_config` (56 new weights previously unexpected); `--asp-plan` path fixes; checkpoint loaded directly to the discrete GPU; `HIP_VISIBLE_DEVICES` set before `import torch`.
+- `model/gpu_env_fix.py`: hidden-iGPU handling; flash/efficient disabled, math fallback on this ROCm build.
+- 62 statistic accumulations moved from per-micro `float(tensor)` host sync to GPU tensors with log-step read-back; profiler showed host sync (`aten::_local_scalar_dense`, 46%) as the real bottleneck (0.939 s/it pure fwd/bwd vs 2.74 s/step training).
+- bf16 small-scale fix: `pre_proj_scale` fp32 promotion reverted (breaks forward dtype); SR master with `--sr-modules` regex is the correct path, parameter stays bf16.
+- Optimizer state: `opt_gate` 109.285M params, fp32 ≈874 MB → 8-bit ≈219 MB (≈655 MB saved); requires `--reset-optim`.
+
+### Documentation
+- README / README_EN / MODEL_CARD updated with a v3.1 measured-status section and corrected honest boundaries; GPU-forward claims no longer imply v3.0 convergence.
+
 ## [3.0] - 2026-12-02
 
 ### Backbone (sakiko.py, renamed from uvit3d.py)

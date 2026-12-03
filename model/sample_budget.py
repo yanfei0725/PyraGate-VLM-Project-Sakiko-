@@ -103,7 +103,7 @@ class PassLimitedSampler:
                     raise SystemExit(
                         "[data-budget][fatal] 数据池已耗尽：所有素材都到达 "
                         f"max_passes={self.max_passes} 上限，剩余可用样本=0。"
-                        "按约束不得回绕复用，请补充新素材或显式调高上限后重跑。")
+                        "按硬规矩不得回绕复用，请补充新素材或显式调高上限后重跑。")
                 self._refill()
             while self.queue:
                 f = self.queue.pop()

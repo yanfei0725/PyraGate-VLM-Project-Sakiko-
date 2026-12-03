@@ -90,8 +90,13 @@ class SDSHWMBridge(nn.Module):
         self.norm = nn.LayerNorm(rank)
         self.to_s = nn.Linear(rank, s_dim)
         self.to_r = nn.Linear(rank, r_dim)
-        # 显式门：tanh(0)=0，接入首步不影响速度场。
-        self.gate = nn.Parameter(torch.tensor(0.0))
+        # 显式门：2026-12-03 从 0.0 改成 1e-2。
+        # 原实现 gate=tanh(0)=0 且 to_s/to_r 零初始化 → 双零：
+        # dL/dgate = dL/dd_s · to_s(h) · (1-tanh²)，而 to_s(h)≡0；
+        # dL/d(to_s.weight) = dL/dd_s · g · h，而 g≡0。
+        # 两边互为对方的零点，模块永久死锁（实测 56 张量从 step2000 起 bit 级不变）。
+        # 保留出口零初始化 → step0 仍严格恒等；门给 1e-2 → 出口立刻有梯度。
+        self.gate = nn.Parameter(torch.tensor(1e-2))
         if zero_init:
             for head in (self.to_s, self.to_r):
                 nn.init.zeros_(head.weight)

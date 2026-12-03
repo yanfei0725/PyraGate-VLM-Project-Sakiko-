@@ -226,6 +226,10 @@ def is_gate_param(name: str) -> bool:
     if (name.startswith("full_head.channel_gate.") or name.endswith("rpe.gamma")
             or name.endswith("out_gain")):
         return True
+    # 2026-12-03：pre_proj_scale 不可加入本函数。它是 1 维 (1536)、前向直接
+    # `feat(bf16) * scale.view(1,C,1,1)`，无 .to(x.dtype) 兜底；提升 fp32 会让
+    # 乘积升成 fp32，紧接着 final_proj(Conv2d bf16) 报 dtype mismatch。
+    # 该参数改用 SR master（fp32 累加 + 随机舍入写回 bf16）保护，参数本体保持 bf16。
     if (name.startswith("skips.") or name.startswith("global_moe.")) and (
             name.endswith(".alpha") or name.endswith(".scale")):
         return True
@@ -407,6 +411,38 @@ def rope_apply_grid(x: torch.Tensor, cos_g: torch.Tensor, sin_g: torch.Tensor):
     xf = x.to(cos_g.dtype) if x.dtype in (torch.bfloat16, torch.float16) else x.float()
     y = (xf * cos_g + rotate_half(xf) * sin_g).to(x.dtype)
     return y.squeeze(0) if squeezed else y
+
+
+# ---------------------------------------------------------------------------
+# 伪世界状态（2026-12-03）
+# ---------------------------------------------------------------------------
+# 背景：v3.1 的 plan_cond / sds_hwm_bridge 只消费"已编译的计划/场景世界状态"。
+# 但训练集只有 latent + text_emb，`semantic_plan` 与 `_last_world_encoding`
+# 在训练前向里恒为 None，于是这两个模块虽然被构造、日志也打印 "on"，
+# 前向却从不执行 —— 实测 56 个张量从 step2000 起 bit 级不变（Δ 精确 0）。
+# 这里提供一个最小只读视图，让两个模块在"只有文本"时也能真正参与前向。
+
+class _PseudoWorldState:
+    """最小 world_state 视图：只需 states [B,N,D] 与 mask [B,N]。"""
+
+    __slots__ = ("states", "mask", "relations", "camera", "event", "source")
+
+    def __init__(self, states, mask):
+        self.states = states
+        self.mask = mask
+        self.relations = None
+        self.camera = None
+        self.event = None
+        self.source = "text_state_proj"
+
+
+class _PseudoPlan:
+    """最小计划视图：plan_cond 只读 `world_state`。"""
+
+    __slots__ = ("world_state",)
+
+    def __init__(self, world_state):
+        self.world_state = world_state
 
 
 # ---------------------------------------------------------------------------
@@ -1672,7 +1708,7 @@ def token_gradient_continuity(f: torch.Tensor,
       loss = mean(||diff_h[i+1]-diff_h[i]||_2) + mean(||diff_w[j+1]-diff_w[j]||_2)
 
     channel_mask: [N,C,1,1]，只有低频通道参与（高频边缘允许跳变）。
-    原始 v_tok 在早期训练的 RMS 只有 ~1e-2，192 维 L2 算出来是 1e-3 量级，
+    原始 v_tok 在 step200 的 RMS 只有 ~1e-2，192 维 L2 算出来是 1e-3 量级，
     乘 0.08 等于 1e-4，实际不约束。这里按全图 RMS 归一化并按 sqrt(C) 除一次，
     使权重落在可感知量级，且不改变输出幅度。
     RMS 用 detach 且下限 0.02：避免输出接近 0 时 1/rms 把梯度放大成 NaN。
@@ -1769,7 +1805,7 @@ class UViT3DConfig:
     a2_crossmodal_slots: int = 32
     # True=压缩摘要 K/V 进每层注意力场（融合版）；False=旧一次性 token 融合（向后兼容）
     a2_crossmodal_in_attn: bool = False
-    # PAU-DiT 语法平面（默认关，零门控恒等；开时保既有 ckpt 热启动）。
+    # PAU-DiT 语法平面（默认关，零门控恒等；开时保 step3200 热启动）。
     pau_syntax_enabled: bool = False
     pau_tiers: int = 4            # scene / actor / part / pixel
     pau_rank: int = 64
@@ -1826,8 +1862,7 @@ class UViT3DConfig:
     moe_inject_end: int = 12       # 注入结束 block（含），共 6 块
     moe_style_dim: int = 0         # VLM 风格头维度（0=用内部 router；>0=预留外接风格 logits）
     # VAE：用 AMD 蜂鸟本地轻量版（TurboVAED 同源，14×/4×），保持 fp16 不量化
-    vae_path: str = _os.environ.get(
-        "PYRAGATE_VAE_PATH", "Hummingbird-Wan2.2-VAE_bf16.safetensors")
+    vae_path: str = "K:/ai/cache/Hummingbird-Wan2.2-VAE_bf16.safetensors"
     # skip
     skip_alpha_init: float = 0.0   # 从零训练：严格恒等起步（0.1 会往 decoder 混 10% 随机 skip）
     skip_spectral: bool = True
@@ -1879,7 +1914,7 @@ class UViT3DConfig:
     detail_head: bool = False                       # 输出头高频细节残差（低频语义/高频细节分离）
     detail_hidden: int = 19456                      # 细节头 MLP 隐维（19456 → 63.5M）
     # 2026-11-24 FullGatedHead-RPE-Sobel-AA-Pyramid：新的 token 空间输出头。
-    # 与旧 LinearHead 不共享权重；从早期训练起新开完整实验。
+    # 与旧 LinearHead 不共享权重；从 step200 起新开完整实验。
     full_gated_head: bool = False
     full_head_groups: int = 4
     full_head_compress: int = 4
@@ -2212,8 +2247,8 @@ class UViT3DConfig:
         cfg.text_cross_text_dim = 3072
         cfg.text_cross_scale_alpha = 0.0
         cfg.text_cross_freeze_kv = True
-        cfg.text_cross_init_wan = _os.environ.get(
-            "PYRAGATE_WAN_DIFFUSERS", "")
+        cfg.text_cross_init_wan = (
+            "K:/ai/LoomVideo/checkpoints/Wan2.2-TI2V-5B-Diffusers")
         cfg.text_cross_encoder_layers = 6
         cfg.text_cross_encoder_rank = 256
         cfg.adaln_text_all = True
@@ -2243,7 +2278,7 @@ class UViT3DConfig:
         cfg = cls.full_stack_v3()
         cfg.ffn_type = "hg"
         # 蓝图字面意义的完整双螺旋：两条等地位链全程并行 + 双向耦合 + C接口。
-        # 注意：这是从零训练的新主干（与旧 ckpt key 不同），不继承脏 ckpt。
+        # 注意：这是从零训练的新主干（与 step600 key 不同），不继承脏 ckpt。
         cfg.helios_full = True
         # 2026-12-01 审计 P0-5：helios_full 的前向分支完全不跑 enc/bn/dec/skips，
         # full_stack_v3 继承来的 30 个单链块（约 3.4B）构造后从不前向。
@@ -2281,7 +2316,7 @@ class UViT3DConfig:
           WIRED=1 全接线          3,636,739,786 (3.6367B)  # +226.3M：eager
                                  # causal_cond 219.2M + scene_prior 7.0M
         旧文档里的 ~3.58B / 3.6127B 已过期（那两版还没做死参数清理）。
-        从零训练，不继承旧 ckpt。回退用旧配置 kind。
+        从零训练，不继承 step600。回退用 4b5v3 / 4b5helios kind。
         """
         cfg = cls.full_stack_v3()
         cfg.sds_enabled = True
@@ -3398,6 +3433,19 @@ class UViT3D(nn.Module):
                 max_nodes=int(getattr(cfg, "plan_cond_max_nodes", 32)))
             print("[plan_cond] node/edge projection on (zero gate)", flush=True)
 
+        # 2026-12-03「全部去修」：训练集只有 text_emb，没有 plan / scene，
+        # 上面两个模块的前向条件恒为 None → 梯度恒 0。这里加一个可学习的
+        # text→world_state 适配器，缺计划/缺场景时生成伪世界状态，
+        # 让 plan_cond 与 sds_hwm_bridge 真正进入计算图并接受梯度。
+        self.text_state_proj = None
+        if self.plan_cond is not None or self.sds_hwm_bridge is not None:
+            # 输入是共享条件 `e` 池化后的宽度（= cfg.dim），不是 text_emb 的 cond_dim。
+            _cd = int(cfg.dim)
+            _sd = int(getattr(cfg, "sds_hwm_state_dim", 54))
+            self.text_state_proj = nn.Sequential(
+                nn.Linear(_cd, 256), nn.SiLU(), nn.Linear(256, _sd))
+            print(f"[plan_cond] text→world_state 适配器 on ({_cd}->{_sd})", flush=True)
+
         # 2026-11-26 A1：频带 AdaLN 条件。每次前向只对 xt 做一次 rfft2，
         # 把 low/mid/high 占比经 3->64->dim 的零初始化 MLP 加到共享 cond。
         # 只在 band_cond_enabled=True 时进入计算图；零初始化保证 5200 基线不变。
@@ -4256,15 +4304,34 @@ class UViT3D(nn.Module):
                 if (self.sr_shared_proj is not None or self.sds_hwm_bridge is not None
                         or self.spb is not None or self.plan_cond is not None):
                     _cp = e.mean(dim=1) if e.dim() == 3 else e
-                    # 严格 Null 判定：全零文本条件 ⇒ task=uncond ⇒ 路由权重全 0。
-                    _is_null = (text_emb is None
-                                or float(text_emb.detach().float().abs().max()) == 0.0)
-                    _sig = 0.5 if sigma is None else float(sigma.detach().float().mean())
+                    # 2026-12-03 通信优化：null 判定与 σ 原先是两次 GPU→CPU 同步。
+                    # 合并成一次 2 元张量取回，语义完全不变（仍是全零文本 ⇒ uncond）。
+                    if text_emb is None:
+                        _is_null = True
+                        _sig = 0.5 if sigma is None else float(sigma.detach().float().mean())
+                    else:
+                        _probe = torch.stack((
+                            text_emb.detach().float().abs().max(),
+                            (sigma.detach().float().mean()
+                             if sigma is not None
+                             else text_emb.detach().float().new_full((), 0.5)),
+                        ))
+                        _pv = _probe.tolist()
+                        _is_null = (_pv[0] == 0.0)
+                        if os.environ.get("GRAD_PROBE") == "1":
+                            print(f"[inj-probe] is_null={_is_null} "
+                                  f"text_absmax={_pv[0]:.5f} sigma={_pv[1]:.4f} "
+                                  f"grad_on={torch.is_grad_enabled()} "
+                                  f"training={self.training}", flush=True)
+                        _sig = float(_pv[1])
                     _avail = {
                         "global": self.sr_shared_proj is not None,
                         "state": self.sds_hwm_bridge is not None,
                         "spb": self.spb is not None,
-                        "plan": self.plan_cond is not None and semantic_plan is not None,
+                        # 2026-12-03：plan 组原先要求 semantic_plan 非 None，
+                        # 训练集没有计划 → 该组恒不可用 → gain 恒 0 → 模块永不训练。
+                        # 现在缺计划时用 text→world_state 伪状态，故只要模块在就可注入。
+                        "plan": self.plan_cond is not None,
                         "local": compiled_scene is not None,
                         "event": False,
                         "geometry": False,
@@ -4287,33 +4354,67 @@ class UViT3D(nn.Module):
                         _w_s = {"global": 1.0, "state": 1.0, "spb": 1.0, "plan": 1.0}
                         _w_r = {"global": 1.0, "state": 1.0, "spb": 1.0, "plan": 1.0}
                     if not _is_null:
-                        def _gain(chain: str, group: str, kind: str) -> float:
-                            g = 0.0 if _is_null else float(
-                                (_w_s if chain == "s" else _w_r).get(group, 0.0))
-                            if g == 0.0:
-                                return 0.0
-                            if self.sr_cond is not None and not self.sr_cond.allows(chain, kind):
-                                return 0.0
-                            return g
+                        # 2026-12-03 修复：原实现用 float(...) 取 gain，等价 detach，
+                        # NASR 的路由参数永远拿不到梯度。改为保留张量形态；
+                        # 被门控挡掉时返回 None，调用点统一用 `is not None` 判断。
+                        def _gain(chain: str, group: str, kind: str):
+                            if _is_null:
+                                return None
+                            raw = (_w_s if chain == "s" else _w_r).get(group, 0.0)
+                            if (self.sr_cond is not None
+                                    and not self.sr_cond.allows(chain, kind)):
+                                return None
+                            if torch.is_tensor(raw):
+                                if float(raw.detach()) == 0.0:
+                                    return None
+                                return raw
+                            g = float(raw)
+                            return None if g == 0.0 else g
+
+                        # 伪世界状态：训练集无 plan/scene 时由文本生成，
+                        # 保证 plan_cond / sds_hwm_bridge 真正进入计算图。
+                        _ws_real = (getattr(semantic_plan, "world_state", None)
+                                    if semantic_plan is not None else None)
+                        _enc_real = getattr(self.ast_scene_inject,
+                                            "_last_world_encoding", None)
+                        _pseudo_ws = None
+                        if (self.text_state_proj is not None
+                                and (_ws_real is None or _enc_real is None)):
+                            _wt = self.text_state_proj[0].weight.dtype
+                            _st = self.text_state_proj(_cp.to(_wt))
+                            _mk = torch.ones(_st.shape[0], 1,
+                                             device=_st.device, dtype=_st.dtype)
+                            _pseudo_ws = _PseudoWorldState(_st.unsqueeze(1), _mk)
+                        if os.environ.get("GRAD_PROBE") == "1":
+                            def _fv(x):
+                                return round(float(x.detach()) if torch.is_tensor(x)
+                                             else float(x), 5)
+                            print(f"[inj-probe] pseudo_ws={_pseudo_ws is not None} "
+                                  f"w_s={ {k: _fv(v) for k, v in _w_s.items()} } "
+                                  f"w_r={ {k: _fv(v) for k, v in _w_r.items()} } "
+                                  f"sr_cond_allows_plan_s="
+                                  f"{self.sr_cond.allows('s', 'plan') if self.sr_cond else None} "
+                                  f"sr_cond_allows_state_s="
+                                  f"{self.sr_cond.allows('s', 'state') if self.sr_cond else None}",
+                                  flush=True)
 
                         if self.sr_shared_proj is not None:
                             _p_s, _p_r = self.sr_shared_proj(_cp)
                             _gs = _gain("s", "global", "plan")
                             _gr = _gain("r", "global", "plan")
-                            if _gs:
+                            if _gs is not None:
                                 s_tok = s_tok + _gs * _p_s.unsqueeze(1).to(s_tok.dtype)
-                            if _gr:
+                            if _gr is not None:
                                 r_tok = r_tok + _gr * _p_r.unsqueeze(1).to(r_tok.dtype)
                         if self.sds_hwm_bridge is not None:
-                            _enc = getattr(self.ast_scene_inject,
-                                           "_last_world_encoding", None)
+                            _enc = _enc_real if _enc_real is not None else _pseudo_ws
                             if _enc is not None:
                                 _b_s, _b_r = self.sds_hwm_bridge(_enc)
                                 _gs = _gain("s", "state", "state")
                                 _gr = _gain("r", "state", "state")
-                                if _gs:
+                                if _gs is not None:
                                     s_tok = s_tok + _gs * _b_s.unsqueeze(1).to(s_tok.dtype)
-                                if _gr:
+                                if _gr is not None:
                                     r_tok = r_tok + _gr * _b_r.unsqueeze(1).to(r_tok.dtype)
                                 self._last_sds_hwm_diag = self.sds_hwm_bridge.diagnostics()
                         if self.spb is not None and text_emb is not None:
@@ -4324,23 +4425,27 @@ class UViT3D(nn.Module):
                                 _sd_s, _sd_r = _spb_out.chain_deltas
                                 _gs = _gain("s", "spb", "plan")
                                 _gr = _gain("r", "spb", "plan")
-                                if _gs:
+                                if _gs is not None:
                                     s_tok = s_tok + _gs * _sd_s.unsqueeze(1).to(s_tok.dtype)
-                                if _gr:
+                                if _gr is not None:
                                     r_tok = r_tok + _gr * _sd_r.unsqueeze(1).to(r_tok.dtype)
                             if _spb_out.loss is not None:
                                 self._last_spb_aux = _spb_out.loss
-                        if self.plan_cond is not None and semantic_plan is not None:
-                            # 节点/边/几何来自同一个 world_state（n3d_view 为只读视图），
-                            # 不读 caption、不另建几何状态；strict null 已在上面跳过。
-                            _po = self.plan_cond(semantic_plan)
-                            _gs = _gain("s", "plan", "plan")
-                            _gr = _gain("r", "plan", "plan")
-                            if _gs:
-                                s_tok = s_tok + _gs * _po.delta_s.unsqueeze(1).to(s_tok.dtype)
-                            if _gr:
-                                r_tok = r_tok + _gr * _po.delta_r.unsqueeze(1).to(r_tok.dtype)
-                            self._last_plan_diag = _po.diagnostics
+                        if self.plan_cond is not None:
+                            # 有真计划用真计划；没有则用文本派生的伪世界状态。
+                            # 两者都走同一个 world_state 只读视图，不另建几何状态。
+                            _plan_in = semantic_plan
+                            if _plan_in is None and _pseudo_ws is not None:
+                                _plan_in = _PseudoPlan(_pseudo_ws)
+                            if _plan_in is not None:
+                                _po = self.plan_cond(_plan_in)
+                                _gs = _gain("s", "plan", "plan")
+                                _gr = _gain("r", "plan", "plan")
+                                if _gs is not None:
+                                    s_tok = s_tok + _gs * _po.delta_s.unsqueeze(1).to(s_tok.dtype)
+                                if _gr is not None:
+                                    r_tok = r_tok + _gr * _po.delta_r.unsqueeze(1).to(r_tok.dtype)
+                                self._last_plan_diag = _po.diagnostics
                     else:
                         # 严格 Null：SPB 仍要被判空路径覆盖（不注入），但保留 loss 供审计
                         if self.spb is not None and text_emb is not None:
