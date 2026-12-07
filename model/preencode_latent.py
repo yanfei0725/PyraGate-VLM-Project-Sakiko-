@@ -27,11 +27,12 @@ import time
 
 import torch
 
-COMFY = r"K:/ComfyUI-rocm/ComfyUI"
-sys.path.insert(0, COMFY)
-# 用户指定：复用本地蜂鸟 XT 轻量 VAE（调研报告锁定，TurboVAED 同源，1.4GB bf16）
-# 不依赖 ComfyUI API/服务，只借它的 VAE 加载与编码实现
-VAE_PATH = r"K:/ai/cache/Hummingbird-Wan2.2-VAE_bf16.safetensors"
+# 运行时路径一律由环境变量注入，仓库不含任何本机绝对路径。
+COMFY = os.environ.get("PYRAGATE_COMFY_ROOT", "")
+if COMFY:
+    sys.path.insert(0, COMFY)
+# 复用蜂鸟 XT 轻量 VAE（TurboVAED 同源，1.4GB bf16）；只借 VAE 加载/编码实现。
+VAE_PATH = os.environ.get("PYRAGATE_VAE_PATH", "")
 
 
 def load_vae(device):

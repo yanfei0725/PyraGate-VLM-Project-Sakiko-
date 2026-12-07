@@ -2795,7 +2795,10 @@ def _startup_trace(msg):
     """启动阶段落盘打点：PowerShell 重定向有缓冲，日志看不到时用它定位卡点。"""
     try:
         import time as _t, os as _os
-        with open(r"K:/ai/_engines/_bridge/pyragate/logs/startup_trace.log", "a", encoding="utf-8") as _f:
+        _trace = _os.environ.get("PYRAGATE_STARTUP_TRACE") or _os.path.join(
+            _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))),
+            "logs", "startup_trace.log")
+        with open(_trace, "a", encoding="utf-8") as _f:
             _f.write(f"{_t.strftime('%H:%M:%S')} pid={_os.getpid()} {msg}\n")
     except Exception:
         pass

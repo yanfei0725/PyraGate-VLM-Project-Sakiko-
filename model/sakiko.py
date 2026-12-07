@@ -1862,7 +1862,7 @@ class UViT3DConfig:
     moe_inject_end: int = 12       # 注入结束 block（含），共 6 块
     moe_style_dim: int = 0         # VLM 风格头维度（0=用内部 router；>0=预留外接风格 logits）
     # VAE：用 AMD 蜂鸟本地轻量版（TurboVAED 同源，14×/4×），保持 fp16 不量化
-    vae_path: str = "K:/ai/cache/Hummingbird-Wan2.2-VAE_bf16.safetensors"
+    vae_path: str = ""  # 运行时由 PYRAGATE_VAE_PATH 注入
     # skip
     skip_alpha_init: float = 0.0   # 从零训练：严格恒等起步（0.1 会往 decoder 混 10% 随机 skip）
     skip_spectral: bool = True
@@ -2247,8 +2247,7 @@ class UViT3DConfig:
         cfg.text_cross_text_dim = 3072
         cfg.text_cross_scale_alpha = 0.0
         cfg.text_cross_freeze_kv = True
-        cfg.text_cross_init_wan = (
-            "K:/ai/LoomVideo/checkpoints/Wan2.2-TI2V-5B-Diffusers")
+        cfg.text_cross_init_wan = os.environ.get("PYRAGATE_TEXT_CROSS_INIT", "")
         cfg.text_cross_encoder_layers = 6
         cfg.text_cross_encoder_rank = 256
         cfg.adaln_text_all = True

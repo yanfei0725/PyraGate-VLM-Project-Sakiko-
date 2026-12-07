@@ -4,7 +4,9 @@
 
 纯 PyTorch 实现的视频流匹配 DiT 主干。无 diffusers / flash-attn 硬依赖，可在纯 CPU 上实例化与自检；GPU 前向与训练管线已在 AMD Radeon RX 7900 XT（ROCm 7.2.1，Windows）上实测。
 
-> **版本口径**：v3.0 = 架构快照（3.653B SDS 主干）；v3.1 = 全模块接线 + 训练/诊断实测阶段。**v3.1 画质尚未达标**，详见下方「v3.1 实测状态」与「诚实边界」。
+> **版本口径**：v3.0 = 架构快照（3.653B SDS 主干）；v3.1 = 全模块接线 + 训练/诊断实测阶段；**v3.2 = 语义条件链修复与训练稳定性工程**（2026-12-08）。**画质仍未达标**，详见 [`docs/V3_2_RELEASE_NOTES.md`](docs/V3_2_RELEASE_NOTES.md) 与下方「诚实边界」。
+>
+> v3.2 要点：修复语义注入器零初始化梯度死锁（gate 与 proj 互锁、训练 2202 步仍精确为 0）；UMT5-XXL Enhanced 多层语义 token + 双向 refiner；自研 iSARA-BSA 语义对齐权重沿革 0.05→0.18→0.20（CLI flag 字面 `--repa-weight`，非社区 REPA）；EMA 默认关改 Adafactor+LR Decay+Raw；X3D 热路径真实复用 A/B 省 1.22s/采样（9.3%）；VAE tiled 提速 1.67×。**权重未发布**。
 
 ## 模型概览（v3.0）
 
@@ -149,7 +151,7 @@ Paths for data / checkpoints / teacher weights are supplied at runtime via CLI a
              3D DiT backbone for video flow matching},
   author  = {{yanfei0725}},
   year    = {2026},
-  version = {3.0},
+  version = {3.2},
   license = {BUSL-1.1},
   url     = {https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-}
 }

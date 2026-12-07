@@ -4,7 +4,7 @@
 
 Pure-PyTorch video flow-matching DiT backbone. No diffusers / flash-attn hard dependencies; instantiates and self-tests on CPU; GPU forward and staged training run on AMD Radeon RX 7900 XT (ROCm 7.2.1 / 10.2, Windows).
 
-> **Version scope**: v3.0 = architecture snapshot (3.653B SDS backbone); v3.1 = full module wiring + training/diagnostic stage. **v3.1 has NOT reached visual quality targets** — see "v3.1 measured status" and "Honest boundaries".
+> **Version scope**: v3.0 = architecture snapshot (3.653B SDS backbone); v3.1 = full module wiring + training/diagnostic stage; **v3.2 = semantic-conditioning chain repair + training stability engineering (2026-12-08)**. **Visual quality has NOT reached target; no weights published** — see `docs/V3_2_RELEASE_NOTES.md` and "Honest boundaries".
 
 ## Model at a glance (v3.0)
 

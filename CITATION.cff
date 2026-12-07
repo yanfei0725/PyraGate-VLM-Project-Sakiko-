@@ -5,13 +5,13 @@ title: >-
   PyraGate-VLM (Project Sakiko): a 3.653B SDS single-dual-single 3D DiT
   backbone for video flow matching
 type: software
-version: "3.0"
-date-released: "2026-12-02"
+version: "3.2"
+date-released: "2026-12-08"
 license: BUSL-1.1
 authors:
   - alias: yanfei0725
 repository-code: "https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-"
-url: "https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v3.0"
+url: "https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v3.2"
 keywords:
   - video generation
   - diffusion transformer

@@ -7,7 +7,9 @@ import sys
 
 import torch
 
-ROOT = r"K:/ai/_engines/_bridge/pyragate"
+# 项目根目录由环境给出；未设置时回退到本文件上一级（公开仓库自洽）。
+ROOT = os.environ.get("PYRAGATE_ROOT") or os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "model"))
 from train_backbone import build_model, sinusoidal_timestep_embedding  # noqa: E402
 

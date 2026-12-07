@@ -2,6 +2,32 @@
 
 All notable changes to PyraGate-VLM are documented here.
 
+## [3.2] - 2026-12-08
+
+Semantic-conditioning chain repair and training-stability engineering on top of the v3.0 architecture. **No weights published; visual quality still below target.** See `docs/V3_2_RELEASE_NOTES.md` for the full account.
+
+### Fixed
+- **Semantic-token injector zero-init deadlock**: `gate` and `out_proj/pool_proj` were both zero-initialized, so `gate.grad ∝ dz = 0` and `out_proj.grad ∝ tanh(gate) = 0` locked each other; all five key tensors were still exactly 0 after 2202 steps. Now wakes up with small random projections and gate=0.1; runtime sentinel verifies gate≈0.096 / out_proj≈0.099 in checkpoints.
+- **UMT5-XXL Enhanced semantic token mask**: padding positions previously entered softmax/mean; token mask is now backfilled from the tokenizer attention mask (64 tokens, ~30 valid on average); refiner respects `key_padding_mask` and mask-aware pooling.
+- **X3D hot-path reuse was a no-op**: logged `hits>0` but `reused=0` in all 16 evaluation samples. Root cause: fixed 8 sigma buckets misaligned with TeaCache stride=2 phase; error budget also invalidated bucket-edge samples. Sigma buckets now adapt to step count (`clamp(steps//2,4,8)`); strict A/B on 10-step sampling: denoise wall time 13.20s → 11.98s (**1.22s saved, 9.3%**).
+- **Hardcoded machine paths removed**: 11 absolute paths in 7 source files replaced with `PYRAGATE_*` environment variables; `py_compile` passes.
+
+### Changed
+- EMA off by default: Adafactor + LR decay + raw weights; no 6.2GB CPU EMA shadow; checkpoint 14.4GB → 7.4GB.
+- iSARA semantic alignment weight (CLI flag `--repa-weight`, not community REPA) 0.05 → 0.18 (12-07) → **0.20 (12-08)**.
+- VAE tiled decode spatial tile 16→32, overlap 4→8: 4519ms → 2712ms (1.67×, PSNR 50.3dB); non-tiled decode verified OOM.
+- `--opt-foreach` stays off with explicit logging (21GB OOM / slower chunks); Adafactor `.item()` removal rejected (1.92× slower).
+
+### Added
+- USM (Unified Semantic Map) sidecar: Entity/Event/Relation/State, four-state separation, generated-not-authoritative hard check; AST/Grammar/World/Causal consume one shared parse.
+- Zero-init deadlock guard: CLI interception + pre-training audit + runtime sentinel.
+- `docs/V3_2_RELEASE_NOTES.md` authoritative v3.2 notes.
+
+### Still open (honest)
+- Four-band evaluation at step2234 FAILED: two distinct prompts produced near-identical, semantically empty frames; auto-chain halted by rule. Quality target not met.
+- `torch.compile` and CUDA/HIP Graph Replay remain unusable on this Windows+ROCm host (Dynamo graph breaks / host sync points during capture); eager is default.
+- No weight files in this repository.
+
 ## [3.1] - 2026-12-03
 
 Diagnostic/training stage on top of the v3.0 architecture snapshot. **Visual quality has not met the target; the training route is paused.** Documentation-only release: architecture and parameter count are unchanged from v3.0.
