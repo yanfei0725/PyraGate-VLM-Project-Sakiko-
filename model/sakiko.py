@@ -56,7 +56,7 @@ import warnings
 from contextlib import nullcontext
 from functools import lru_cache
 from dataclasses import dataclass, field
-from typing import Optional, Tuple, List
+from typing import Optional, Tuple, List, Dict, Any
 
 import torch
 import torch.nn as nn
@@ -92,10 +92,24 @@ except ImportError:                                  # 作为 package 导入时
 # SAKIKO_ROPE_THETA=1000/100，训练与采样必须在同一进程环境里设置。
 ROPE_THETA = float(os.environ.get("SAKIKO_ROPE_THETA", "10000.0"))
 
+# 2026-12-07 隐式同步消除：band_cond 的诊断 norm（仅用于训练日志 bcn=，不参与前向）
+# 默认只保留 GPU tensor，不再每步 float() 做 GPU->CPU 同步 / 触发 dynamo graph break。
+# 回滚：PYRAGATE_DIAG_NORM_EAGER_SYNC=1 恢复旧的每步 float() 同步行为（对照用）。
+_DIAG_NORM_EAGER_SYNC = os.environ.get("PYRAGATE_DIAG_NORM_EAGER_SYNC", "0") == "1"
+
 try:
     from attn_backend import attention as dispatch_attention, backend_diagnose
 except ImportError:                                  # 作为 package 导入时
     from .attn_backend import attention as dispatch_attention, backend_diagnose
+
+try:
+    from isara.irepa_proj import conv_project as _irepa_conv_project
+    from isara.irepa_proj import spatial_zscore as _irepa_zscore
+    from isara.sara_router import saliency as _sara_saliency
+except ImportError:
+    from .isara.irepa_proj import conv_project as _irepa_conv_project
+    from .isara.irepa_proj import spatial_zscore as _irepa_zscore
+    from .isara.sara_router import saliency as _sara_saliency
 
 # a2_v2 算力层：混合线性注意力（默认关闭，softmax 逐值等价主线）。
 try:
@@ -162,6 +176,15 @@ except ImportError:
                                  SDSUnify as _SDSUnify)
     except ImportError:
         _SDSCoreBlock = _SDSMerge = _SDSUnify = None
+
+# AHT-SDS-X 异步异构时钟 / ASC 状态信封（L1 脚手架；None 时基线逐 bit 等价）。
+try:
+    from aht_clock import strand_sigma as _aht_strand_sigma
+except ImportError:
+    try:
+        from .aht_clock import strand_sigma as _aht_strand_sigma
+    except ImportError:
+        _aht_strand_sigma = None
 
 # PAU-DiT 语法平面：金字塔抽象语法层（默认不实例化，零门控恒等）。
 try:
@@ -849,6 +872,60 @@ class SelfAttention(nn.Module):
                 if cross_len:
                     wb = F.pad(wb, (0, cross_len), value=0.0)
                 router_bias = wb if router_bias is None else router_bias + wb
+        # 2026-12-04 修复（关键）：BSA 必须在 router_bias / local_bias 分支**之前**接管。
+        # 原先 dispatch_attention 是最后一条 else 分支，而 freqformer 路由器让
+        # `router_bias is not None` 恒成立（实测 4/4 个 bsa_enabled 层全中），
+        # 于是 `elif router_bias is not None` 提前 return 显式 SDPA，
+        # bsa_enabled 形同死开关 —— 端到端测出来的「1.004x」其实是稠密对稠密。
+        # 这里把加性 bias（router_bias / local_bias / causal）显式折进稀疏路径。
+        _bsa_takeover = (bool(getattr(self, "bsa_enabled", False))
+                         and str(os.environ.get("PYRAGATE_ATTN_BACKEND", "")).lower()
+                         in ("bsa", "vsa2", "bsa_sparse"))
+        # 2026-12-05：cross_kv 会把 k/v cat 成 N+M。bsa_sparse 内部已改用
+        # k.shape[2] 做块基数（Nk），原生支持不等长 KV，这里不再需要拦。
+        # 但 causal 语义在不等长下无定义（cross 段对全部 query 可见），
+        # 这种情况退回显式 SDPA；非 causal（推理时的 spatial 层）正常走稀疏。
+        if _bsa_takeover and k.shape[2] != q.shape[2] and self.causal:
+            _bsa_takeover = False
+            if not globals().get("_BSA_LENMISMATCH_LOGGED"):
+                globals()["_BSA_LENMISMATCH_LOGGED"] = True
+                print(f"[bsa] 跳过该层：q_len={q.shape[2]} != kv_len={k.shape[2]}"
+                      f" 且 causal=True（cross 段语义不明确），退回显式 SDPA",
+                      flush=True)
+        if _bsa_takeover:
+            _add_bias = None
+            if router_bias is not None:
+                _add_bias = router_bias
+            if self.local_bias_strength and rope_grid is not None:
+                _lb = _fused_local_bias_base(*rope_grid,
+                                            float(self.local_bias_strength), q)
+                if cross_len:
+                    _lb = F.pad(_lb, (0, cross_len, 0, 0), value=0.0)
+                _add_bias = _lb if _add_bias is None else _add_bias + _lb
+            try:
+                y, _bsa_info = dispatch_attention(
+                    q, k, v, is_causal=self.causal,
+                    backend=self.attn_backend,
+                    bsa_enabled=True, rope_grid=rope_grid,
+                    with_info=True, attn_bias=_add_bias)
+                # 首次命中打印一次即可：每步 4 层 × 2 micro × 3 次，全打会刷屏。
+                # 静默的后果很严重（此前 BSA 根本没执行却没人发现），
+                # 所以保留一条「已接管」的证据行。
+                if not globals().get("_BSA_HIT_LOGGED"):
+                    globals()["_BSA_HIT_LOGGED"] = True
+                    print(f"[bsa-hit] 稀疏路径已接管，info={_bsa_info} "
+                          f"bias={'有' if _add_bias is not None else '无'}", flush=True)
+            except TypeError:
+                # 旧版 attn_backend 没有 attn_bias 参数：退回不带 bias 的调用，
+                # 但至少让稀疏路径真正跑起来（bias 缺失会改变数值，故打警告）。
+                y = dispatch_attention(q, k, v, is_causal=self.causal,
+                                       backend=self.attn_backend,
+                                       bsa_enabled=True, rope_grid=rope_grid)
+                if _add_bias is not None:
+                    print("[bsa][warn] attn_bias 无法折入稀疏路径，数值与稠密基线不等价",
+                          flush=True)
+            y = y.transpose(1, 2).reshape(B, N, C)
+            return self.o(y)
         if self.local_bias_strength and rope_grid is not None:
             # 固定 2D 相对位置先验：s>0 时邻居 logits 更高。显式 matmul 是因为
             # flash_attn 不支持任意 attn_bias；只开在最后 3 个 decoder，N=990 可控。
@@ -868,19 +945,18 @@ class SelfAttention(nn.Module):
                 b = b + cm
             if router_bias is not None:
                 b = b + router_bias
-            if _os.environ.get("SAKIKO_ATTN_MATH"):
-                with torch.backends.cuda.sdp_kernel(enable_flash=False,
-                                                    enable_math=True,
-                                                    enable_mem_efficient=False):
-                    y = torch.nn.functional.scaled_dot_product_attention(
-                        q, k, v, attn_mask=b, scale=self.head_dim ** -0.5)
-            else:
-                y = torch.nn.functional.scaled_dot_product_attention(
-                    q, k, v, attn_mask=b, scale=self.head_dim ** -0.5)
+            # bias 已在 b 内折入因果掩码；统一走后端链（flash/fa2 内核吃不下
+            # 加性 bias 时由 wrapper 回落 mem-efficient/math，bias 不丢失）。
+            # SAKIKO_ATTN_MATH 强制 math 后端，与旧口径一致。
+            _be = "math" if os.environ.get("SAKIKO_ATTN_MATH") else self.attn_backend
+            y = dispatch_attention(q, k, v, is_causal=False, backend=_be,
+                                   softmax_scale=self.head_dim ** -0.5, attn_bias=b)
         elif router_bias is not None:
-            # 路由 bias 走显式 SDPA（flash_attn 包不支持任意 attn_bias）。
-            y = torch.nn.functional.scaled_dot_product_attention(
-                q, k, v, attn_mask=router_bias, scale=self.head_dim ** -0.5)
+            # 路由 bias：接入统一后端链，不再裸调 SDPA 绕过刚修好的 flash 选择。
+            y = dispatch_attention(q, k, v, is_causal=False,
+                                    backend=self.attn_backend,
+                                    softmax_scale=self.head_dim ** -0.5,
+                                    attn_bias=router_bias)
         elif cross_kv is not None and self.attn_mode == "vsa":
             # 全栈启用修复：VSA 稀疏自注意力 + 摘要 KV 交叉注意力同时进图，
             # 不再因 cross_kv 短路而让加速模块变成死开关。
@@ -907,8 +983,9 @@ class SelfAttention(nn.Module):
                     diagonal=1)
                 attn_mask = F.pad(attn_mask, (0, cross_len, 0, 0), value=0.0)
                 attn_mask = attn_mask.view(1, 1, N, N + cross_len)
-            y = F.scaled_dot_product_attention(
-                q, k, v, attn_mask=attn_mask, scale=self.head_dim ** -0.5)
+            y = dispatch_attention(
+                q, k, v, is_causal=False, backend=self.attn_backend,
+                softmax_scale=self.head_dim ** -0.5, attn_bias=attn_mask)
         elif self.attn_mode == "vsa":
             # VSA 块稀疏注意力：q/k/v 已是 [B,nh,N,hd]；用 RoPE 网格做 3D tile 切分。
             # 无 grid 时退化为 1D tile（topk_ratio=1.0 时严格等价稠密 SDPA）。
@@ -925,7 +1002,9 @@ class SelfAttention(nn.Module):
             y = self.hybrid(q, k, v, use_softmax=(self.attn_mode == "hybrid"))
         else:
             y = dispatch_attention(q, k, v, is_causal=self.causal,
-                                   backend=self.attn_backend)
+                                   backend=self.attn_backend,
+                                   bsa_enabled=bool(getattr(self, "bsa_enabled", False)),
+                                   rope_grid=rope_grid)
         y = y.transpose(1, 2).reshape(B, N, C)
         return self.o(y)
 
@@ -1862,7 +1941,7 @@ class UViT3DConfig:
     moe_inject_end: int = 12       # 注入结束 block（含），共 6 块
     moe_style_dim: int = 0         # VLM 风格头维度（0=用内部 router；>0=预留外接风格 logits）
     # VAE：用 AMD 蜂鸟本地轻量版（TurboVAED 同源，14×/4×），保持 fp16 不量化
-    vae_path: str = ""  # 运行时由 PYRAGATE_VAE_PATH 注入
+    vae_path: str = "K:/ai/cache/Hummingbird-Wan2.2-VAE_bf16.safetensors"
     # skip
     skip_alpha_init: float = 0.0   # 从零训练：严格恒等起步（0.1 会往 decoder 混 10% 随机 skip）
     skip_spectral: bool = True
@@ -1910,6 +1989,11 @@ class UViT3DConfig:
     # V2-29 专项注意力 Block（纯时序治频闪 / 纯空间磨单帧；各 ~113M，合计 ~227M < 300M）
     temporal_block: bool = False                    # 纯时序块（只时间注意力），插主干中段
     spatial_block: bool = False                     # 纯空间块（只空间注意力），插深层
+    # 2026-12-08 死模块清理：四类确认永久死的旧模块默认不构造
+    # （旧 OutputHead 三件套 84.8M / ref_proj 9.4M / sds_unify s,r_proj 11.8M /
+    #  VLM cross_injectors 6.3M，合计约 112M）。设 True 恢复构造，
+    # 用于旧 ckpt 严格对照 / 回滚路径（--restore-dead-modules）。
+    legacy_dead_modules: bool = False
     # V2-30 DDT 高频细节残差头（~63.5M，补总量到 ~4.0B；per-token 算力 <1% 步时）
     detail_head: bool = False                       # 输出头高频细节残差（低频语义/高频细节分离）
     detail_hidden: int = 19456                      # 细节头 MLP 隐维（19456 → 63.5M）
@@ -1939,6 +2023,20 @@ class UViT3DConfig:
     text_cross_freeze_kv: bool = True
     text_cross_init_wan: str = ""     # 官方 5B diffusers 目录；空=不自动拷贝
     text_cross_src_blocks: Tuple[int, ...] = (12, 13, 14, 15, 16, 17)
+    # 2026-12-08 门控最低限制保护 + 零初始化接入。
+    # gate = clamp(base_gate*sigma, gate_floor, 0.2)：floor>0 保证低噪声端
+    # 也不会被压到 0（防模块被饿死 / 输出恒为 0）。
+    text_cross_gate_floor: float = 0.0
+    # zero_init_o=True 时把出口投影置零 → 接入瞬间严格恒等（x+gate*0==x），
+    # 梯度仍可进 o，模块自己学起来。中途续训加模块时必须开。
+    text_cross_zero_init_o: bool = False
+    # 2026-12-08 结构化字段槽：ENTITY/APPEARANCE/SPATIAL/ACTION/ORIGINAL_PROMPT
+    # 各自作为一个独立条件槽，拼在 text_cross 的 K/V 序列前面。默认开。
+    # 回滚：--no-structured-field-cond（回到"只喂摊平文本"的旧口径）。
+    structured_field_cond: bool = True
+    structured_field_count: int = 5
+    structured_field_dim: int = 3072
+    structured_field_type_init: float = 0.0
     adaln_text_layers: Tuple[int, ...] = ()  # decoder 浅层 AdaLN-Zero 文本注入索引
     adaln_text_gate_hidden: int = 256
     # 2026-11-27 v3.1：把 text cross-attn 扩到最靠近 bottleneck 的 N 个 decoder
@@ -1971,6 +2069,23 @@ class UViT3DConfig:
     # REPA 特征 tap（只出 projector，不含 DINOv2 目标；训练侧另算）。
     repa_dim: int = 0
     repa_layer: int = 8
+    # 2026-12-08：repa_proj（旧 Linear 投影）默认不再构造——iSARA 模式用
+    # isara_proj，repa_proj 只被 legacy REPA loss 分支消费，而该分支在
+    # --isara-mode isara 时从不执行，权重长期零更新（实测 11 步 n_diff=0），
+    # 白占 1.18M 参数。置 True 可恢复构造（复现老 REPA 分支 / 旧 ckpt 对照）。
+    legacy_repa_proj: bool = False
+    # 2026-12-07 UMT5-XXL Enhanced：多层融合语义 token -> 低秩双向 Refiner
+    # -> latent token 交叉注意力 + AdaLN 条件。零门控起步，默认开。
+    semantic_token_enabled: bool = True
+    semantic_token_dim: int = 512
+    semantic_token_rank: int = 256
+    semantic_token_count: int = 64
+    semantic_token_layers: int = 2
+    semantic_token_heads: int = 8
+    semantic_token_gate_init: float = 0.0
+    # 2026-12-08 门控最低限制保护：tanh(gate) 的非零下限，防止被压回 0 死锁。
+    # 0 = 回滚旧行为（允许完全关闭）。
+    semantic_token_gate_floor: float = 0.05
     # 0 参数 coarse x0 头：只做 2×2 avg-pool，监督复用主 x0。
     coarse_x0_head: bool = False
     # 2026-11-27 v3：可选局部窗口注意力（仅 spatial 头；加性 mask，非块稀疏，
@@ -2010,6 +2125,53 @@ class UViT3DConfig:
     helios_ebm_gate: bool = False        # EBM 一致性 gate 挂到 SDS 双链间
     sds_comm_token_level: bool = True    # N3：跨链通信 token 级；False 回退旧全局摘要
     sds_symmetric_comm: bool = True      # 同一轮用更新前 s/r 做对称双向通信
+    # #52-C/D S-Path 残差旁路（默认关；独立实验 ckpt 开启，不污染基线）。
+    sds_bypass_enabled: bool = False
+    sds_bypass_alpha0: float = 0.10
+    sds_bypass_alpha_max: float = 0.5
+    sds_bypass_bottleneck: int = 0       # 0 回退 sds_comm_rank
+    sds_bypass_use_norm: bool = True
+    # 2026-12-06 SDS-X / USCC 重构（默认开启；--no-sdsx 回退旧通信与旧融合）。
+    # 规则：新模块必须默认开、必须接线、必须有显式回滚开关。
+    sdsx_enabled: bool = True
+    sdsx_packet_slots: int = 8
+    sdsx_packet_rank: int = 256
+    sdsx_packet_heads: int = 4
+    sdsx_event_hidden: int = 64
+    sdsx_event_threshold: float = 0.35
+    sdsx_min_budget: float = 0.15
+    sdsx_max_budget: float = 0.60
+    sdsx_total_budget: float = 1.00
+    sdsx_max_wait: int = 3
+    sdsx_cache_enabled: bool = True
+    sdsx_cache_state_thresh: float = 0.05
+    sdsx_cache_sigma_lo: float = 0.0
+    sdsx_cache_sigma_hi: float = 1.0
+    sdsx_cache_max_age: int = 2
+    sdsx_utility_decay: float = 0.95
+    sdsx_utility_cost: float = 0.01
+    sdsx_utility_floor: float = 0.0
+    sdsx_health_enabled: bool = True
+    sdsx_starve_patience: int = 8
+    sdsx_waste_peak: float = 0.10
+    sdsx_waste_ratio: float = 0.80
+    sdsx_collapse_rank_ratio: float = 0.25
+    sdsx_dual_prediction: bool = True
+    sdsx_dual_joint_rank: int = 128
+    sdsx_gate_init: float = 0.05
+    uscc_enabled: bool = True
+    # USCC 的 updater/transition 需要 AST 才有输入。训练数据是预缓存 latent、
+    # 不含场景语义，训练期必然走 neutral -> 这两个子模块既不前向也不产生梯度。
+    # 默认冻结，避免「构造了永不学」的孤儿参数进优化器；等有 causal 监督再开。
+    uscc_trainable: bool = False
+    sdsx_uscc_default_budget: float = 1.0
+    sdsx_uscc_min_direction: float = 0.10
+    sdsx_uscc_max_direction: float = 0.90
+    sdsx_cif_grid: tuple = (4, 7, 12)
+    sdsx_cif_sigma: float = 0.18
+    sdsx_world_state_dim: int = 16
+    sdsx_causal_hidden: int = 128
+    sdsx_causal_actions: int = 32
     # HELIOS-full 非结构轮是否截断跨轮 BPTT（detach s 输入）。默认 True 保持
     # 历史语义；设 False 可做「全 BPTT」对照，代价是跨轮激活全留。
     helios_full_struct_detach: bool = True
@@ -2247,7 +2409,8 @@ class UViT3DConfig:
         cfg.text_cross_text_dim = 3072
         cfg.text_cross_scale_alpha = 0.0
         cfg.text_cross_freeze_kv = True
-        cfg.text_cross_init_wan = os.environ.get("PYRAGATE_TEXT_CROSS_INIT", "")
+        cfg.text_cross_init_wan = (
+            "K:/ai/LoomVideo/checkpoints/Wan2.2-TI2V-5B-Diffusers")
         cfg.text_cross_encoder_layers = 6
         cfg.text_cross_encoder_rank = 256
         cfg.adaln_text_all = True
@@ -2331,8 +2494,28 @@ class UViT3DConfig:
         cfg.dec_depth = 8
         cfg.bottleneck_depth = 0
         # bottleneck 专属开关全部关闭，避免空 ModuleList 引用。
-        cfg.text_cross_attn = False
-        cfg.text_cross_encoder_layers = 0
+        # 2026-12-08 L2 修复：SDS 没有 bottleneck（depth=0），token 序列的
+        # 交叉注意力挂到共享前段 enc_blocks（Stage A，全 dim，直插空间特征）。
+        # 目标架构（用户指定）：
+        #   UMT5 ├── pooled embedding → AdaLN            （原样保留：cond_proj/ada_embedder）
+        #        └── Token sequence → Cross-Attention → Spatial DiT Features  ← 本次接上
+        # 关键点：
+        #   * text_cross_encoder_layers=8 → stem 全部 8 层都挂，文本在每个尺度都能读；
+        #   * rank=256 → Q/O 低秩（K/V 保持全秩），8 层共 ≈176M，仍低于 3.999B 上限；
+        #   * zero_init_o=True → 接入 step0 严格恒等，不破坏已训 2286 步的主干；
+        #   * gate_floor=0.03 → σ→0 时也不归零（防饿死/输出恒 0）；
+        #   * freeze_kv=False → 随机初始化下没有"官方先验"可保，K/V 必须可训练。
+        # 回滚：--no-text-cross-attn（或 cfg.text_cross_attn=False）→ 回到 2286 步原状。
+        cfg.text_cross_attn = True
+        cfg.text_cross_encoder_layers = 8
+        cfg.text_cross_encoder_start = 0
+        cfg.text_cross_encoder_rank = 256
+        cfg.text_cross_text_dim = 3072
+        cfg.text_cross_base_gate = 0.15
+        cfg.text_cross_gate_floor = 0.03
+        cfg.text_cross_zero_init_o = True
+        cfg.text_cross_freeze_kv = False
+        cfg.text_cross_init_wan = ""
         cfg.text_cross_decoder_layers = 0
         cfg.adaln_text_all = False
         cfg.adaln_text_layers = ()
@@ -2349,9 +2532,12 @@ class UViT3DConfig:
         cfg.motion_head = False
         cfg.local_conv = False
         cfg.local_every_dec_block = False
-        # 2026-11-30 审计 P1/P2：SDS 分支不写 _last_repa_feature，repa_proj 是
-        # 死参数（1.18M）且开启 --repa-weight 会因 tap=None 直接 fatal。关掉。
-        cfg.repa_dim = 0
+        # 2026-12-04：SDS 分支在共享前段（stem）挂 REPA tap（原审计认为核心
+        # 双链不写 tap；这里复用 stem enc_blocks，token 对齐回退全局均值余弦）。
+        cfg.repa_dim = 384
+        cfg.repa_layer = 4
+        # UMT5-XXL Enhanced 默认开；--no-semantic-token 由 train_backbone 透传回滚。
+        cfg.semantic_token_enabled = True
         return cfg
 
 
@@ -2515,6 +2701,9 @@ class UViT3D(nn.Module):
         # 的两层 embedder，此处保留单层投影把 t_emb/text_emb 投到 dim 作为融合输入）
         self.t_embed = nn.Sequential(nn.Linear(cfg.t_emb_dim, cfg.dim), nn.SiLU())
         self.cond_proj = nn.Linear(cfg.cond_dim, cfg.dim)
+        # UMT5-XXL Enhanced 在 __init__ 末尾构造（见文件末），保证新增参数
+        # 追加在旧参数之后，旧 ckpt resume 走“纯插入”路径，不打乱优化器顺序。
+        self.semantic_token_injector = None
         # L1 共享条件 embedder（教师式；全块共用，产出 6 段调制基 e [B,6,dim]）
         # 2026-11-23：段数 6 与教师 blocks.N.modulation / time_projection(18432=6*3072) 对齐
         self.cond_segments = 6
@@ -2577,7 +2766,12 @@ class UViT3D(nn.Module):
         # 输出偏移调制送 AdaLN。ref=None 时整条路恒等（不进计算图），不阻断无参考训练。
         self.ref_align = bool(cfg.ref_align)
         if self.ref_align:
-            self.ref_proj = nn.Linear(cfg.dim, cfg.dim)
+            # 2026-12-08：ref_proj(9.4M) 已被 ref_align_encoder 取代，
+            # 当前配置走编码器分支，旧旁路恒不执行。默认不构造；
+            # --restore-dead-modules 恢复（无新编码器的 tiny/旧配置）。
+            self.ref_proj = (nn.Linear(cfg.dim, cfg.dim)
+                             if bool(getattr(cfg, "legacy_dead_modules", False))
+                             else None)
             self.ref_gate = nn.Parameter(torch.zeros(1))   # 零初始化：初始恒等
             self.ref_norm = RMSNorm(cfg.dim)
 
@@ -2635,6 +2829,8 @@ class UViT3D(nn.Module):
                     base_gate=float(getattr(cfg, "text_cross_base_gate", 0.1)),
                     text_scale_alpha=float(getattr(cfg, "text_cross_scale_alpha", 0.0)),
                     freeze_kv=bool(getattr(cfg, "text_cross_freeze_kv", True)),
+                    gate_floor=float(getattr(cfg, "text_cross_gate_floor", 0.0)),
+                    zero_init_o=bool(getattr(cfg, "text_cross_zero_init_o", False)),
                 )
                 _blk.text_cross = _tc
                 self.text_cross_modules.append(_tc)
@@ -2676,9 +2872,22 @@ class UViT3D(nn.Module):
                         base_gate=float(getattr(cfg, "text_cross_base_gate", 0.1)),
                         text_scale_alpha=float(getattr(cfg, "text_cross_scale_alpha", 0.0)),
                         freeze_kv=bool(getattr(cfg, "text_cross_freeze_kv", True)),
+                        gate_floor=float(getattr(cfg, "text_cross_gate_floor", 0.0)),
+                        zero_init_o=bool(getattr(cfg, "text_cross_zero_init_o", False)),
                     )
                     _blk.text_cross = _tc
                     self.text_cross_modules.append(_tc)
+                _enc_params = sum(p.numel() for _m in
+                                  self.enc_blocks[_enc_start:_enc_end]
+                                  for p in _m.text_cross.parameters())
+                print(f"[text-cross-enc] ENABLED on enc_blocks "
+                      f"{_enc_start}..{_enc_end - 1} ({_enc_n} 层) "
+                      f"rank={_enc_rank} text_dim={int(getattr(cfg, 'text_cross_text_dim', 3072))} "
+                      f"base_gate={float(getattr(cfg, 'text_cross_base_gate', 0.1))} "
+                      f"gate_floor={float(getattr(cfg, 'text_cross_gate_floor', 0.0))} "
+                      f"zero_init_o={bool(getattr(cfg, 'text_cross_zero_init_o', False))} "
+                      f"freeze_kv={bool(getattr(cfg, 'text_cross_freeze_kv', True))} "
+                      f"params={_enc_params / 1e6:.1f}M", flush=True)
                 if _wan_dir and not _skip_tc_init:
                     _enc_indices = tuple(range(_enc_start, _enc_end))
                     _reports = init_text_cross_from_wan(
@@ -2692,6 +2901,21 @@ class UViT3D(nn.Module):
                 elif _skip_tc_init:
                     print("[text-cross-enc] skip official init; resume ckpt "
                           "supplies weights", flush=True)
+        # 2026-12-08 结构化字段槽：与 text_cross 同源开关（槽是拼进它的 K/V 序列的）。
+        # 只要 text_cross 在用、且字段缓存给了数据，就必须构造，否则字段信息无处可去。
+        self.structured_field_slots = None
+        if (bool(getattr(cfg, "structured_field_cond", True))
+                and bool(getattr(cfg, "text_cross_attn", False))):
+            from text_cross_attn import StructuredFieldSlots
+            self.structured_field_slots = StructuredFieldSlots(
+                text_dim=int(getattr(cfg, "structured_field_dim", 3072)),
+                n_fields=int(getattr(cfg, "structured_field_count", 5)),
+                type_init=float(getattr(cfg, "structured_field_type_init", 0.0)))
+            print(f"[struct-field] 独立字段槽 enabled: "
+                  f"n={int(getattr(cfg, 'structured_field_count', 5))} "
+                  f"dim={int(getattr(cfg, 'structured_field_dim', 3072))} "
+                  f"type_init={float(getattr(cfg, 'structured_field_type_init', 0.0))} "
+                  f"→ 拼在 text_cross K/V 序列前面", flush=True)
         if getattr(cfg, "bottleneck_global_mlp", False):
             from text_cross_attn import BottleneckGlobalMLP
             for _blk in self.bottleneck:
@@ -2731,6 +2955,34 @@ class UViT3D(nn.Module):
             if not bool(getattr(cfg, "sds_enabled", False)):
                 self.skips.append(GatedSkip(cfg.dim, cfg.skip_alpha_init, cfg.skip_spectral))
 
+        # 2026-12-04 BSA：只在深层 decoder 打开稀疏注意力。
+        # SARA 路由在浅层 tap 上计算，避免稀疏化剪掉待监督 token-pair。
+        #
+        # 2026-12-05 关键修正：decoder 是 Spatial / Temporal **交替**的。
+        # 实测 dec_blocks[-4:] 是 [Temporal, Spatial, Temporal, Spatial]，
+        # Temporal 的序列长度只有 T=4（q 形状 [B*H*W, H, T, D]），
+        # 在上面做 top-k 稀疏不但没有计算量可省（4 个 token 保留 60% = 2.4 个），
+        # 还会让 bsa_attention 的 pad/reshape 直接崩（N=4 < block_size=64）。
+        # 只对 SpatialAttention（N=H*W=336）启用。
+        _bsa_layers = int(os.environ.get("BSA_LATE_LAYERS", "4") or 0)
+        if _bsa_layers > 0:
+            _bsa_hit = []
+            _bsa_skip = []
+            for _i, _blk in enumerate(self.dec_blocks[-_bsa_layers:]):
+                _outer = getattr(_blk, "attn", None)
+                _self_att = getattr(_outer, "attn", None)
+                if _self_att is None:
+                    continue
+                if type(_outer).__name__ == "SpatialAttention":
+                    _self_att.bsa_enabled = True
+                    _bsa_hit.append(len(self.dec_blocks) - _bsa_layers + _i)
+                else:
+                    _self_att.bsa_enabled = False
+                    _bsa_skip.append(type(_outer).__name__)
+            print(f"[bsa] 已启用 SpatialAttention 层 idx={_bsa_hit}"
+                  f"（跳过 {len(_bsa_skip)} 个 Temporal/GSA：序列仅 T 长度，稀疏无意义）",
+                  flush=True)
+
         # v3.1：text cross-attn 扩展到 decoder 连续区间（默认最深层）。
         # decoder 是镜像顺序：dec_blocks[0] 对应官方 block 29，故 src 也从 29 递减。
         _dec_tc_n = int(getattr(cfg, "text_cross_decoder_layers", 0) or 0)
@@ -2755,6 +3007,8 @@ class UViT3D(nn.Module):
                     base_gate=float(getattr(cfg, "text_cross_base_gate", 0.1)),
                     text_scale_alpha=float(getattr(cfg, "text_cross_scale_alpha", 0.0)),
                     freeze_kv=bool(getattr(cfg, "text_cross_freeze_kv", True)),
+                    gate_floor=float(getattr(cfg, "text_cross_gate_floor", 0.0)),
+                    zero_init_o=bool(getattr(cfg, "text_cross_zero_init_o", False)),
                 )
                 _blk.text_cross = _tc
                 self.text_cross_modules.append(_tc)
@@ -2861,12 +3115,40 @@ class UViT3D(nn.Module):
         self._last_repa_feature = None
         # 多 σ 一致性用的 encoder 末端 token 特征；只存引用，不复制张量。
         self._last_enc_feature = None
+        # 2026-12-07 CLSC-lite 专用的浅层 tap：必须早于 REPA tap 与 enc 末端，
+        # 否则师生特征相同，关系矩阵相减恒 0（实测 REPA tap=stem 最后一层时即如此）。
+        self._last_clsc_feature = None
+        self._clsc_tap_layer = max(0, int(getattr(cfg, "repa_layer", 4)) // 2)
         self.repa_proj = None
         _repa_dim = int(getattr(cfg, "repa_dim", 0) or 0)
-        if _repa_dim > 0:
+        # 2026-12-08：repa_proj 是 iSARA 取代后的历史死权重（isara_mode=isara 时
+        # 老 REPA loss 分支不执行，权重长期零更新，白占 1.18M 参数）。默认不构造；
+        # --legacy-repa-proj 恢复（复现老 REPA 分支用）。_last_repa_feature tap
+        # 仍保留（见下方 tap 赋值），iSARA 的 _compute_isara_loss 依赖它。
+        if _repa_dim > 0 and bool(getattr(cfg, "legacy_repa_proj", False)):
             self.repa_proj = nn.Linear(cfg.dim, _repa_dim, bias=True)
-            print(f"[repa] tap=enc block {int(getattr(cfg, 'repa_layer', 8))} "
-                  f"proj dim={_repa_dim}", flush=True)
+            print(f"[repa] legacy repa_proj 已构造 tap=enc block "
+                  f"{int(getattr(cfg, 'repa_layer', 8))} proj dim={_repa_dim}", flush=True)
+        elif _repa_dim > 0:
+            print(f"[repa] repa_proj 未构造（iSARA 用 isara_proj，省 1.18M 参数；"
+                  f"--legacy-repa-proj 可恢复）tap=enc block "
+                  f"{int(getattr(cfg, 'repa_layer', 8))}", flush=True)
+        print(f"[clsc] tap=enc block {self._clsc_tap_layer} "
+              f"(student=enc末端, 默认开)", flush=True)
+
+        # 2026-12-04 iSARA：iREPA + SARA-lite 独立模块。
+        # 旧 repa_proj(Linear) 原样保留，仅停用其 loss；新模块用新名字，
+        # 这样 step260 ckpt 仍可直接续训，不会因 state_dict shape 不匹配失败。
+        # 官方 iREPA：Conv2d 投影在学生侧，空间 z-score 作用在教师 DINOv2 特征。
+        self.isara_proj = None
+        self.sara_text_align = None
+        if _repa_dim > 0:
+            self.isara_proj = nn.Conv2d(cfg.dim, _repa_dim,
+                                        kernel_size=3, stride=1, padding=1)
+            _cdim = int(getattr(cfg, "cond_dim", cfg.dim) or cfg.dim)
+            self.sara_text_align = nn.Linear(_cdim, _repa_dim, bias=False)
+            print(f"[isara] conv proj {cfg.dim}->{_repa_dim} k=3, "
+                  f"text align {_cdim}->{_repa_dim}", flush=True)
 
         # 0 参数 coarse x0 头：显式结构，预算按 0 trainable 入账。
         self.coarse_x0_head = None
@@ -2944,6 +3226,7 @@ class UViT3D(nn.Module):
                 vlm_dim=cfg.vlm_dim, stage_ratio=cfg.vlm_stage_ratio,
                 low_rank=getattr(cfg, "vlm_low_rank", 0),
                 bridge_rank=getattr(cfg, "vlm_bridge_rank", 0),
+                legacy_dead_modules=bool(getattr(cfg, "legacy_dead_modules", False)),
             )
 
         # V2-27 全局条件空间 MoE：全模型仅一套、吃 cond [B,dim]、Top1、α 门控注入
@@ -3055,9 +3338,44 @@ class UViT3D(nn.Module):
         # sds() 工厂设为 8/0/8；这里构造双链核心 + merge/unify。
         self.sds = bool(getattr(cfg, "sds_enabled", False))
         self.sds_core = None
+        self.sdsx_cfg = None
+        self.uscc = None
         if self.sds:
             if _SDSCoreBlock is None or _SDSMerge is None or _SDSUnify is None:
                 raise RuntimeError("sds=True 但 helios_sds.py 导入失败")
+            # 2026-12-06 SDS-X / USCC：默认开启；关闭时打印明确回滚状态，
+            # 不允许"建了模块但不接线"或"配置缺失静默跳过"。
+            from sdsx import SDSXConfig
+            self.sdsx_cfg = SDSXConfig.from_cfg(cfg)
+            if self.sdsx_cfg.enabled:
+                print(f"[sdsx] ENABLED scf: packets={self.sdsx_cfg.packet_slots}"
+                      f"x{len(self.sdsx_cfg.packet_types)} rank={self.sdsx_cfg.packet_rank}"
+                      f" budget=[{self.sdsx_cfg.min_budget},{self.sdsx_cfg.max_budget}]"
+                      f" cache={self.sdsx_cfg.cache_enabled}"
+                      f" dual_pred={self.sdsx_cfg.dual_prediction}", flush=True)
+                if self.sdsx_cfg.uscc_enabled:
+                    from sdsx.control import UnifiedSceneControlCompiler
+                    self.uscc = UnifiedSceneControlCompiler(self.sdsx_cfg)
+                    _utr = self.uscc.trainable_param_count()
+                    _utot = sum(p.numel() for p in self.uscc.parameters())
+                    print("[uscc] ENABLED: AST/Grammar/World/Causal -> ControlPlan"
+                          f" | params={_utot} trainable={_utr}"
+                          f" (trainable=False 时控制平面仅推理期生效，"
+                          f"训练期无 AST 输入走 neutral)", flush=True)
+                else:
+                    print("[uscc] DISABLED by uscc_enabled=False (neutral plan)",
+                          flush=True)
+            else:
+                print("[sdsx] DISABLED -> legacy LowRankCrossComm / SDSUnify "
+                      "(rollback path)", flush=True)
+                if self.sdsx_cfg.uscc_enabled:
+                    # USCC 的 ControlPlan 只能由 SCF 消费；SCF 不在时控制平面
+                    # 无处施加，所以这里不构造。显式说明，避免日志里"看不到
+                    # uscc 那行"被误读成静默跳过。
+                    print("[uscc] SKIPPED: --no-sdsx 回滚路径无 SCF 消费控制计划"
+                          "（uscc_enabled=True 但无处施加）", flush=True)
+            _scf_cfg = (self.sdsx_cfg.to_dict()
+                        if self.sdsx_cfg.enabled else None)
             self.sds_s_dim = int(cfg.dim * float(getattr(cfg, "sds_s_ratio", 0.5)))
             self.sds_r_dim = int(cfg.dim * float(getattr(cfg, "sds_r_ratio", 0.75)))
             self.sds_s_dim = max(64, (self.sds_s_dim // 64) * 64)
@@ -3133,6 +3451,17 @@ class UViT3D(nn.Module):
                         _hafb_cd += 3
                     if bool(getattr(cfg, "fsdtcwpt_enabled", False)):
                         _hafb_cd += 9
+                # #52-C/D S-Path 残差旁路（默认关闭；独立实验 ckpt 开启，不污染基线）。
+                _bypass_cfg = None
+                if bool(getattr(cfg, "sds_bypass_enabled", False)):
+                    _bypass_cfg = {
+                        "enabled": True,
+                        "alpha0": float(getattr(cfg, "sds_bypass_alpha0", 0.10)),
+                        "alpha_max": float(getattr(cfg, "sds_bypass_alpha_max", 0.5)),
+                        "bottleneck": int(getattr(cfg, "sds_bypass_bottleneck", 0)
+                                          or self.sds_comm_rank),
+                        "use_norm": bool(getattr(cfg, "sds_bypass_use_norm", True)),
+                    }
                 _sds_blocks.append(_SDSCoreBlock(
                     self.sds_s_dim, self.sds_r_dim, cfg.num_heads,
                     _s_attn, _r_attn, _s_ffn, _r_ffn,
@@ -3146,11 +3475,29 @@ class UViT3D(nn.Module):
                     hgm_rank_ratio=float(getattr(cfg, "hgm_rank_ratio", 0.125)),
                     fused_norm=bool(getattr(cfg, "fused_ln_grn", False)),
                     fused_norm_scope=str(getattr(cfg, "fused_ln_grn_scope",
-                                                 "rendering"))))
+                                                 "rendering")),
+                    cond_dim=(int(cfg.dim) if getattr(cfg, "aht_enabled", False)
+                              else 0),
+                    bypass_cfg=_bypass_cfg,
+                    scf_cfg=_scf_cfg, layer_idx=_k))
             self.sds_core = nn.ModuleList(_sds_blocks)
-            self.sds_unify = _SDSUnify(self.sds_s_dim, self.sds_r_dim, cfg.dim,
-                                       comm_rank=self.sds_comm_rank,
-                                       token_level=bool(getattr(cfg, "sds_comm_token_level", True)))
+            # AHT per-strand AdaLN：链时钟 σ → dim 偏置（零初始化，step0 恒等）。
+            # 与共享条件 e 池化后相加，得到各链自己的 AdaLN 条件向量。
+            self.aht_clock_emb = None
+            if getattr(cfg, "aht_enabled", False):
+                self.aht_clock_emb = nn.Linear(1, int(cfg.dim))
+                nn.init.zeros_(self.aht_clock_emb.weight)
+                nn.init.zeros_(self.aht_clock_emb.bias)
+            self.sds_unify = _SDSUnify(
+                self.sds_s_dim, self.sds_r_dim, cfg.dim,
+                comm_rank=self.sds_comm_rank,
+                token_level=bool(getattr(cfg, "sds_comm_token_level", True)),
+                dual_cfg=({"enabled": True,
+                           "joint_rank": int(self.sdsx_cfg.dual_joint_rank)}
+                          if (self.sdsx_cfg is not None
+                              and self.sdsx_cfg.enabled
+                              and self.sdsx_cfg.dual_prediction) else None),
+                legacy_dead_modules=bool(getattr(cfg, "legacy_dead_modules", False)))
             _n_coupled = sum(1 for b in self.sds_core if b.coupled)
             print(f"[sds] stem={int(getattr(cfg,'sds_stem_layers',8))} "
                   f"core={len(self.sds_core)} coupled={_n_coupled} "
@@ -3221,9 +3568,16 @@ class UViT3D(nn.Module):
             )
         self.local_conv = LocalConvFFN(cfg.dim) if getattr(cfg, "local_conv", False) else None
 
-        self.head = OutputHead(cfg.dim, cfg.patch_size, cfg.out_channels, cfg.aux_head,
-                               head_adaln=getattr(cfg, "head_adaln", False),
-                               detail_head=getattr(cfg, "detail_head", False),
+        # 2026-12-08：旧 OutputHead 的三件套（detail_head 63.5M + head_mod 18.9M
+        # + aux_head 2.36M）在 full_gated_head 启用时永不参与前向，84.8M 死参数。
+        # 默认不构造；--restore-dead-modules 恢复（旧 ckpt 严格对照/回滚）。
+        _restore_dead = bool(getattr(cfg, "legacy_dead_modules", False))
+        self.head = OutputHead(cfg.dim, cfg.patch_size, cfg.out_channels,
+                               (bool(cfg.aux_head) and _restore_dead),
+                               head_adaln=(bool(getattr(cfg, "head_adaln", False))
+                                           and _restore_dead),
+                               detail_head=(bool(getattr(cfg, "detail_head", False))
+                                            and _restore_dead),
                                detail_hidden=getattr(cfg, "detail_hidden", 19456),
                                out_lp_init=getattr(cfg, "out_lp_init", 0.0))
         # 2026-11-24：新完整门控输出头。旧 LinearHead 保留仅为旧 ckpt 兼容，
@@ -3317,12 +3671,17 @@ class UViT3D(nn.Module):
                 from .gsp_x import GSPXController
             except ImportError:
                 from gsp_x import GSPXController
+            # 2026-12-06 GSPX-DIM 修复：把 SDS 链的真实宽度显式传进去。
+            # 原先只传 cfg.dim，GSPXController 内部按 dim//2 / dim*0.75 自算，
+            # 与这里的 64 对齐取整不一致，dim<256 时 d_s/d_r 形状对不上 s_tok/r_tok。
             self.gspx = GSPXController(
                 cfg.dim, cfg.out_channels,
                 sem=int(getattr(cfg, "gspx_sem", 256)),
-                rank=int(getattr(cfg, "gspx_rank", 64)))
+                rank=int(getattr(cfg, "gspx_rank", 64)),
+                s_dim=self.sds_s_dim, r_dim=self.sds_r_dim)
             print(f"[gspx] Global planning/control on (sem={self.gspx.sem} "
-                  f"slots={self.gspx.n_slots})", flush=True)
+                  f"slots={self.gspx.n_slots} "
+                  f"d_s={self.gspx.s_dim} d_r={self.gspx.r_dim})", flush=True)
         if getattr(cfg, "srf_enabled", False):
             if self.sds:
                 try:
@@ -3417,6 +3776,7 @@ class UViT3D(nn.Module):
                 sem=int(getattr(cfg, "spb_sem", 256)),
                 n_slots=int(getattr(cfg, "spb_slots", 16)),
                 align_weight=float(getattr(cfg, "spb_align_weight", 0.05)),
+                gate_init=float(getattr(cfg, "spb_gate_init", 0.15)),
                 s_dim=self.sds_s_dim, r_dim=self.sds_r_dim)
             print(f"[spb] bottleneck on (slots={self.spb.n_slots} sem={self.spb.sem})",
                   flush=True)
@@ -3507,6 +3867,32 @@ class UViT3D(nn.Module):
                 or int(getattr(cfg, "band_lr_vo_rank", 0) or 0) > 0 \
                 or int(getattr(cfg, "band_lr_attn_groups", 0) or 0) > 0:
             self._apply_band_lr()
+
+        # UMT5-XXL Enhanced（2026-12-07）：必须放在 __init__ 最末尾。
+        # 新增参数排在旧参数之后 -> 旧 ckpt resume 是“纯插入”，
+        # 不会触发参数注册顺序变化，也不需要 --reset-optim。
+        # 默认构造并接线；--no-semantic-token 经 cfg 回滚 pooled-only。
+        if bool(getattr(cfg, "semantic_token_enabled", True)):
+            try:
+                from text_token_refiner import SemanticTokenInjector
+            except ImportError:  # pragma: no cover
+                from .text_token_refiner import SemanticTokenInjector
+            _wakeup = bool(getattr(cfg, "semantic_token_wakeup", True))
+            _floor = float(getattr(cfg, "semantic_token_gate_floor", 0.05))
+            self.semantic_token_injector = SemanticTokenInjector(
+                dim=cfg.dim,
+                token_dim=int(getattr(cfg, "semantic_token_dim", 512)),
+                rank=int(getattr(cfg, "semantic_token_rank", 256)),
+                layers=int(getattr(cfg, "semantic_token_layers", 2)),
+                heads=int(getattr(cfg, "semantic_token_heads", 8)),
+                gate_init=float(getattr(cfg, "semantic_token_gate_init", 0.0)),
+                wakeup=_wakeup,
+                gate_floor=_floor)
+            print("[semantic-token] enabled: UMT5 multi-layer fusion + "
+                  f"bidirectional refiner rank={cfg.semantic_token_rank} "
+                  f"tokens={getattr(cfg, 'semantic_token_count', 64)} "
+                  f"gate={float(self.semantic_token_injector.gate.detach()):.3f} "
+                  f"gate_floor={_floor} wakeup={_wakeup}", flush=True)
 
     def _apply_band_lr(self) -> None:
         """Replace dense qkv/o/w12/w3 with token-space low-rank factors.
@@ -3731,6 +4117,59 @@ class UViT3D(nn.Module):
             use_reentrant=False, preserve_rng_state=True,
         )
 
+    def _sds_core_call(self, blk: nn.Module,
+                       s_tok: torch.Tensor, r_tok: torch.Tensor,
+                       grid_s, grid,
+                       sigma: Optional[torch.Tensor] = None,
+                       ffn_modulation: Optional[torch.Tensor] = None,
+                       tier_mod: Optional[torch.Tensor] = None,
+                       hafb_aux_cond: Optional[torch.Tensor] = None,
+                       sigma_s: Optional[torch.Tensor] = None,
+                       sigma_r: Optional[torch.Tensor] = None,
+                       cond_s: Optional[torch.Tensor] = None,
+                       cond_r: Optional[torch.Tensor] = None,
+                       control_plan=None):
+        """SDS 双链核心检查点包装（2026-12-04）。
+
+        与 _blk_call 同一开关口径（grad_checkpointing / _ckpt_allowed /
+        grad_enabled / ckpt_scope），但 SDSCoreBlock 吃两条链、返回 (s, r)
+        二元组，故单写一份。只包核心块本体；SRF 回注留在循环里不重算
+        （末层零初始化残差，包进去无收益反增重算量）。
+        grid / grid_s 是非张量，作为闭包常量捕获，不喂 checkpoint 参数表。
+
+        AHT：sigma_s/sigma_r 为各链独立时钟；cond_s/cond_r 为各链 AdaLN
+        条件向量；None 时回退共享 sigma / 纯 LayerNorm（基线）。
+        """
+        if not ((self.grad_checkpointing
+                 and getattr(blk, "_ckpt_allowed", True))
+                and torch.is_grad_enabled()):
+            return blk(s_tok, r_tok, grid_s, grid, sigma=sigma,
+                       ffn_modulation=ffn_modulation, tier_mod=tier_mod,
+                       hafb_aux_cond=hafb_aux_cond,
+                       sigma_s=sigma_s, sigma_r=sigma_r,
+                       cond_s=cond_s, cond_r=cond_r,
+                       control_plan=control_plan)
+        if self.ckpt_scope == "ffn_only":
+            return blk(s_tok, r_tok, grid_s, grid, sigma=sigma,
+                       ffn_modulation=ffn_modulation, tier_mod=tier_mod,
+                       hafb_aux_cond=hafb_aux_cond,
+                       sigma_s=sigma_s, sigma_r=sigma_r,
+                       cond_s=cond_s, cond_r=cond_r,
+                       control_plan=control_plan)
+
+        def _core_fn(_s, _r, _sig, _ffn, _tier, _cond, _ss, _sr, _cs, _cr):
+            # control_plan 是控制平面 dataclass（非张量），作为闭包常量捕获，
+            # 不传给 checkpoint 的参数表。
+            return blk(_s, _r, grid_s, grid, sigma=_sig,
+                       ffn_modulation=_ffn, tier_mod=_tier,
+                       hafb_aux_cond=_cond, sigma_s=_ss, sigma_r=_sr,
+                       cond_s=_cs, cond_r=_cr, control_plan=control_plan)
+        return _ckpt.checkpoint(
+            _core_fn, s_tok, r_tok, sigma, ffn_modulation, tier_mod,
+            hafb_aux_cond, sigma_s, sigma_r, cond_s, cond_r,
+            use_reentrant=False, preserve_rng_state=True,
+        )
+
     def _cross_strength_for(self, cross_budget: Optional[torch.Tensor],
                             gidx: int) -> Optional[torch.Tensor]:
         """PAU per-block 跨模态强度：clamp(1+δ, 0, 2)，返回 [B,1,1]。
@@ -3867,8 +4306,8 @@ class UViT3D(nn.Module):
             if self.ref_align_encoder is not None:
                 ctx = cur_tokens if cur_tokens is not None else ref_tok
                 ref_add = self.ref_align_encoder(ctx, ref_tok)
-            elif self.ref_align:
-                # 旧轻量旁路（向后兼容 tiny/无新编码器配置）
+            elif self.ref_align and getattr(self, "ref_proj", None) is not None:
+                # 旧轻量旁路（向后兼容 tiny/无新编码器配置；ref_proj 默认已删除）
                 ref_add = torch.tanh(self.ref_gate).to(ref_tok.dtype) * self.ref_proj(
                     self.ref_norm(ref_tok.mean(dim=1)))
         cond = self._merge_cond(t + c, band_cond, vlm_add, style_cond, ref_add)
@@ -3933,6 +4372,36 @@ class UViT3D(nn.Module):
         v = v.permute(0, 7, 1, 4, 2, 5, 3, 6).contiguous()
         return v.reshape(B0, self.cfg.out_channels, Tt * pt, Ht * ph, Wt * pw)
 
+    def isara_conv_project(self, feat: torch.Tensor, grid):
+        """iREPA 学生侧 Conv2d 投影：[B,N,C] -> [B,N,D]，grid=(T,H,W)。
+
+        官方 iREPA 的 Conv2d 投影作用于学生特征；教师特征只做空间 z-score。
+        返回 (projected, new_grid)。
+        """
+        if self.isara_proj is None:
+            raise RuntimeError("[isara] isara_proj 未初始化（cfg.repa_dim=0?）")
+        return _irepa_conv_project(feat, self.isara_proj, grid)
+
+    @staticmethod
+    def isara_spatial_zscore(feat: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
+        """沿 token 维做 per-sample z-score；iREPA 官方 spnorm(zscore) 的等价实现。
+
+        feat: [B,N,D] -> [B,N,D] fp32。教师侧调用时必须先 detach。
+        """
+        return _irepa_zscore(feat, eps=eps)
+
+    def sara_saliency(self, raw_stu: torch.Tensor, raw_tea: torch.Tensor,
+                      text_emb: torch.Tensor) -> torch.Tensor:
+        """SARA-lite 文本显著性：用未归一化特征 + 文本算 per-token w。
+
+        官方 SARA 需要 V-JEPA/SAM3.1/Qwen3-VL 的 Stage1 aligner；这里用现有
+        pooled b2 文本 embedding 做轻量近似，日志中会明确标注 SARA-LITE。
+        raw_tea 应由调用方 detach。
+        """
+        if self.sara_text_align is None:
+            raise RuntimeError("[sara] sara_text_align 未初始化")
+        return _sara_saliency(self.sara_text_align, raw_stu, raw_tea, text_emb)
+
     def forward(self, x: torch.Tensor, t_emb: torch.Tensor, text_emb: torch.Tensor,
                 vlm_hidden: Optional[torch.Tensor] = None, return_aux: bool = False,
                 sigma: Optional[torch.Tensor] = None,
@@ -3947,12 +4416,19 @@ class UViT3D(nn.Module):
                 text_tokens: Optional[torch.Tensor] = None,
                 text_mask: Optional[torch.Tensor] = None,
                 text_valid: Optional[torch.Tensor] = None,
+                semantic_tokens: Optional[torch.Tensor] = None,
+                semantic_token_mask: Optional[torch.Tensor] = None,
                 feature_pool: Optional[List[torch.Tensor]] = None,
                 msp_targets: Optional[torch.Tensor] = None,
                 gspx_targets: Optional[torch.Tensor] = None,
                 spb_targets: Optional[torch.Tensor] = None,
                 compiled_scene=None,
-                semantic_plan=None):
+                semantic_plan=None,
+                clocks: Optional[Dict[str, torch.Tensor]] = None,
+                state_bus: Optional[Dict[str, Any]] = None,
+                scene_ast=None, world_state=None, control_plan=None,
+                field_tokens: Optional[torch.Tensor] = None,
+                field_mask: Optional[torch.Tensor] = None):
         # HSTA-R B 接线：compiled_scene 是 ast_compiler_adapter.CompiledScene（采样前
         # 编译一次），None 时整条 AST 条件路不进图，默认零影响。
         """
@@ -3967,6 +4443,16 @@ class UViT3D(nn.Module):
         text_tokens: [B,L,3072] 官方 Wan text_embedder 投影后的 UMT5 token 序列；
                      仅 v3 bottleneck text_cross 使用，None 时整条路不进图
         text_mask: [B,L] bool/int 文本 padding mask（True=有效 token）
+        semantic_tokens: [B,64,512] UMT5 多层融合语义 token；None 时 Enhanced
+                     条件路整段旁路，退回 pooled-only（与旧 ckpt 兼容）
+        semantic_token_mask: [B,64] bool，True=该语义桶含真实 token。传给
+                     Refiner 的 key_padding_mask、交叉注意力 softmax 屏蔽与
+                     pooled mask-aware mean；None 时退化为旧的全 token 口径
+        field_tokens: [B,n_fields,3072] 结构化字段槽（ENTITY/APPEARANCE/SPATIAL/
+                     ACTION/ORIGINAL_PROMPT 各自一个掩码均值向量）。给定时拼在
+                     text_tokens 前面一起进 text_cross 的 K/V，让交叉注意力按
+                     字段读取；None 时退回"只有摊平文本 token"的旧口径。
+        field_mask: [B,n_fields] bool，True=该字段有真实 token
         crossmodal_budget: float 跨模态注入强度；None 时才允许 PAU 的 cross_budget 接管，
                      训练循环固定传 0.5，所以 PAU 这一路当前仍被覆盖（见 syntax_signals）
         ffn_modulation: [B,n_blocks,C] 或 [B,C] 逐块 FFN 调制；None 恒等。
@@ -4001,9 +4487,36 @@ class UViT3D(nn.Module):
                 raise ValueError(f"sigma batch {sigma.shape[0]} != x batch {B}")
         if feature_pool is not None:
             feature_pool.clear()
+        # 2026-12-08 结构化字段槽：把 ENTITY/APPEARANCE/SPATIAL/ACTION/ORIGINAL
+        # 各自作为一个独立槽，**拼在 text_cross 的 K/V 序列最前面**，让交叉注意力
+        # 按字段读取，而不是把结构化解析结果重新摊平成一段文本再全局平均。
+        # 只在 text_cross 真正启用且给了字段数据时生效；否则整段旁路（零影响）。
+        if self.structured_field_slots is not None and field_tokens is not None:
+            _ft = field_tokens
+            if _ft.ndim == 2:
+                _ft = _ft.unsqueeze(0)
+            _ref = text_tokens if text_tokens is not None else x
+            _ft = _ft.to(device=x.device, dtype=_ref.dtype)
+            _slots, _smask = self.structured_field_slots(_ft, field_mask)
+            if text_tokens is None:
+                text_tokens = _slots
+                text_mask = _smask
+            else:
+                text_tokens = torch.cat(
+                    [_slots.to(text_tokens.dtype), text_tokens], dim=1)
+                if text_mask is None:
+                    _tm = torch.ones(text_tokens.shape[0],
+                                     text_tokens.shape[1] - _slots.shape[1],
+                                     device=text_tokens.device, dtype=torch.bool)
+                else:
+                    _tm = text_mask.to(device=text_tokens.device, dtype=torch.bool)
+                    if _tm.ndim == 1:
+                        _tm = _tm.unsqueeze(0)
+                text_mask = torch.cat([_smask, _tm], dim=1)
         self._ctx_tiers = None
         self._last_repa_feature = None
         self._last_enc_feature = None
+        self._last_clsc_feature = None
         self._last_gspx_aux = None
         self._last_gspx_stats = None
         pt, ph, pw = self.cfg.patch_size
@@ -4097,8 +4610,12 @@ class UViT3D(nn.Module):
                     dtype=self.band_mlp[0].weight.dtype)
                 band_cond = self.band_mlp(_bd)
                 _hafb_wpt = _bd
-                self._last_band_cond_norm = float(
-                    band_cond.detach().float().norm(dim=-1).mean())
+                # 2026-12-07：默认保留 tensor，避免 forward 内 GPU->CPU 同步 /
+                # torch.compile graph break；日志端 bcn= 读取时才同步（每 log_every 步一次）。
+                # PYRAGATE_DIAG_NORM_EAGER_SYNC=1 可回滚到旧的每步 float() 行为。
+                _bcn_norm = band_cond.detach().float().norm(dim=-1).mean()
+                self._last_band_cond_norm = (float(_bcn_norm) if _DIAG_NORM_EAGER_SYNC
+                                            else _bcn_norm)
 
             # 2026-12-02 HAFB 条件路由器：WPT 频带比(3) + FSDTCWPT 紧凑统计(9)。
             # FSDTCWPT 无可学习参数，detach 后只作条件；不改变任何输出路径。
@@ -4133,6 +4650,16 @@ class UViT3D(nn.Module):
             e, snr_gates = self._cond(t_emb, text_emb, vlm_cond, sigma, ref_latent, grid,
                                       style_cond=style_cond, cur_tokens=z,
                                       band_cond=band_cond)
+
+            # UMT5-XXL Enhanced：语义 token 真进前向。refined token 作为 K/V 被
+            # latent token 交叉注意力消费；pooled 分支进 AdaLN 条件。
+            # semantic_tokens=None 或 injector 未构造时整段旁路（严格旧路径）。
+            if (self.semantic_token_injector is not None
+                    and semantic_tokens is not None):
+                z, _sem_cond = self.semantic_token_injector(
+                    z, semantic_tokens, token_mask=semantic_token_mask)
+                if _sem_cond is not None:
+                    e = e + _sem_cond.unsqueeze(1).to(dtype=e.dtype)
 
             # HSTA-R B 接线①：CompiledScene object slots -> 主干条件（零门控起步）。
             # compiled_scene=None 或模块未启用时整段不进图；gate=0 时严格恒等。
@@ -4259,6 +4786,15 @@ class UViT3D(nn.Module):
                                            text_mask=text_mask, text_valid=text_valid,
                                            cross_strength=self._cross_strength_for(
                                                self._cross_budget_per_block, gidx))
+                    # REPA tap：共享前段第 repa_layer 层 token 特征（教师侧离线 DINOv2）。
+                    # 2026-12-08：tap 不再依赖 repa_proj 是否构造——iSARA 的
+                    # _compute_isara_loss 消费此 tap 配 isara_proj，删掉死权重后仍需产出。
+                    if (int(getattr(self.cfg, "repa_dim", 0) or 0) > 0
+                            and i == int(getattr(self.cfg, "repa_layer", 4))):
+                        self._last_repa_feature = z
+                    # CLSC-lite 浅层教师 tap（独立于 REPA，避免师生同为最后一层）。
+                    if i == self._clsc_tap_layer:
+                        self._last_clsc_feature = z
                     gidx += 1
                 self._last_enc_feature = z
                 # --- Stem -> Dual Core：S 降到 coarse，R 保持 fine，分叉到两条窄链 ---
@@ -4417,7 +4953,11 @@ class UViT3D(nn.Module):
                                     r_tok = r_tok + _gr * _b_r.unsqueeze(1).to(r_tok.dtype)
                                 self._last_sds_hwm_diag = self.sds_hwm_bridge.diagnostics()
                         if self.spb is not None and text_emb is not None:
-                            _spb_out = self.spb(text_emb, tokens=text_tokens,
+                            # 2026-12-08 L2 隔离：SPB.token_proj 期望 Qwen3-VL 4096 维 token，
+                            # 而 L2 的 text_tokens 是 Wan 3072 维序列，只服务 text_cross。
+                            # 传 None 保持 SPB 原有 pooled 路（其 token_proj 仍是死参数，
+                            # 待用户拍板删除），不在此处混用两套维度。
+                            _spb_out = self.spb(text_emb, tokens=None,
                                                 targets=spb_targets,
                                                 token_mask=text_mask)
                             if _spb_out.chain_deltas is not None:
@@ -4448,7 +4988,11 @@ class UViT3D(nn.Module):
                     else:
                         # 严格 Null：SPB 仍要被判空路径覆盖（不注入），但保留 loss 供审计
                         if self.spb is not None and text_emb is not None:
-                            _spb_out = self.spb(text_emb, tokens=text_tokens,
+                            # 2026-12-08 L2 隔离：SPB.token_proj 期望 Qwen3-VL 4096 维 token，
+                            # 而 L2 的 text_tokens 是 Wan 3072 维序列，只服务 text_cross。
+                            # 传 None 保持 SPB 原有 pooled 路（其 token_proj 仍是死参数，
+                            # 待用户拍板删除），不在此处混用两套维度。
+                            _spb_out = self.spb(text_emb, tokens=None,
                                                 targets=spb_targets,
                                                 token_mask=text_mask)
                             if _spb_out.loss is not None:
@@ -4459,15 +5003,41 @@ class UViT3D(nn.Module):
                 # 控制只能作用在 stem/tail 单链块，进不到双链核心（2026-12-01 修）。
                 # _ffn_mod_for / _tier_mod_for 在 gidx 越界时返回 None，
                 # 表示"该块不加调制"，属安全退化而不是报错。
+                _n_core = len(self.sds_core)
+                # 2026-12-06 USCC：每个去噪步编译一次 ControlPlan（batch 共享）。
+                # 无 AST / 世界状态时返回 neutral plan，SCF 仍按事件路由工作。
+                _control_plan = control_plan
+                if _control_plan is None and getattr(self, "uscc", None) is not None:
+                    _control_plan = self.uscc.compile(
+                        ast=scene_ast, world=world_state, sigma=sigma,
+                        grid=grid, batch=int(x.shape[0]), device=x.device)
                 for _k, _blk in enumerate(self.sds_core):
                     _ffn_core = (self._ffn_mod_for(ffn_modulation, gidx)
                                  if ffn_modulation is not None else None)
                     _tier_core = (self._tier_mod_for(self._syn_tier, gidx)
                                   if self._syn_tier is not None else None)
-                    s_tok, r_tok = _blk(
-                        s_tok, r_tok, grid_s, grid, sigma=sigma,
+                    # AHT：按链/阶段取独立时钟；clocks=None（基线）→ 两者 None，
+                    # 块内回退共享 sigma，前向逐 bit 等价旧版。
+                    if clocks is not None and _aht_strand_sigma is not None:
+                        _stage = _k / max(1, _n_core - 1)
+                        _sig_s = _aht_strand_sigma(clocks, "s")
+                        _sig_r = _aht_strand_sigma(clocks, "r", _stage)
+                    else:
+                        _sig_s = _sig_r = None
+                    # per-strand AdaLN 条件：共享条件 e 池化 + 链时钟零初始化偏置。
+                    # aht_clock_emb 为 None（基线/未启用）→ 条件 None，纯 LayerNorm。
+                    _cond_s = _cond_r = None
+                    if _sig_s is not None and getattr(self, "aht_clock_emb", None) is not None:
+                        _pe = e.mean(dim=1) if e.dim() == 3 else e
+                        _cond_s = _pe + self.aht_clock_emb(_sig_s)
+                        _cond_r = _pe + self.aht_clock_emb(_sig_r)
+                    s_tok, r_tok = self._sds_core_call(
+                        _blk, s_tok, r_tok, grid_s, grid, sigma=sigma,
                         ffn_modulation=_ffn_core, tier_mod=_tier_core,
-                        hafb_aux_cond=_hafb_cond)
+                        hafb_aux_cond=_hafb_cond,
+                        sigma_s=_sig_s, sigma_r=_sig_r,
+                        cond_s=_cond_s, cond_r=_cond_r,
+                        control_plan=_control_plan)
                     # SRF：每轮把"刚形成"的双链表征摘要回注——不是输出端修正。
                     # Δs 只进 Structure 链、Δr 只进 Rendering 链、Δcond 累积后给
                     # tail 的逐块条件。末层零初始化 → step0 严格恒等。
@@ -4596,10 +5166,13 @@ class UViT3D(nn.Module):
                                            text_tokens=text_tokens,
                                            text_mask=text_mask,
                                            text_valid=text_valid)
-                    if (self.repa_proj is not None
+                    if (int(getattr(self.cfg, "repa_dim", 0) or 0) > 0
                             and i == int(getattr(self.cfg, "repa_layer", 8))):
                         # 只存 tap，不在模型里算 DINOv2；训练侧对 x0/真实帧算 target。
+                        # 2026-12-08：同上，tap 不依赖 repa_proj 构造（iSARA 消费）。
                         self._last_repa_feature = z
+                    if i == self._clsc_tap_layer:
+                        self._last_clsc_feature = z
                     skip_feats.append(z)
                     gidx += 1
                     if self.merges is not None and i < len(self.merges):
