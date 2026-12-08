@@ -69,6 +69,7 @@ import json
 import math
 import os as _os
 import random
+import re
 import subprocess
 import sys
 import threading
@@ -76,6 +77,18 @@ import time
 import zlib
 from collections import namedtuple, deque
 from collections.abc import Sequence
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    """环境布尔开关。未设置取 default；显式 0/off/false/no 关闭，其余开启。
+
+    2026-12-05：NaN 防护（GRAD_SANITIZE / NAN_HALT）原先默认关，非有限
+    梯度只打印丢步；现改为默认开，需要复现历史行为时显式置 0。
+    """
+    v = _os.environ.get(name)
+    if v is None:
+        return default
+    return v.strip().lower() not in ("0", "off", "false", "no")
 
 # 2026-11-29 统一频谱后端：默认 DCT（实数）/ WPT（局部高频），
 # 设 SAKIKO_SPECTRUM_BACKEND=fft 可一键回退旧 FFT 路径做归因对照。
@@ -86,6 +99,20 @@ _SPECTRUM_BACKEND = os.environ.get("SAKIKO_SPECTRUM_BACKEND", "wpt").lower()
 
 def list_pt(d):
     return sorted(glob.glob(os.path.join(d, "*.pt"))) if d else []
+
+
+_TOKEN_MASK_WARNED: set = set()
+
+
+def _warn_token_mask_missing(text_emb_dir) -> None:
+    """token_mask 缺失只告警一次：不静默回退，也不刷屏。"""
+    key = str(text_emb_dir)
+    if key in _TOKEN_MASK_WARNED:
+        return
+    _TOKEN_MASK_WARNED.add(key)
+    print(f"[semantic-token][warn] {key} 缺 token_mask 字段；"
+          f"Refiner/交叉注意力本轮退化为全 token 口径（不屏蔽 padding）。"
+          f"修复：python tools/backfill_token_mask.py --dir {key}", flush=True)
 
 
 def _merge_pt(*dirs):
@@ -587,9 +614,22 @@ class ProbeQLog:
             pass
 
 
+# 2026-12-04 后段加固守卫（全部由 env 显式开启，默认零影响）
+_GUARD = {
+    "skip_streak": 0,
+    "last_skip_step": -1,
+    "lr_scale": 1.0,
+    "trd_scale": 1.0,
+    "last_route": None,
+    "route_samples": [],
+    "route_stage_base": None,
+    "route_stage_idx": -1,
+}
+
+
 def _load_runtime():
     global torch, build_model, make_batch, _atomic_save
-    global load_text_tokens
+    global load_text_tokens, _set_bsa_step, _bsa_sched
     global count_parameters, freeze_spectral_power_iteration, reinit_linear_teacher_spectrum
     global is_gate_param, promote_gate_params_fp32
     global sampled_token_corr_loss, patch_mean_pearson_corr_defect, corr_defect_penalty
@@ -604,12 +644,17 @@ def _load_runtime():
     from sakiko import freeze_spectral_power_iteration as _freeze
     from sakiko import reinit_linear_teacher_spectrum as _reinit
     from sakiko import is_gate_param as _is_gate, promote_gate_params_fp32 as _promote
+    from speed_compile import maybe_compile as _maybe_compile
+    from speed_compile import env_enabled as _compile_env_enabled
     from full_gated_head import sampled_token_corr_loss as _corr_scalar
     from full_gated_head import patch_mean_pearson_corr_defect as _patch_corr_defect
     from full_gated_head import corr_defect_penalty as _corr_penalty
     from x0_fourier_band_loss import x0_fourier_band_loss as _x0_fourier
     from x0_fourier_band_loss import x0_band_energy_ratios as _x0_band_ratios
     from x0_fourier_band_loss import split_frequency_bands as _split_bands
+    from isara.bsa_attention import set_global_step as _set_bsa_step
+    from isara.bsa_attention import AnnealedSparsitySchedule as _BsaSched
+    _bsa_sched = _BsaSched()
     torch = _torch
     if os.environ.get("SAKIKO_DETECT_ANOMALY", "0") == "1":
         torch.autograd.set_detect_anomaly(True)
@@ -677,6 +722,7 @@ def make_optimizers(model, args, param_source=None):
         elif any(tag in n for tag in (".text_cross.", ".text_adaln.",
                                       ".sigma_adapter.", ".context_tokens.",
                                       "context_tokens.", "repa_proj.",
+                                      "isara_proj.", "sara_text_align.",
                                       "style_encoder.")):
             # v3.2 新模块显式白名单：不能让它们落进主 Adafactor。低秩 Q/O、
             # σ adapter、context token、REPA projector 都是零初始化/小秩，
@@ -702,6 +748,10 @@ def make_optimizers(model, args, param_source=None):
                 head_final.append((n, p))
             else:
                 head.append((n, p))
+        elif n in ("sds_unify.gate", "sds_unify.gate_comm"):
+            # unify 双门：fp32 + gate_lr 独立 AdamW/8bit。gate_comm 旧口径落主
+            # Adafactor 会被 eps2 尺度下限冻死，显式归入门控组。
+            gate.append((n, p))
         elif is_gate_param(n):
             gate.append((n, p))
         else:
@@ -777,10 +827,24 @@ def make_optimizers(model, args, param_source=None):
                 raise SystemExit(
                     f"[fatal] --adamw8bit-gate 需要 bitsandbytes，但导入失败: {_bnb_err}"
                 ) from _bnb_err
-            if not bool(getattr(args, "reset_optim", False)):
+            # 2026-12-06：只有真的要灌旧 fp32 动量时才需要 --reset-optim。
+            # 真从头（无 --resume）、warmstart（只拷权重、不带 optimizer_state）
+            # 以及从本 8-bit ckpt 自动续训（state 已是 uint8/qmap 格式）都应放行；
+            # 无条件 fatal 会把合法运行锁死，也会把自动续训链打断在每段起点。
+            _resume_8bit = bool(getattr(args, "_resume_gate_state_8bit", False))
+            _has_legacy_optim = (bool(getattr(args, "resume", None))
+                                 and not bool(getattr(args, "reset_optim", False))
+                                 and not _resume_8bit)
+            if _has_legacy_optim:
                 raise SystemExit(
-                    "[fatal] --adamw8bit-gate 必须搭配 --reset-optim："
+                    "[fatal] --adamw8bit-gate 续训必须搭配 --reset-optim："
                     "旧 fp32 AdamW 动量无法安全灌入 8-bit 状态。")
+            if _resume_8bit:
+                print("[opt-gate] 8-bit 门控优化器恢复旧 uint8/qmap 动量（自动续训）",
+                      flush=True)
+            else:
+                print("[opt-gate] 8-bit 门控优化器从零动量启动（无旧 state 灌入）",
+                      flush=True)
             opt_gate = bnb.optim.AdamW8bit(
                 gate_groups, lr=args.gate_lr, weight_decay=args.gate_wd,
                 betas=(0.9, 0.95), eps=1e-8, min_8bit_size=4096)
@@ -936,6 +1000,7 @@ def audit_optimizer_coverage(model, opt, opt_gate, param_source=None,
 
 OOM_EXIT = 42
 CYCLE_EXIT = 43
+NAN_HALT_EXIT = 44       # 首次非有限即停机（配合外层守护回滚到最近干净 ckpt）
 TOTAL_STEPS = 16000
 STAGE_ENDS = {4000, 7000, 14000, 15000, 16000}
 SWAP_STEP = 4000
@@ -1354,6 +1419,118 @@ def _load_repa_target(path, device, dim):
     return feat.to(device=device)
 
 
+def _compute_isara_loss(model, args, step, x0, text_emb, fpath, device,
+                        sigma=None, proxy_cache=None):
+    """iREPA + SARA-lite TRD。
+
+    - iREPA 官方口径：Conv2d 投影在学生 tap 上，教师 DINOv2 特征做空间 z-score。
+    - SARA-lite：文本显著性只在冻结的路由侧算（与官方 Stage2 冻结 aligner 对齐），
+      路由权重来自未归一化特征；TRD loss 用 iREPA 空间归一化后的特征。
+    - 非官方 SARA 复现：缺 V-JEPA/SAM3.1/Qwen3-VL Stage1 资产，日志标注 SARA-LITE。
+    """
+    tap = getattr(model, "_last_repa_feature", None)
+    if tap is None or getattr(model, "isara_proj", None) is None:
+        raise RuntimeError("[isara][fatal] _last_repa_feature/isara_proj 缺失")
+    from isara.dataset_repa import target_path as _ds_target_path
+    from isara.dataset_repa import load_target as _ds_load_target
+    from isara.irepa_proj import align_tokens as _irepa_align
+    from isara.sara_router import or_pair_weights as _sara_or
+    from isara.combined_loss import trd_loss as _trd_loss
+
+    path = _ds_target_path(args.repa_cache_dir, fpath)
+    if not path or not os.path.isfile(path):
+        raise FileNotFoundError(path or "<empty repa_cache_dir>")
+    D = int(model.isara_proj.out_channels)
+    tea = _ds_load_target(path, device, D)          # [F,P,D]，F>=1 帧
+
+    pt, ph, pw = model.cfg.patch_size
+    T0, H0, W0 = (int(x0.shape[2]), int(x0.shape[3]), int(x0.shape[4]))
+    Hg, Wg = H0 // int(ph), W0 // int(pw)
+    stu_conv, _ = model.isara_conv_project(tap, (T0, Hg, Wg))  # [B,N,D]
+    # 主对齐只用第 0 帧，保持与原行为逐位一致（原来 align_tokens 内部也会
+    # 因 tea.shape[0]!=B 取 tea[0:1]，这里显式化，避免 F 帧语义被误当 batch）。
+    tea_main = tea[0:1] if tea.ndim == 3 else tea
+    stu_raw, tea_raw = _irepa_align(stu_conv, tea_main, x0, model.cfg.patch_size)
+
+    # 路由：未归一化特征 + pooled 文本，aligner 只更新自身参数，不回传学生主干。
+    w = model.sara_saliency(stu_raw.detach(), tea_raw.detach(), text_emb)
+    W = _sara_or(w)
+
+    # loss：iREPA 空间归一化后的特征空间，token-relation distillation。
+    s = model.isara_spatial_zscore(stu_raw)
+    t = model.isara_spatial_zscore(tea_raw).detach()
+    trd = _trd_loss(s, t, W)
+
+    # CREPA 跨帧项：学生 t 帧 vs 教师 t±d 帧。教师已 detach，梯度局部化。
+    crepa = None
+    if tea.ndim == 3 and tea.shape[0] > 1:
+        try:
+            from isara.crepa_proxy import crepa_trd as _crepa_trd, crepa_weight as _cw
+            _cw_val = _cw()
+            if _cw_val > 0:
+                crepa = _crepa_trd(s, tea, x0, model.cfg.patch_size,
+                                   T0, W, d=None)
+                if crepa is not None and not globals().get("_CREPA_HIT_LOGGED"):
+                    globals()["_CREPA_HIT_LOGGED"] = True
+                    print(f"[crepa][hit] weight={_cw_val} teacher_frames="
+                          f"{tea.shape[0]} value={float(crepa.detach()):.6f}",
+                          flush=True)
+        except (ImportError, ValueError) as _e:
+            if not globals().get("_CREPA_WARNED"):
+                globals()["_CREPA_WARNED"] = True
+                print(f"[crepa][warn] {type(_e).__name__}: {str(_e)[:120]}",
+                      flush=True)
+
+    _warm = max(0, int(args.repa_warmup))
+    scale = (float(step) / _warm) if (step < _warm and _warm > 0) else 1.0
+    # GPA：对齐路径可调度（forward / generative / both）。
+    # generative 路径把对齐信号集中在去噪后期（sigma 低、生成性强）；
+    # 代理特征 detach 缓存，梯度只走当前学生步。
+    _fw, _gw = 1.0, 0.0
+    if os.environ.get("ISARA_ALIGN_PATH", "forward").strip().lower() != "forward":
+        try:
+            from isara.gpa_policy import path_weights as _pw
+            _fw, _gw = _pw(sigma)
+            if _gw > 0:
+                global _GPA_PROXY_CACHE
+                try:
+                    _GPA_PROXY_CACHE
+                except NameError:
+                    from isara.gpa_policy import ProxyCache as _ProxyCache
+                    _GPA_PROXY_CACHE = _ProxyCache()
+                _GPA_PROXY_CACHE.put(stu_raw, sigma)
+        except (ImportError, ValueError) as _e:
+            if not globals().get("_GPA_WARNED"):
+                globals()["_GPA_WARNED"] = True
+                print(f"[gpa][warn] {type(_e).__name__}: {str(_e)[:120]}",
+                      flush=True)
+
+    # 路径权重直接调制对齐强度：生成性越强 → 对齐信号越强。
+    # forward=1.0；generative=strength(0~1)；both=1+mix*strength(1~1.5)。
+    # 这是刻意设计：both 模式叠加而非重新分配，放大幅度由 ISARA_PROXY_MIX 控制。
+    loss_i = (float(args.repa_weight)
+              * float(args.isara_trd_weight) * _GUARD["trd_scale"] * scale
+              * trd * (_fw + _gw))
+    _crepa_term = 0.0
+    if crepa is not None:
+        _cw_val = (os.environ.get("ISARA_CREPA_WEIGHT", "0") or "0")
+        _crepa_term = (float(_cw_val) * float(args.repa_weight)
+                       * _GUARD["trd_scale"] * scale * float(crepa.detach()))
+        # 与 TRD 路径同口径：共享 trd_scale 守卫与 warmup scale；统计值 _crepa_term
+        # 用的就是这套系数，loss 增量原先漏乘两者，导致日志口径与回传梯度不等价。
+        loss_i = loss_i + (float(_cw_val) * float(args.repa_weight)
+                           * _GUARD["trd_scale"] * scale * crepa)
+    stats = {
+        "trd": float(trd.detach()),
+        "crepa": _crepa_term,
+        "align_fwd": _fw,
+        "align_gen": _gw,
+        "route": float(w.detach().mean()),
+        "scale": scale,
+    }
+    return loss_i, stats
+
+
 _PSD_EDGES = (0.0, 0.08, 0.16, 0.24, 0.32, 0.64, 1.0, 1.5)
 _PSD_CACHE = {}
 
@@ -1530,6 +1707,29 @@ def _optimizer_state_cpu(opt) -> dict:
     return _cpu(opt.state_dict())
 
 
+def _scan_nonfinite(obj, prefix="", out=None):
+    """递归扫描嵌套结构里的非有限浮点张量（CPU 侧写盘守卫用，纯只读）。
+
+    2026-12-08 step2286 NaN 事故：ckpt 写盘前必须确认 model/optimizer 全有限，
+    否则坏权重落盘后采样第 1 步就 x_mean=nan，整段评测白跑。本函数只在 CPU
+    张量上跑，不触发 GPU 同步；由 SAKIKO_CKPT_FINITE_GUARD 控制（默认开）。
+    """
+    if out is None:
+        out = []
+    if torch.is_tensor(obj):
+        if obj.is_floating_point() and obj.numel():
+            n = int((~torch.isfinite(obj)).sum().item())
+            if n:
+                out.append((prefix or "<tensor>", n))
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            _scan_nonfinite(v, f"{prefix}.{k}" if prefix else str(k), out)
+    elif isinstance(obj, (list, tuple)):
+        for i, v in enumerate(obj):
+            _scan_nonfinite(v, f"{prefix}[{i}]", out)
+    return out
+
+
 def _is_name_subsequence(old, new) -> bool:
     """old 是否为 new 的**保序子序列**（纯插入，无删除、无重排）。
 
@@ -1565,11 +1765,15 @@ def _remap_optim_state_by_name(opt, saved_st, saved_names, now_names):
     """
     if opt is None or not saved_st:
         return None
-    if len(saved_names) != len(now_names):
-        return None
     flat_saved = [n for g in saved_names for n in g]
     flat_now = [n for g in now_names for n in g]
-    if not _is_name_subsequence(flat_saved, flat_now):
+    # 2026-12-08：除"纯插入"外，再允许"纯删除"（now 是 saved 的保序子集），
+    # 例如删除死权重 repa_proj 后续训。此时按名重映射，缺失参数的 state 丢弃，
+    # 其余参数动量全部保住；重排/跨组迁移仍返回 None 落到 fatal。
+    _pure_insert = (len(saved_names) == len(now_names)
+                    and _is_name_subsequence(flat_saved, flat_now))
+    _pure_delete = _is_name_subsequence(flat_now, flat_saved)
+    if not (_pure_insert or _pure_delete):
         return None
     idx = {n: i for i, n in enumerate(flat_saved)}
     old_state = dict(saved_st.get("state", {}) or {})
@@ -1622,9 +1826,18 @@ def save_ckpt(model, step, loss, out_dir, filename):
         _final_only = bool(_TRAIN_CONFIG.get("ema_save_final_only", True))
         if (not _final_only) or int(step) == int(_TRAIN_CONFIG.get("until_step", -1)):
             ema_payload = {k: v.clone() for k, v in _EMA_STATE["params"].items()}
+    # RNG 状态随档保存：resume 后全局 dropout / 文本丢弃 / 数据打乱序列可严格
+    # 重播；旧档无该字段时恢复路径自动跳过，退回按 seed 重新播种。
+    _rng_payload = {
+        "torch": torch.random.get_rng_state(),
+        "cuda": (torch.cuda.get_rng_state_all()
+                 if torch.cuda.is_available() else None),
+        "python": random.getstate(),
+    }
     payload = {"model": state_cpu, "step": step, "cfg": str(model.cfg),
                "loss": float(loss), "train_state": dict(_TRAIN_STATE),
                "train_config": dict(_TRAIN_CONFIG),
+               "rng_state": _rng_payload,
                "optimizer_state": {k: _optimizer_state_cpu(v)
                                    for k, v in _SAVE_OPTIM.items()},
                "optimizer_param_names": {k: _optimizer_param_names(model, v)
@@ -1635,6 +1848,16 @@ def save_ckpt(model, step, loss, out_dir, filename):
         payload["ema_state"] = ema_payload
         payload["ema_step"] = int(_EMA_STATE.get("last_step", 0))
         payload["ema_decay"] = float(_EMA_STATE.get("decay", 0.0))
+    # 2026-12-08 step2286 NaN 事故修复：写盘前最后一道防线。
+    # 扫描 model + optimizer_state + ema 的浮点张量；发现非有限则拒绝落盘并
+    # 停机（坏 ckpt 一旦落盘，外层会把它当成"干净回滚点"，污染整条续训链）。
+    # 默认开；SAKIKO_CKPT_FINITE_GUARD=0 回滚到旧的"无条件写盘"行为。
+    if _env_flag("SAKIKO_CKPT_FINITE_GUARD", True):
+        _bad = _scan_nonfinite(payload, "ckpt", [])
+        if _bad:
+            print(f"[CKPT-FINITE-GUARD][fatal] step={step} 检测到 {len(_bad)} 个非有限张量，"
+                  f"拒绝写盘: {_bad[:8]}", flush=True)
+            raise SystemExit(NAN_HALT_EXIT)
     path = os.path.join(out_dir, filename)
     # 轻量 sidecar：resume 在构建 4B 模型之前就能读到结构开关，避免
     # “ckpt 里 disable 了 patch_norm，手动续训却没传 flag”而静默换图。
@@ -1660,6 +1883,29 @@ def save_ckpt(model, step, loss, out_dir, filename):
     th.start()
     _save_threads.append(th)
     print(f"[save] {path} step={step} loss={loss:.5f} (async, serialized)", flush=True)
+
+
+def _nan_halt(step, kind, detail, samplers):
+    """首次非有限即停机：不写坏 ckpt，先落盘账本（避免重跑重复发牌），以专用码退出。
+
+    外层守护脚本捕获 NAN_HALT_EXIT 后，回滚到最近一个经过有限性校验的干净
+    ckpt 重启。默认启用；置 NAN_HALT=0 可关闭，退回仅打印丢步的历史行为。
+    """
+    print(f"[NAN-HALT] step={step} kind={kind} {detail} "
+          f"-> 停机，不写 ckpt，等待外层回滚", flush=True)
+    try:
+        for _k, _sp in (samplers or {}).items():
+            if hasattr(_sp, "save"):
+                _sp.save()
+        print(f"[NAN-HALT] 账本已落盘 {len(samplers or {})} 个", flush=True)
+    except Exception as _ce:
+        print(f"[NAN-HALT][fatal] 账本落盘失败: "
+              f"{type(_ce).__name__}: {_ce}", flush=True)
+    # 等已在写的 ckpt 线程结束，避免 halt 与写盘交错留下半档
+    for _th in _save_threads:
+        if _th.is_alive():
+            _th.join()
+    sys.exit(NAN_HALT_EXIT)
 
 
 def prune_old(args):
@@ -1747,6 +1993,71 @@ def sample_hook(spec, step, args):
         print("[sample] 未配置 --sample-cmd，请人工采样后再进入下一阶段", flush=True)
 
 
+def scan_zero_init_deadlock(model, verbose=True):
+    """零初始化死锁运行期哨兵（2026-12-08 用户亲订防复发）。
+
+    检测模式：某个 Module 同时存在
+      (a) 名字含 proj/linear/in_proj/out_proj 的可训练权重，且全零；
+      (b) 名字含 gate 的标量/向量参数，且全零；
+    且该模块不在白名单（已修的 semantic_token_injector 前面会被 wakeup 唤醒，
+    因此不会命中）。命中即视为"建了模块但梯度全断"的死锁，返回问题清单。
+
+    这是独立于开关白名单/接线审计的第三道防线：静态源码扫描有误报，
+    本函数在真实模型（权重已从 ckpt 加载、唤醒已执行）上做精确判定。
+    """
+    problems = []
+    # 用全局参数名（含模块路径）扫描，按"去掉最后一段参数名"的前缀归组，
+    # 这样 dead.proj.weight（在 dead.proj 子模块）与 dead.gate（在 dead 模块）
+    # 能归到同一个 dead 组。注意 gate 前缀是 proj 前缀的父前缀，需向上归并。
+    zeros = []
+    for full, p in model.named_parameters():
+        if not getattr(p, "requires_grad", False) or p.numel() == 0:
+            continue
+        pl = full.lower()
+        try:
+            absmax = float(p.detach().float().abs().max())
+        except Exception:
+            continue
+        if absmax != 0.0:
+            continue
+        kind = None
+        if any(s in pl for s in ("proj", "linear")) and p.dim() >= 2:
+            kind = "proj"
+        elif ("gate" in pl and p.dim() <= 1 and p.numel() <= 16
+              and not pl.endswith((".weight", ".bias"))
+              and not re.search(r"gate[^.]*\.\d+\.", pl)):
+            # 只把"独立门控参数"算作 gate：名如 *.gate / *.pool_gate /
+            # *.out_gate / *.residual_gate（0维或[1]）。排除：
+            #   full_head.gate_base.2.bias —— Sequential 里 Conv2d 的 bias，
+            #   零起步合法、梯度经 gate_base[0] 非零，与 sobel_mod.proj 无梯度关系。
+            kind = "gate"
+        if kind:
+            zeros.append((full, kind))
+    # 对每个零 gate，只在【gate 自身所属模块】下找零 proj。
+    # 2026-12-08 修复：旧实现逐级缩短前缀到 enc_blocks. 这一层，把
+    # sigma_adapter.residual_gate（零起点、proj 非零、梯度能通）与兄弟模块
+    # text_cross.o.proj（zero_init_o 刻意零初始化、gate 非零、梯度能通）
+    # 误判成"同一模块双零死锁"。真实死锁判据是 proj 与 gate 同属一个模块，
+    # 而不是共享一个容器祖先。修正后：gate_module = 去掉参数名后的完整路径，
+    # 只匹配该前缀下的零 proj；跨兄弟模块一律不报。
+    gate_zeros = [f for f, k in zeros if k == "gate"]
+    proj_zeros = [f for f, k in zeros if k == "proj"]
+    for gf in gate_zeros:
+        gate_module = ".".join(gf.split(".")[:-1])
+        matched = [pf for pf in proj_zeros if pf.startswith(gate_module + ".")]
+        if matched:
+            problems.append((gate_module, matched[:3], [gf]))
+    if verbose:
+        if problems:
+            print(f"[zero-init-guard][FATAL] 检测到 {len(problems)} 个模块"
+                  "『输出投影全零 + gate 全零』死锁模式：", flush=True)
+            for nm, zp, zg in problems[:10]:
+                print(f"  - {nm}: proj={zp} gate={zg}", flush=True)
+        else:
+            print("[zero-init-guard][OK] 未发现 proj+gate 双零初始化死锁模块", flush=True)
+    return problems
+
+
 def parse_args():
     ap = argparse.ArgumentParser(description="PyraGate 阶段感知训练器（16000 步）")
     ap.add_argument("--model", choices=["tiny", "4b5", "4b5fs", "4b5v3", "4b5helios", "4b5sds"], default="4b5",
@@ -1762,6 +2073,12 @@ def parse_args():
                     help="启用 SDS Structure 链 TemporalStateMemory（零门控起步）")
     ap.add_argument("--helios-ebm-gate", action="store_true", default=False,
                     help="启用 SDS 跨链 EBM 一致性 gate（零门控起步）")
+    ap.add_argument("--helios-ebm-energy-weight", type=float, default=0.02,
+                    help="2026-12-07 接线修复：EnergyRegularizedCoupling 四项能量对比 loss "
+                         "此前只写入 _last_ebm_aux、全仓无读取点（算了没人消费）。"
+                         "默认 0.02 接进主 loss；--no-helios-ebm-energy / 置 0 回滚旧口径")
+    ap.add_argument("--no-helios-ebm-energy", action="store_true",
+                    help="关闭四能量对比 loss（回滚到『算了不消费』的旧口径）")
     ap.add_argument("--full-gated-head", action=argparse.BooleanOptionalAction, default=None,
                     help="启用 FullGatedHead-RPE-Sobel-AA-Pyramid 新输出头；旧LinearHead权重不参与前向。"
                          "三态：不传=按模型工厂默认")
@@ -1788,10 +2105,26 @@ def parse_args():
     ap.add_argument("--until-step", type=int, default=TOTAL_STEPS,
                     help="本次跑到第几步停（例如先只跑 4000）")
     ap.add_argument("--accum", type=int, default=2)
+    # 2026-12-07 真 micro-batch（用户亲订 batch=2/accum=4 → 有效 batch 8）。
+    # 与 accum 的关系：有效 batch = micro_batch × accum。
+    # 注意：DiT 内无跨样本算子（无 BatchNorm），故 (micro_batch=2, accum=4) 与
+    # (micro_batch=1, accum=8) 梯度数学等价；前者只为提升单次前向的 GPU 利用率。
+    # 默认 1 = 完全回滚到旧行为。
+    ap.add_argument("--micro-batch", type=int, default=1,
+                    help="每个 micro 内并行样本数（默认 1；>1 时每 micro 取 N 个不同素材拼批）")
     ap.add_argument("--mem-frac", type=float, default=0.93)
     ap.add_argument("--fused-ops", action=argparse.BooleanOptionalAction,
                     default=None,
                     help="启用 AdaLN/RoPE/门控残差融合算子（默认继承 SAKIKO_FUSED_OPS 环境变量）")
+    ap.add_argument("--torch-compile", action=argparse.BooleanOptionalAction,
+                    default=True,
+                    help="torch.compile 主干前向，默认开启；--no-torch-compile 或 "
+                         "PYRAGATE_TORCH_COMPILE=0 可回滚到 eager")
+    ap.add_argument("--compile-mode", choices=["default", "reduce-overhead", "none"],
+                    default=os.environ.get("PYRAGATE_COMPILE_MODE", "default"),
+                    help="默认 default（只做 Inductor 融合，安全加速）；"
+                         "reduce-overhead=HIP Graph 捕获，ROCm+graph break 下实测卡住，"
+                         "仅作显式实验选项；none=关闭。失败自动回退 eager")
     ap.add_argument("--no-ckpt", action="store_true",
                     help="不写 checkpoint 文件；梯度检查点由 --no-grad-ckpt 单独控制")
     ap.add_argument("--no-grad-ckpt", action="store_true",
@@ -1802,8 +2135,21 @@ def parse_args():
                     help="bottleneck 6 层不做梯度检查点（显存换速度）")
     ap.add_argument("--out", default="ckpt_resume500")
     ap.add_argument("--save-every", type=int, default=200)
+    ap.add_argument("--no-aux-decimate", action="store_true",
+                    help="回滚开关：重辅助项(x0f WPT / redundancy)恢复每个 micro 都算。"
+                         "默认关闭=每 accum 个 micro 算一次；loss 与 metric 已按口径"
+                         "乘回 decimate 倍，有效权重与原行为一致")
+    # 2026-12-08 用户亲订：默认改为 Adafactor + LR Decay + Raw，不维护 EMA shadow。
+    # 理由：CPU 常驻省 6.2GB、ckpt 省 6.2GB、免每 5 步 6.2GB PCIe 拷贝；
+    # 且 step2200 看图显示 EMA 档「更碎更糊」，本身在损害细节。
+    # 回滚：--ema 恢复 0.999 EMA；--ema-decay 可显式覆盖任意值。
+    ap.add_argument("--ema", action=argparse.BooleanOptionalAction,
+                    default=False,
+                    help="默认关：不维护 EMA shadow（Raw 权重直接评测）。"
+                         "--ema 恢复旧 0.999 EMA（含 ckpt 里的 ema_state）")
     ap.add_argument("--ema-decay", type=float, default=0.0,
-                    help=">0 启用 CPU bf16 EMA；200 步续训建议 0.99，长程 0.999")
+                    help="EMA 衰减；默认 0=关闭。--ema 时自动设 0.999，"
+                         "显式给值可覆盖（会触发配方守卫）")
     ap.add_argument("--ema-every", type=int, default=5,
                     help="每 N 个 optimizer step 更新一次 EMA，减少 6GB PCIe 拷贝")
     ap.add_argument("--ema-save-final-only", action=argparse.BooleanOptionalAction,
@@ -2058,6 +2404,32 @@ def parse_args():
     ap.add_argument("--x0-hp-loss", type=float, default=0.0,
                     help="x0 的 2x2 patch 内高通 MSE 权重：专门防 x0hat 退化成 patch 均值/"
                          "色块；建议 0.1~0.2，与 --x0-loss 配套。")
+    # 2026-12-06 用户拍板：三项辅助损失口径直接定型、不跑消融，默认开启。
+    # 关闭用 --no-*-loss（BooleanOptionalAction 默认 True）。权重 0 也等效关闭。
+    ap.add_argument("--structure-loss", action=argparse.BooleanOptionalAction,
+                    default=True, help="SDS-X L_structure 空间梯度对齐（默认开；真实 x0 "
+                                       "梯度为 target，ref detach）")
+    ap.add_argument("--structure-weight", type=float, default=0.05,
+                    help="L_structure 权重（默认 0.05）")
+    # 2026-12-07 用户亲订：结构 loss 鲁棒化 + 二阶差分 + CLSC-lite（默认全开，可回滚）。
+    ap.add_argument("--structure-cauchy-c", type=float, default=0.1,
+                    help="一阶结构梯度 loss 的 Cauchy 阈值 c（默认 0.1；<=0 回退纯 MSE）。"
+                         "实测异常残差下 MSE 涨 2x 而 Cauchy 不变，鲁棒性生效。")
+    ap.add_argument("--second-order-weight", type=float, default=0.02,
+                    help="二阶差分（拉普拉斯）对齐 loss 权重（默认 0.02；0=关，回滚旧口径）")
+    ap.add_argument("--clsc-weight", type=float, default=0.02,
+                    help="CLSC-lite 跨层关系一致性权重（默认 0.02；0=关）。"
+                         "用 encoder 第4层 tap 与末端特征的关系矩阵对齐，stop-gradient 教师侧")
+    ap.add_argument("--causal-loss", action=argparse.BooleanOptionalAction,
+                    default=True, help="SDS-X L_causal 相邻帧差代理（默认开；真实相邻帧差"
+                                       "为 target，非因果三元组标注）")
+    ap.add_argument("--causal-weight", type=float, default=0.05,
+                    help="L_causal 权重（默认 0.05）")
+    ap.add_argument("--redundancy-loss", action=argparse.BooleanOptionalAction,
+                    default=True, help="SDS-X L_redundancy latent 通道去相关代理（默认开；"
+                                       "非 SCF 包级冗余）")
+    ap.add_argument("--redundancy-weight", type=float, default=0.02,
+                    help="L_redundancy 权重（默认 0.02）")
     ap.add_argument("--x0-sigma-weight", action="store_true",
                     help="x0/x0hp 损失按当前 σ 加权（σ=1 全权重，σ=0.1 约 0.1）。"
                          "不开启时低 σ 梯度天然放大 1/σ，会把主干训练偏向低噪细化。")
@@ -2191,7 +2563,9 @@ def parse_args():
                          "曾排除 pre_proj_scale，双重点排除。")
     ap.add_argument("--adamw8bit-gate", action="store_true",
                     help="opt_gate 改用 bitsandbytes AdamW8bit（>=4096 元素张量状态为 uint8）。"
-                         "必须搭配 --reset-optim；small tensors(<4096) 仍按 bitsandbytes 设计用 fp32。")
+                         "仅续训（有 --resume）时必须搭配 --reset-optim；真从头/warmstart "
+                         "优化器本就新建，无需该参数。small tensors(<4096) 仍按 "
+                         "bitsandbytes 设计用 fp32。")
     ap.add_argument("--data-gate-report-dir", default="",
                     help="ds1 每批采样统计落盘目录（σ 分桶/质量分/来源分布，jsonl + 每 50 批 rollup）。"
                          "空=关闭。既有 --data-gate-report 仍是 ds2 门禁 JSON 输入，二者不冲突。")
@@ -2235,6 +2609,26 @@ def parse_args():
                     help="频谱形状损失权重：匹配 0.25-0.5 高频能量占比 + 径向斜率；0=关闭")
     ap.add_argument("--temporal-loss", type=float, default=0.0,
                     help="时间差分损失权重：匹配 x0hat 相邻帧差与干净 x0 的帧差；0=关闭")
+    ap.add_argument("--temporal-mode", choices=("legacy", "mdm"), default="mdm",
+                    help="时序损失形式：mdm=方向-幅值解耦+运动/静止分离+细节保护(MDM-TL，"
+                         "2026-12-07 起默认，修复『mdm 实现但永不调用』)；"
+                         "legacy=旧帧差L1（易过平滑，回滚用）")
+    ap.add_argument("--mdm-lambda-dir", type=float, default=1.0,
+                    help="MDM 方向约束权重 λd")
+    ap.add_argument("--mdm-lambda-mag", type=float, default=1.0,
+                    help="MDM 幅值约束权重 λm")
+    ap.add_argument("--mdm-tau0", type=float, default=1.0,
+                    help="MDM 运动置信度下限 τ0（真值帧差 L2 范数；b2实测P10≈1.08）")
+    ap.add_argument("--mdm-tau1", type=float, default=2.5,
+                    help="MDM 运动置信度上限 τ1（真值帧差 L2 范数；b2实测P50≈2.22）")
+    ap.add_argument("--mdm-w-motion", type=float, default=1.0,
+                    help="MDM 运动区损失权重")
+    ap.add_argument("--mdm-w-static", type=float, default=0.5,
+                    help="MDM 静止区稳定性权重")
+    ap.add_argument("--mdm-w-detail", type=float, default=0.0,
+                    help="MDM 细节保护权重上限（0=关闭；按 (1-σ)^p 缩放）")
+    ap.add_argument("--mdm-detail-sigma-pow", type=float, default=1.0,
+                    help="MDM 细节保护随噪声衰减指数 p")
     ap.add_argument("--prune", action="store_true", help="显式开启才自动删除旧 checkpoint")
     ap.add_argument("--keep-recent", type=int, default=2)
     ap.add_argument("--sample-cmd", default="", help="阶段末/指定步执行的采样命令（可空）")
@@ -2323,8 +2717,8 @@ def parse_args():
                          "1=D 组（强制注入）。C vs D 用于区分收益来自参数还是语义控制。")
     ap.add_argument("--msp-aux-weight", type=float, default=0.02,
                     help="MSP 掩码建模辅助 loss 权重；0=不加，仅靠主 flow loss 训规划器。")
-    # ---- 2026-12-02 GSP-X v0：全局计划/世界状态控制层（默认关）----
-    ap.add_argument("--gspx", type=int, default=0, choices=(0, 1),
+    # ---- 2026-12-02 GSP-X v0：全局计划/世界状态控制层（默认开）----
+    ap.add_argument("--gspx", type=int, default=1, choices=(0, 1),
                     help="开启 GSP-X 全局规划控制层；高 sigma 优先 Structure，低 sigma 放开 Rendering。")
     ap.add_argument("--gspx-sem", type=int, default=256,
                     help="GSP-X 紧凑计划宽度，默认 256。")
@@ -2372,13 +2766,73 @@ def parse_args():
     ap.add_argument("--text-token-dir", default="",
                     help="128-token UMT5 文本 token 缓存目录（text_tokens_*.pt）；"
                          "只有 --text-cross-attn 真正需要。")
-    ap.add_argument("--text-dropout", type=float, default=0.0,
-                    help="CFG 训练期文本 token 丢弃率；0=关，0.1=10%%。"
+    ap.add_argument("--text-dropout", type=float, default=0.2,
+                    help="CFG 训练期文本 token 丢弃率。2026-12-06 配方永久默认 0.2；"
                          "丢弃样本用 zero token + 全 True mask，绝不广播 -inf。")
-    ap.add_argument("--text-cross-encoder-layers", type=int, default=0,
-                    help="encoder 前 N 层 text cross-attn；建议 6，不补 30 层")
-    ap.add_argument("--text-cross-encoder-rank", type=int, default=0,
-                    help="encoder text-cross Q/O 低秩；0=全秩，256=预算版")
+    # 2026-12-07 UMT5-XXL Enhanced：默认开；--no-semantic-token 回退 pooled-only。
+    ap.add_argument("--semantic-token", action=argparse.BooleanOptionalAction,
+                    default=True,
+                    help="默认开：从 text_emb 缓存读取 semantic_tokens 并进主干；"
+                         "--no-semantic-token 回退旧单一 pooled 条件")
+    ap.add_argument("--semantic-token-dim", type=int, default=512)
+    ap.add_argument("--semantic-token-rank", type=int, default=256)
+    ap.add_argument("--semantic-token-count", type=int, default=64)
+    ap.add_argument("--semantic-token-layers", type=int, default=2)
+    ap.add_argument("--semantic-token-heads", type=int, default=8)
+    # 2026-12-08 梯度死锁修复：默认唤醒语义注入器（out_proj 小随机 + gate=0.1）。
+    # 旧实现 gate=0 + out_proj/pool_proj 零初始化互相锁死梯度，训练 2202 步
+    # 语义链输出恒为 0。resume 旧 ckpt 时检测到死锁态会就地唤醒并打印。
+    # --no-semantic-token-wakeup 回滚旧死锁口径（仅 A/B 对照）。
+    ap.add_argument("--semantic-token-wakeup", action=argparse.BooleanOptionalAction,
+                    default=True,
+                    help="默认开：唤醒语义 token 链路（打破 gate/out_proj 零梯度死锁）；"
+                         "--no-semantic-token-wakeup 回滚旧死锁行为")
+    ap.add_argument("--semantic-token-gate-init", type=float, default=0.1,
+                    help="唤醒后的 gate 初值（默认 0.1 小正值；0 会重新死锁）")
+    # 2026-12-08 门控最低限制保护：所有门控都必须有非零下限，防被压回 0 饿死。
+    ap.add_argument("--semantic-token-gate-floor", type=float, default=0.05,
+                    help="语义 token 注入门控 tanh(gate) 的非零下限（默认 0.05）；"
+                         "0=回滚旧行为（允许完全关闭，会重新死锁）")
+    # 2026-12-08 零初始化死锁运行期哨兵：load 后扫描"proj 全零 + gate 全零"
+    # 的死锁模块，发现即拒绝训练。默认开；--no-zero-init-guard 回滚（A/B 用）。
+    ap.add_argument("--zero-init-guard", action=argparse.BooleanOptionalAction,
+                    default=True,
+                    help="默认开：load 后检测 proj+gate 双零初始化死锁并拒绝训练；"
+                         "--no-zero-init-guard 回滚")
+    # 2026-12-08 死模块清理：默认删除四类确认永久死的旧模块（约 112M）。
+    # 加此开关恢复构造，仅旧 ckpt 严格对照 / 回滚到旧输出头 / 无 dual 架构时用。
+    ap.add_argument("--restore-dead-modules", action="store_true",
+                    help="恢复构造四类死模块：旧 OutputHead 三件套 84.8M + "
+                         "ref_proj 9.4M + sds_unify s/r_proj 11.8M + "
+                         "VLM cross_injectors 6.3M（默认全不构造）")
+    # 2026-12-08 L2：encoder 段 text-cross 三态开关（不传=按模型工厂默认）。
+    # 此前 default=0 会无条件覆盖工厂值，等于把工厂"默认开"静默改成关。
+    ap.add_argument("--text-cross-encoder-layers", type=int, default=None,
+                    help="encoder 段挂 text cross-attn 的层数（4b5sds 工厂默认 8=stem 全挂）；"
+                         "不传=按工厂；0=关掉 encoder 段（回滚）")
+    ap.add_argument("--text-cross-encoder-start", type=int, default=None,
+                    help="encoder 段起始块；不传=按工厂（0）")
+    ap.add_argument("--text-cross-encoder-rank", type=int, default=None,
+                    help="encoder text-cross Q/O 低秩；不传=按工厂（4b5sds 为 256），0=全秩")
+    ap.add_argument("--text-cross-gate-floor", type=float, default=None,
+                    help="门控最低限制保护：gate=clamp(base_gate*sigma, floor, 0.2)。"
+                         "不传=按工厂（4b5sds 为 0.03）；0=允许被 σ 压到 0（旧行为）")
+    ap.add_argument("--text-cross-zero-init-o", action=argparse.BooleanOptionalAction,
+                    default=None,
+                    help="出口投影零初始化 → 接入瞬间严格恒等；不传=按工厂（4b5sds 开）")
+    # 2026-12-08 结构化字段槽：解析出的字段作为独立条件槽，不再摊平再平均。
+    ap.add_argument("--structured-field-cond", action=argparse.BooleanOptionalAction,
+                    default=None,
+                    help="默认开：把 ENTITY/APPEARANCE/SPATIAL/ACTION/ORIGINAL_PROMPT "
+                         "各自作为独立条件槽拼进 text_cross 的 K/V 序列；"
+                         "--no-structured-field-cond 回滚为只喂摊平文本 token")
+    ap.add_argument("--text-field-dir", default="",
+                    help="结构化字段槽缓存目录（tools/build_structured_field_tokens.py 产出）；"
+                         "开启字段槽时必填，缺文件 fail-fast 不静默旁路")
+    ap.add_argument("--structured-field-count", type=int, default=None,
+                    help="字段槽数量；不传=按工厂（5）")
+    ap.add_argument("--structured-field-dim", type=int, default=None,
+                    help="字段槽维度；不传=按工厂（3072，与 text_cross_text_dim 一致）")
     ap.add_argument("--adaln-text-all", action=argparse.BooleanOptionalAction,
                     default=None, help="30 层全挂低秩 AdaLN 文本调制")
     ap.add_argument("--adaln-text-rank", type=int, default=0,
@@ -2398,15 +2852,24 @@ def parse_args():
                     help="每样本 DINOv2 特征 .pt 缓存目录；REPA 开启时必填")
     ap.add_argument("--repa-unfreeze-step", type=int, default=0,
                     help="repa_proj 阶段2 解冻步号：step<该步号阶段1冻结，0=从起点可训")
+    ap.add_argument("--legacy-repa-proj", action="store_true",
+                    help="2026-12-08：默认不再构造 repa_proj（iSARA 模式死权重，省 1.18M 参数）。"
+                         "加此开关恢复构造，仅复现 legacy REPA loss 分支或旧 ckpt 对照时用")
     ap.add_argument("--repa-warmup", type=int, default=100)
     ap.add_argument("--repa-decay", type=int, default=50)
+    ap.add_argument("--isara-mode", choices=["legacy", "isara"], default="isara",
+                    help="legacy=原 REPA 1-cos；isara=iREPA conv 投影 + 教师空间 "
+                         "z-score + SARA-lite 文本路由 TRD。2026-12-06 起默认 isara（含 "
+                         "SARA-lite）；--isara-mode legacy 回退旧行为")
+    ap.add_argument("--isara-trd-weight", type=float, default=1.0,
+                    help="iSARA 模式下 TRD 项在 repa_weight 内的相对权重")
     ap.add_argument("--text-cross-attn", action=argparse.BooleanOptionalAction,
                     default=None, help="bottleneck 6 层文本 cross-attn（三态："
                     "不传=按模型工厂；4b5v3 默认开）")
     ap.add_argument("--text-cross-rank", type=int, default=0,
                     help="cross-attn Q/O 低秩秩；0=全秩，64/128=BandLR 式低秩")
-    ap.add_argument("--text-cross-base-gate", type=float, default=0.1,
-                    help="gate=base_gate*sigma，默认 0.1")
+    ap.add_argument("--text-cross-base-gate", type=float, default=None,
+                    help="gate=base_gate*sigma；不传=按工厂（4b5sds 为 0.15）")
     ap.add_argument("--text-cross-text-dim", type=int, default=3072,
                     help="文本 token 宽度；官方 text_embedder 投影后为 3072")
     ap.add_argument("--text-cross-freeze-kv",
@@ -2434,6 +2897,21 @@ def parse_args():
                     help="低σ分支 sigma=sigma*ratio")
     ap.add_argument("--flow-consist-every", type=int, default=2,
                     help="每 N 个 optimizer step 做一次一致性前向，默认 2")
+    # 2026-12-07 联合损失：主 loss(v-MSE) + 频域项(--x0-fourier-loss)，
+    # 再加独立第三项低噪 x0-space 低通 cosine。
+    # 注意：L_v 就是现有 v-MSE 主 loss，不另设 v 空间 cosine（曾误实现已删除）。
+    # 默认开启；--no-x0-lowpass-cos 或环境 0 可回滚。
+    ap.add_argument("--x0-lowpass-cos", action=argparse.BooleanOptionalAction,
+                    default=True,
+                    help="低噪区 x0-space 空间低通 cosine；--no-x0-lowpass-cos 回滚")
+    # 2026-12-07 用户亲订：0.15 → 0.30（低噪结构方向监督加倍）。
+    # 回滚：显式 --x0-lowpass-cos-weight 0.15，或 --no-x0-lowpass-cos / PYRAGATE_X0_LP_COS=0。
+    ap.add_argument("--x0-lowpass-cos-weight", type=float, default=0.30,
+                    help="低噪 x0-space 低通 cosine 权重（默认 0.30；显式传 0.15 回到旧配方）")
+    ap.add_argument("--x0-lowpass-sigma-max", type=float, default=0.4,
+                    help="仅当 batch 平均 σ≤该值启用低噪 x0 cosine（高噪 x0hat 不准）")
+    ap.add_argument("--x0-lowpass-kernel", type=int, default=8,
+                    help="空间低通平均池化核（z-image-turbo 经验 k=8，避开高频头）")
     # 2026-12-02 双先验（方案 B）：默认关闭。开启时按整微批分派 full/partial/uncond，
     # partial 只保留池化文本（复用 CompiledScene 缓存指针，不带场景/token/几何）。
     ap.add_argument("--dual-prior", action="store_true",
@@ -2449,12 +2927,86 @@ def parse_args():
     # 导致 --arch new 也只能开 HAFB/FSDTCWPT/FusedLNGRN/HGMFused，开不到下面六项。
     ap.add_argument("--plan-cond", action="store_true",
                     help="启用 SemanticWorldPlan 节点/边投影（plan_cond_enabled）")
-    ap.add_argument("--nasr", action="store_true",
-                    help="启用 NASR 路由（out_gate 零初始化）")
-    ap.add_argument("--spb", action="store_true",
-                    help="启用 SPB 结构先验桥（无 spb_targets 时只有对齐损失）")
-    ap.add_argument("--sds-hwm-direct", action="store_true",
-                    help="SDS 世界状态绕过 ASTSceneInject 池化直连")
+    ap.add_argument("--nasr", action=argparse.BooleanOptionalAction, default=True,
+                    help="启用 NASR 路由（out_gate 零初始化）；--no-nasr 关闭")
+    ap.add_argument("--spb", action=argparse.BooleanOptionalAction, default=True,
+                    help="启用 SPB 结构先验桥（无 spb_targets 时只有对齐损失）；--no-spb 关闭")
+    ap.add_argument("--spb-aux-weight", type=float, default=0.0,
+                    help="SPB 对齐辅助 loss 权重；0=不加，仅靠主干 flow loss 训桥接。"
+                         "需配合 spb_targets 来源才有监督项")
+    ap.add_argument("--spb-gate-init", type=float, default=0.15,
+                    help="SPB 输出门初值（tanh 前）；0=旧版严格恒等死锁口径")
+    # ---- S 分支存活损失（viability，2026-12-05）----
+    # 只防 S 分支再次饿死，不决定生成目标；不做 S/R 梯度均衡，也不直接罚激活差。
+    # 常数从健康档实测分布校准：rho_min≈0.05 / rho_max≈0.25 / g_target≈0.10。
+    ap.add_argument("--viability-weight", type=float, default=0.0,
+                    help="S 分支存活（贡献比软上下界）损失权重 λv；0=关闭。"
+                         "B 档实验建议 0.05 起步；主约束是分支贡献，不是门参数。")
+    ap.add_argument("--viability-rho-min", type=float, default=0.05,
+                    help="健康档实测 rho_s 下沿；低于此值软惩罚（对数平方），防饿死。")
+    ap.add_argument("--viability-rho-max", type=float, default=0.25,
+                    help="健康档实测 rho_s 上沿留余量；高于此值软惩罚，防过度使用 S。")
+    ap.add_argument("--gate-stab-weight", type=float, default=0.0,
+                    help="unify 上采样门稳定项权重 λg；0=关闭。只阻止门重回近零，"
+                         "不要求门保持初值；C 档实验建议 0.01 起步。")
+    ap.add_argument("--gate-stab-target", type=float, default=0.10,
+                    help="门系数安全目标（系数空间，非 raw gate）；高于 gate_floor=0.05，"
+                         "低于早期健康档 0.15~0.25。")
+    ap.add_argument("--viability-aux-ratio", type=float, default=1.0,
+                    help="辅助损失相对主损失的允许比例；超过则本步按比例下调 λv/λg，"
+                         "并打告警，避免辅助项主导生成目标。")
+    # ---- AHT-SDS-X 异步异构时钟（L1 脚手架，默认关）----
+    ap.add_argument("--aht", action="store_true",
+                    help="启用 AHT 异步异构时钟：双链/四单元各自噪声条件；不改 I/O 与流匹配目标")
+    ap.add_argument("--aht-delta", type=float, default=0.30,
+                    help="Structure-Rendering 噪声间隔（0~1）；0=四时钟退化为同一 σ")
+    ap.add_argument("--aht-clocks", choices=("dual", "four"), default="four",
+                    help="时钟粒度：dual=S/R 两档；four=Structure/Coarse/Fine/Temporal 四档")
+    ap.add_argument("--sds-hwm-direct", action=argparse.BooleanOptionalAction, default=True,
+                    help="SDS 世界状态绕过 ASTSceneInject 池化直连；--no-sds-hwm-direct 关闭")
+    # #52-C/D S-Path 残差旁路（默认关；仅独立实验 ckpt 开启，不污染基线）。
+    ap.add_argument("--sds-bypass", action=argparse.BooleanOptionalAction, default=False,
+                    help="跨链 comm 旁挂轻量 S 侧残差通道；--no-sds-bypass 关闭")
+    ap.add_argument("--sds-bypass-alpha0", type=float, default=0.10,
+                    help="旁路融合系数初值（小非零；0.05/0.10/0.20 三档独立实验）")
+    ap.add_argument("--sds-bypass-alpha-max", type=float, default=0.5,
+                    help="旁路融合系数上界，不可无限放大")
+    ap.add_argument("--sds-bypass-bottleneck", type=int, default=0,
+                    help="旁路瓶颈秩；0 回退 comm_rank")
+    ap.add_argument("--sds-bypass-use-norm", action=argparse.BooleanOptionalAction, default=True,
+                    help="旁路独立 LayerNorm；--no-sds-bypass-use-norm 关闭（C 档对照）")
+    # 2026-12-06 SDS-X / USCC（默认开启；--no-sdsx / --no-uscc 显式回滚）
+    ap.add_argument("--sdsx", action=argparse.BooleanOptionalAction, default=True,
+                    help="SDS-X SCF 事件驱动通信（默认开）；--no-sdsx 回退旧低秩通信")
+    ap.add_argument("--uscc", action=argparse.BooleanOptionalAction, default=True,
+                    help="USCC 统一控制编译器（默认开）；--no-uscc 只留 SCF 中性计划")
+    ap.add_argument("--uscc-trainable", action=argparse.BooleanOptionalAction,
+                    default=False,
+                    help="放开 USCC 的 updater/transition 训练（默认冻结：训练期无 AST "
+                         "输入，放开会产生永不学的孤儿梯度）；需 causal 监督数据")
+    ap.add_argument("--uscc-ast-from-prompt", action=argparse.BooleanOptionalAction,
+                    default=False,
+                    help="训练期从文本缓存 caption 构造 SceneAST 透传 USCC（默认关；"
+                         "开启后 USCC 由 neutral 切 uscc 分支，会改 SCF budget/gain）；"
+                         "--no-uscc-ast-from-prompt 回退纯中性计划。uscc_trainable 仍冻结")
+    ap.add_argument("--pull", action=argparse.BooleanOptionalAction, default=False,
+                    help="SCF 可微 soft-pull 反向请求（默认关；请求投影零初始化，"
+                         "首步等权等价纯 Push）；--no-pull 关闭")
+    ap.add_argument("--sdsx-packet-slots", type=int, default=8,
+                    help="每类信息包槽位数 K")
+    ap.add_argument("--sdsx-packet-rank", type=int, default=256,
+                    help="信息包低秩宽度；默认 256 = 旧 comm_rank，便于 ckpt 迁移")
+    ap.add_argument("--sdsx-event-threshold", type=float, default=0.35,
+                    help="事件路由阈值；低于此值进入公平调度等待队列")
+    ap.add_argument("--sdsx-min-budget", type=float, default=0.15,
+                    help="单方向保底通信预算（反饥饿）")
+    ap.add_argument("--sdsx-max-budget", type=float, default=0.60,
+                    help="单方向通信预算上界")
+    ap.add_argument("--sdsx-dual-prediction", action=argparse.BooleanOptionalAction,
+                    default=True,
+                    help="S/R 独立预测 + 联合校正（默认开）；--no-sdsx-dual-prediction 回退旧融合")
+    ap.add_argument("--ast-scene-inject", action=argparse.BooleanOptionalAction, default=True,
+                    help="AST CompiledScene slots -> 主干条件（零门控恒等起步）；--no-ast-scene-inject 关闭")
     ap.add_argument("--sr-shared-proj", action="store_true",
                     help="共享 trunk + S/R 双出口投影（出口零初始化）")
     ap.add_argument("--sr-cond-mode", choices=("legacy", "split"), default="legacy",
@@ -2588,9 +3140,17 @@ def parse_args():
     ap.add_argument("--p2-min-free", type=float, default=MIN_FREE_GB_TEACHER,
                     help="载教师前要求的空闲显存（GB），低于此直接拒绝，不硬挤")
     # ===== 2026-11-29 高σ收敛强化（效果栈核心）=====
-    ap.add_argument("--min-snr-gamma", type=float, default=0.0,
-                    help="Min-SNR loss 加权 gamma；>0 启用。典型 5.0。按 SNR=((1-σ)/σ)² "
-                         "对 x0 loss 逐样本加权，clip 到 gamma，高σ梯度不再被淹没。0=关")
+    ap.add_argument("--min-snr-gamma", type=float, default=5.0,
+                    help="Min-SNR loss 加权 gamma。2026-12-06 配方永久默认 5.0；"
+                         "按 SNR=((1-σ)/σ)² 对 x0 loss 逐样本加权，clip 到 gamma，"
+                         "高σ梯度不再被淹没。显式设 0=关（会触发配方守卫）")
+    # 2026-12-07 Soft-Min-SNR：w=min(SNR,γ)/SNR 在 snr=γ（σ≈0.309）处一阶导有 kink，
+    # 换成平滑 w=γ/(snr+γ)，两端极限一致、全程可导。默认开；
+    # --no-min-snr-soft 回滚到 clamp 硬版（行为逐位可复现）。
+    ap.add_argument("--min-snr-soft", action=argparse.BooleanOptionalAction,
+                    default=True,
+                    help="Soft-Min-SNR：γ/(snr+γ) 平滑权重（默认开）；"
+                         "--no-min-snr-soft 回滚 clamp(γ/snr,max=1) 硬版")
     ap.add_argument("--sigma-log-uniform", action="store_true",
                     help="对数均匀 σ 采样：σ=exp(log(min)+u*(log(max)-log(min)))，"
                          "天然倾斜高σ；与 sigma_band_quota 互斥（本开关优先）")
@@ -2699,7 +3259,72 @@ def parse_args():
     ap.add_argument("--constraint-anneal-min", type=float, default=0.1,
                     help="退火后保留的最小权重比例（默认 0.1）")
     ap.add_argument("--dry-run", action="store_true", help="只打印调度与数据检查，不初始化 CUDA")
+    ap.add_argument("--allow-recipe-deviation", action="store_true",
+                    help="豁免配方守卫。默认拒绝与 2026-12-06 定稿配方不一致的运行；"
+                         "仅诊断/消融时显式开启，正式训练不得使用")
     args = ap.parse_args()
+
+    # --ema 是显式回滚开关：打开时把 decay 补成历史值；显式 --ema-decay 优先。
+    if bool(getattr(args, "ema", False)) and float(args.ema_decay) <= 0.0:
+        args.ema_decay = 0.999
+    print(f"[ema-policy] enabled={float(args.ema_decay) > 0} "
+          f"decay={args.ema_decay:g} every={args.ema_every} "
+          f"(默认 Raw；--ema 回滚 EMA shadow)", flush=True)
+    # 2026-12-08：foreach 实测全量 OOM、chunks4/8 慢于 for-loop（3.2-3.4s/step），
+    # 保持默认关；但必须显式打印状态，不再靠 getattr 隐式默认（杜绝静默）。
+    print(f"[opt-foreach] enabled={bool(getattr(args, 'opt_foreach', False))} "
+          f"chunks={int(getattr(args, 'opt_foreach_chunks', 4))} "
+          f"(默认 OFF：21GB 实测 OOM/更慢；--opt-foreach 显式开启)", flush=True)
+
+    # 2026-12-06 用户拍板：ISARA-BSA 五组件全部默认开启，保留显式关闭。
+    # 用 setdefault：外部显式设值（含设 0 / full / forward）优先，保证可回滚。
+    #   BSA       PYRAGATE_ATTN_BACKEND=bsa   关：显式设 full
+    #   CREPA     ISARA_CREPA_WEIGHT=0.5      关：显式设 0
+    #   GPA       ISARA_ALIGN_PATH=both       关：显式设 forward
+    os.environ.setdefault("PYRAGATE_ATTN_BACKEND", "bsa")
+    # BSA 自适应门控默认关（=1 会在实测加速<10% 时回退 SDPA，使"默认开"静默失效）。
+    # 显式设 PYRAGATE_BSA_ADAPTIVE=1 可恢复自适应回退。
+    os.environ.setdefault("PYRAGATE_BSA_ADAPTIVE", "0")
+    os.environ.setdefault("ISARA_CREPA_WEIGHT", "0.5")
+    os.environ.setdefault("ISARA_ALIGN_PATH", "both")
+
+    # 2026-12-06 定稿配方守卫：与正式配方不一致直接拒绝训练（fail-fast）。
+    # 正式配方 = Min-SNR 5.0 / text_dropout 0.2 / **无 EMA（Raw）** /
+    #            isara 模式 + BSA(bsa, 无自适应回退) + CREPA 0.5 + GPA both。
+    # 消融/诊断须显式 --allow-recipe-deviation，且日志会打 WARN。
+    _recipe = {
+        "min_snr_gamma": (float(getattr(args, "min_snr_gamma", 0.0)), 5.0),
+        "text_dropout":  (float(getattr(args, "text_dropout", 0.0)), 0.2),
+        "ema_decay":     (float(getattr(args, "ema_decay", 0.0)), 0.0),
+        "isara_mode":    (str(getattr(args, "isara_mode", "")), "isara"),
+    }
+    _env_recipe = {
+        "PYRAGATE_ATTN_BACKEND": (os.environ.get("PYRAGATE_ATTN_BACKEND", ""), "bsa"),
+        "PYRAGATE_BSA_ADAPTIVE": (os.environ.get("PYRAGATE_BSA_ADAPTIVE", ""), "0"),
+        "ISARA_CREPA_WEIGHT":    (float(os.environ.get("ISARA_CREPA_WEIGHT", "0") or 0), 0.5),
+        "ISARA_ALIGN_PATH":      (os.environ.get("ISARA_ALIGN_PATH", ""), "both"),
+    }
+    _bad = []
+    for _k, (_got, _want) in list(_recipe.items()) + list(_env_recipe.items()):
+        if isinstance(_want, float):
+            if abs(float(_got) - _want) > 1e-9:
+                _bad.append(f"{_k}={_got} != {_want}")
+        elif str(_got).strip().lower() != str(_want).strip().lower():
+            _bad.append(f"{_k}={_got} != {_want}")
+    if _bad:
+        _msg = ("与 2026-12-06 定稿配方不一致: " + "; ".join(_bad) +
+                "。正式训练拒绝启动；消融/诊断请显式加 --allow-recipe-deviation。")
+        if not bool(getattr(args, "allow_recipe_deviation", False)):
+            raise SystemExit("[recipe][fatal] " + _msg)
+        print("[recipe][WARN] " + _msg + "（已豁免，本次非定稿配方）", flush=True)
+    else:
+        print(f"[recipe] OK Min-SNR=5.0 text_dropout=0.2 "
+              f"EMA={'off(Raw)' if float(args.ema_decay) <= 0 else args.ema_decay} "
+              "isara+BSA+CREPA0.5+GPA-both", flush=True)
+        # 2026-12-08 NaN 守卫启动状态显式打印（消除静默；默认开，=0 回滚）
+        print(f"[nan-guard] adafactor_finite={_env_flag('SAKIKO_ADAFACTOR_FINITE_GUARD', True)} "
+              f"ckpt_finite={_env_flag('SAKIKO_CKPT_FINITE_GUARD', True)} "
+              f"rollback=SAKIKO_*_GUARD=0", flush=True)
     if not (0.0 <= args.t_sigma_min <= args.t_sigma_max <= 1.0):
         raise SystemExit(f"t_sigma 范围非法: [{args.t_sigma_min},{args.t_sigma_max}]")
     if not (0.0 <= args.sr_sigma_min <= args.sr_sigma_max <= 1.0):
@@ -2751,6 +3376,13 @@ def parse_args():
         raise SystemExit(f"freq_route_scale 不能为负: {args.freq_route_scale}")
     if args.freq_route_topk < 0:
         raise SystemExit(f"freq_route_topk 不能为负: {args.freq_route_topk}")
+    if args.viability_rho_min >= args.viability_rho_max:
+        raise SystemExit(f"viability-rho-min({args.viability_rho_min}) 必须 < "
+                         f"rho-max({args.viability_rho_max})")
+    if args.gate_stab_target <= 0.0:
+        raise SystemExit("gate-stab-target 必须 > 0")
+    if args.viability_weight < 0 or args.gate_stab_weight < 0:
+        raise SystemExit("viability/gate-stab 权重不能为负")
     if args.hybrid_loss and args.v_loss_weight <= 0:
         raise SystemExit("--hybrid-loss 需要 --v-loss-weight > 0；高 σ 端没有 v 项")
     if args.text_cross_rank < 0:
@@ -2763,14 +3395,39 @@ def parse_args():
         raise SystemExit("band_lr_qk_rank / band_lr_vo_rank 不能为负")
     if args.band_lr_attn_groups < 0:
         raise SystemExit("band_lr_attn_groups 不能为负")
-    # 2026-11-30 N7：SDS 工厂 text_cross_attn=False / 层数 0，根本不读 text_tokens。
-    # 旧条件把 4b5sds 也列为硬门槛，导致必须提供一个永不被读取的目录才能启动。
-    _needs_text_tokens = bool(getattr(args, "text_cross_attn", False)) or (
-        args.model in ("4b5v3", "4b5helios"))
-    if _needs_text_tokens and not args.text_token_dir:
-        raise SystemExit(f"--model {args.model} 需要 --text-token-dir（128-token 文本缓存）")
-    if args.model == "4b5sds" and not args.text_token_dir:
-        print("[sds][text] text-cross 已关，忽略 --text-token-dir（N7）", flush=True)
+    # 2026-12-08 L2：SDS 的 text_cross 不再默认关（挂到 enc stem，见 sakiko.sds()）。
+    # 只要 text_cross 实际开启，就必须有 token 缓存目录——否则 cross-attn
+    # 拿不到 token、整条 L2 路径静默旁路（旧 N7 的行为），违反"默认开 + 不得静默不启用"。
+    _tc_on = getattr(args, "text_cross_attn", None)
+    _tc_enc = getattr(args, "text_cross_encoder_layers", None)
+    _tc_want = (True if _tc_on is True else
+                (False if _tc_on is False else
+                 # 三态未指定：按工厂。4b5sds / 4b5v3 / 4b5helios 都默认开
+                 (args.model in ("4b5sds", "4b5v3", "4b5helios"))))
+    if _tc_on is True and _tc_enc == 0:
+        _tc_want = False
+    if _tc_want and not args.text_token_dir:
+        raise SystemExit(
+            f"[fatal] --model {args.model} 的 text-cross 已开启（L2：token 序列 -> "
+            f"cross-attn -> 空间特征），必须给 --text-token-dir（128/512-token 文本缓存）。"
+            f"回滚旧行为：加 --no-text-cross-attn")
+    if not _tc_want and args.text_token_dir:
+        print("[sds][text] text-cross 已关闭，--text-token-dir 不会被读取"
+              "（如需 L2 请去掉 --no-text-cross-attn）", flush=True)
+    # 2026-12-08 结构化字段槽：只要字段槽开启且 text_cross 在用，就必须有字段缓存。
+    # 静默旁路等于"解析了但没用上"，正是这次要修的问题，所以默认 fail-fast。
+    _sfc = getattr(args, "structured_field_cond", None)
+    _sfc_want = (True if _sfc is not False else False)
+    if _tc_want and _sfc_want and not getattr(args, "text_field_dir", ""):
+        if os.environ.get("PYRAGATE_ALLOW_NO_FIELDS", "0") == "1":
+            print("[struct-field][warn] 未给 --text-field-dir，字段槽整段旁路"
+                  "（PYRAGATE_ALLOW_NO_FIELDS=1 显式允许）", flush=True)
+        else:
+            raise SystemExit(
+                "[fatal] 结构化字段槽默认开启，但没有 --text-field-dir。"
+                "字段解析结果必须真正参与生成控制，不能被静默丢弃。"
+                "先跑 tools/build_structured_field_tokens.py 生成缓存；"
+                "回滚：--no-structured-field-cond（只喂摊平文本 token）")
     # 2026-11-26：允许 0.02~0.3，第三优先级需要 xf=0.08 对照；
     # 旧门禁 [0.1,0.2] 只是早期经验区间，不是硬性安全边界。
     if args.x0_fourier_loss != 0.0 and not (0.02 <= args.x0_fourier_loss <= 0.3):
@@ -2795,10 +3452,7 @@ def _startup_trace(msg):
     """启动阶段落盘打点：PowerShell 重定向有缓冲，日志看不到时用它定位卡点。"""
     try:
         import time as _t, os as _os
-        _trace = _os.environ.get("PYRAGATE_STARTUP_TRACE") or _os.path.join(
-            _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))),
-            "logs", "startup_trace.log")
-        with open(_trace, "a", encoding="utf-8") as _f:
+        with open(r"K:/ai/_engines/_bridge/pyragate/logs/startup_trace.log", "a", encoding="utf-8") as _f:
             _f.write(f"{_t.strftime('%H:%M:%S')} pid={_os.getpid()} {msg}\n")
     except Exception:
         pass
@@ -3027,14 +3681,27 @@ def main():
     resume_train_state = {}
     resume_optim_state = {}
     if args.resume and os.path.isfile(args.resume):
-        # 2026-12-03：ckpt 直落 GPU。旧路径 map_location="cpu" 把 7.41GB 权重
-        # + 0.48GB optimizer_state 全读进系统 RAM，再叠加 GPU 上构建的 4B 模型，
-        # 实测系统 free RAM 从 13.6GiB 暴跌到 1.2GiB 触发内存保险丝。
-        # 与 sample_video.py 一致：张量直落已选独显，CPU RSS 峰值 <0.5GiB。
-        ck = torch.load(args.resume, map_location=device, weights_only=False)
+        # 2026-12-04 修续训加载 OOM：不再 map_location=device 把整档直拉独显。
+        # 旧路径 model(~6.5GB) + ema_state(~6.4GB) + optimizer_state 同时驻留 GPU，
+        # 与已在 GPU 上构建的模型叠加，19.98GB 直接爆显存（OOM 栈在
+        # restore_location -> obj.to(device)）。改为先落 CPU 反序列化，再把续训
+        # 用不到的大 blob 立刻弹出释放：
+        #   - ema_state：续训不回填 EMA，_EMA_STATE 在 _ema_init 按当前 decay 全新建；
+        #   - optimizer_state：--reset-optim 丢弃旧动量，不进优化器。
+        # 只保留 model 权重做 CPU->GPU 逐张量拷贝（load_state_dict 单张量暂存）。
+        ck = torch.load(args.resume, map_location="cpu", weights_only=False)
+        # EMA 续训不回填：先弹出 ema_state 并立即释放，不保留任何引用。
+        _dropped_ema = ck.pop("ema_state", None)
+        del _dropped_ema
         resume_train_state = dict(ck.get("train_state") or {})
         resume_optim_state = dict(ck.get("optimizer_state") or {})
         resume_optim_names = dict(ck.get("optimizer_param_names") or {})
+        if bool(getattr(args, "reset_optim", False)):
+            # reset-optim 从零动量：optimizer_state / 名称表不进优化器，提前释放。
+            ck.pop("optimizer_state", None)
+            ck.pop("optimizer_param_names", None)
+            resume_optim_state = {}
+            resume_optim_names = {}
         ck_sd, model_sd = ck["model"], model.state_dict()
 
         # 2026-12-02 分区初始化：KEEP 分区继承低噪声已训权重，FRESH 分区不写入
@@ -3071,6 +3738,32 @@ def main():
                 f"[fatal] resume 形状不匹配 {len(bad)} 项（例：{bad[:3]}），"
                 f"结构与 checkpoint 不一致，拒绝续训。请从 step1 重训或换匹配的 ckpt。")
         missing, unexpected = model.load_state_dict(ck_sd, strict=False)
+        # 2026-12-08 梯度死锁修复：旧 ckpt 里 semantic_token_injector 的
+        # out_proj/gate 精确为 0（训练 2202 步从未唤醒），加载后必须就地唤醒，
+        # 否则语义 token 链路继续永久零贡献。显式打印，杜绝静默。
+        # 回滚：--no-semantic-token-wakeup（A/B 对照用，恢复旧死锁口径）。
+        if bool(getattr(args, "semantic_token_wakeup", True)):
+            _inj = getattr(model, "semantic_token_injector", None)
+            if _inj is not None and hasattr(_inj, "wakeup_if_dead"):
+                _woke = _inj.wakeup_if_dead(verbose=True)
+                print(f"[semantic-token][wakeup-check] dead_detected_and_fixed={_woke} "
+                      f"gate_now={float(_inj.gate.detach()):.3f}", flush=True)
+        else:
+            print("[semantic-token][wakeup] DISABLED (--no-semantic-token-wakeup "
+                  "rollback)：语义链保持 ckpt 原值（可能永久为 0）", flush=True)
+        # 2026-12-08 通用死锁哨兵：扫描所有模块的 proj+gate 双零模式。
+        # 已唤醒的 semantic injector（gate=0.1）和合法恒等起步（ref/crossmodal
+        # proj 非零）都不会命中；任何新出现的同类死锁会被拦下。
+        if bool(getattr(args, "zero_init_guard", True)):
+            _dead = scan_zero_init_deadlock(model, verbose=True)
+            if _dead:
+                raise SystemExit(
+                    "[fatal] 零初始化死锁哨兵拒绝训练：存在 proj+gate 双零模块，"
+                    "梯度全断（参见 [zero-init-guard] 清单）。"
+                    "请修复初始化/加唤醒机制；如确需放行用 --no-zero-init-guard。")
+        else:
+            print("[zero-init-guard] DISABLED (--no-zero-init-guard rollback)："
+                  "跳过死锁扫描", flush=True)
         if _partition_plan is not None:
             _aud = audit_fresh_initialized(model, _partition_fresh_ck,
                                            _partition_plan["policy"])
@@ -3085,10 +3778,25 @@ def main():
         # 侧出现；它们是可安全丢弃的重复镜像，不是当前架构真的缺层。
         _mirror_prefixes = ("text_cross_modules.", "adaln_text_modules.",
                              "sigma_adapter_modules.")
-        _deprecated_lost = {"ref_gate", "crossmodal.gate_a", "crossmodal.gate_b"}
+        _deprecated_lost = {"ref_gate", "crossmodal.gate_a", "crossmodal.gate_b",
+                            # 2026-12-08：repa_proj 被 iSARA 取代（isara_mode=isara 时
+                            # legacy REPA loss 分支不执行），默认不再构造；旧 ckpt
+                            # 里的这两项属安全丢弃，不触发"参数顺序变化"fatal。
+                            "repa_proj.weight", "repa_proj.bias",
+                            # 2026-12-08 四类死模块删除：旧 ckpt 里这些 key
+                            # 属安全丢弃（默认不构造），不触发"参数顺序变化" fatal。
+                            # 用 --restore-dead-modules 恢复构造时它们会重新出现。
+                            "ref_proj.weight", "ref_proj.bias",
+                            "sds_unify.s_proj.weight", "sds_unify.r_proj.weight"}
+
+        # 2026-12-08：VLM cross_injectors 的 key 含动态序号
+        # （vlm_injector.cross_injectors.0.q_proj.weight 等），按前缀丢弃。
+        _dead_prefixes = ("vlm_injector.cross_injectors.",
+                          "head.detail_head.", "head.head_mod.", "head.aux_head.")
 
         def _is_mirror_or_deprecated(n):
-            return n in _deprecated_lost or n.startswith(_mirror_prefixes)
+            return (n in _deprecated_lost or n.startswith(_mirror_prefixes)
+                    or n.startswith(_dead_prefixes))
 
         if missing:
             # missing = 当前模型参数/buffer 在 ckpt 中没有（新架构新增，保持初始化）。
@@ -3113,7 +3821,11 @@ def main():
             lost = [n for n in saved_model_names if n not in now_model_names]
             _v32_new_tags = (".text_cross.", ".text_adaln.", ".sigma_adapter.",
                              ".context_tokens.", "context_tokens.", "repa_proj.",
-                             "syntax_compiler.")
+                             "isara_proj.", "sara_text_align.",
+                             "syntax_compiler.",
+                             # 2026-12-08 L2：结构化字段槽（field_tokens 拼进
+                             # text_cross 的 K/V 序列），零初始化 type_emb。
+                             "structured_field_slots.")
 
             def _is_whitelisted_extra(n):
                 # 与原 allowed_extra 判定逐字一致：v3.2 子模块用子串识别，
@@ -3179,10 +3891,19 @@ def main():
             # 优化器 state 后续按名字重映射（见 _remap_optim_state_by_name）。
             _pure_insert = (not lost) and _is_name_subsequence(
                 saved_model_names, now_model_names)
+            # 2026-12-08：纯删除（无新增、丢失项全部是可安全丢弃的废弃模块，
+            # 如删除死权重 repa_proj）也放行：旧权重按 key 落位，删除项直接丢弃，
+            # 优化器动量按名字重映射（_remap_optim_state_by_name 已支持删除）。
+            _pure_delete = ((not extra) and bool(lost)
+                            and all(_is_mirror_or_deprecated(n) for n in lost))
             if _pure_insert:
                 print(f"[resume][ok] 纯新增参数 {len(extra)} 项（无删除/无重排）："
                       "按 key 加载旧权重、新参数保持初始化，"
                       "优化器动量按名字重映射", flush=True)
+            elif _pure_delete:
+                print(f"[resume][ok] 纯删除废弃参数 {len(lost)} 项"
+                      f"（前5: {lost[:5]}），可安全丢弃；"
+                      "其余权重按 key 加载、优化器动量按名字重映射", flush=True)
             elif args.allow_arch_change and ((not lost or allowed_lost or arch_branch)
                     and (allowed_extra or getattr(args, "reset_optim", False))):
                 _dropped = len(lost) if arch_branch else 0
@@ -3222,6 +3943,19 @@ def main():
                   f"（旧 ckpt step={ck.get('step', 0)} 不继承）", flush=True)
         else:
             start_step = int(ck.get("step", 0)) + 1
+        if _partition_plan is None:
+            _rng = ck.get("rng_state")
+            if _rng:
+                try:
+                    torch.random.set_rng_state(_rng["torch"])
+                    if _rng.get("cuda") is not None and torch.cuda.is_available():
+                        torch.cuda.set_rng_state_all(_rng["cuda"])
+                    if _rng.get("python") is not None:
+                        random.setstate(_rng["python"])
+                    print("[resume] RNG state 已恢复（torch/cuda/python）", flush=True)
+                except Exception as _rng_exc:
+                    print(f"[resume][warn] RNG 恢复失败，退回 seed 播种: {_rng_exc}",
+                          flush=True)
         del ck, ck_sd
         gc.collect()
         if torch.cuda.is_available():
@@ -3445,8 +4179,18 @@ def main():
     # 到 --repa-unfreeze-step 步号后解冻；参数始终挂在 new_module AdamW 组，
     # 解冻后按 --new-module-lr 更新，与 gate warmup 互不干扰。
     _repa_proj = getattr(model, "repa_proj", None)
-    if float(args.repa_weight) > 0.0 and _repa_proj is None:
-        raise SystemExit("[fatal] --repa-weight>0 但模型无 repa_proj（检查 cfg.repa_dim）")
+    _isara_proj_m = getattr(model, "isara_proj", None)
+    _repa_mode = str(getattr(args, "isara_mode", "legacy"))
+    # 2026-12-08：repa_proj 默认不再构造（iSARA 模式用 isara_proj，repa_proj 是
+    # 死权重）。按模式分别校验，避免删掉后 --repa-weight>0 误崩：
+    #   isara 模式 -> 需要 isara_proj；legacy REPA -> 需要 repa_proj(--legacy-repa-proj)。
+    if float(args.repa_weight) > 0.0:
+        if _repa_mode == "isara" and _isara_proj_m is None:
+            raise SystemExit("[fatal] --repa-weight>0 isara 模式但模型无 isara_proj"
+                             "（检查 cfg.repa_dim）")
+        if _repa_mode != "isara" and _repa_proj is None:
+            raise SystemExit("[fatal] --repa-weight>0 legacy REPA 模式但模型无 repa_proj"
+                             "（加 --legacy-repa-proj 恢复构造）")
     _repa_active = float(args.repa_weight) > 0.0 and _repa_proj is not None
     if _repa_active:
         _repa_frozen = start_step < int(args.repa_unfreeze_step)
@@ -3456,6 +4200,21 @@ def main():
         print(f"[repa] repa_proj stage={'1-frozen' if _repa_frozen else '2-trainable'} "
               f"params={sum(1 for _ in _repa_proj.parameters())} trainable={_repa_train} "
               f"unfreeze_step={args.repa_unfreeze_step}", flush=True)
+
+    # 2026-12-06：自动续训链必须识别 ckpt 里 gate 优化器状态本身已是 8-bit
+    # （bnb AdamW8bit 的 state 含 qmap1/qmap2 或 __bnb_optimizer_quant_state__），
+    # 否则 --adamw8bit-gate 续训会被误判为「旧 fp32 动量」而 fail-fast。
+    args._resume_gate_state_8bit = False
+    if resume_optim_state and not bool(getattr(args, "reset_optim", False)):
+        _gst = (resume_optim_state.get("opt_gate") or {}).get("state") or {}
+        for _v in _gst.values():
+            if isinstance(_v, dict) and (
+                    "qmap1" in _v or "qmap2" in _v
+                    or "__bnb_optimizer_quant_state__" in _v):
+                args._resume_gate_state_8bit = True
+                break
+        print(f"[resume] gate optimizer state 8-bit={args._resume_gate_state_8bit}",
+              flush=True)
 
     opt, opt_gate = make_optimizers(model, args, param_source=_sr_src)
     _SAVE_OPTIM.clear()
@@ -3600,6 +4359,37 @@ def main():
     except Exception as e:
         print(f"[opt] 预分配跳过：{e}", flush=True)
 
+    print(f"[uscc] ast_from_prompt={bool(getattr(args, 'uscc_ast_from_prompt', False))} "
+          f"uscc_enabled={bool(getattr(args, 'uscc', True))} "
+          f"uscc_trainable={bool(getattr(args, 'uscc_trainable', False))} "
+          f"text_dir={bool(getattr(args, 'text_emb_dir', ''))}", flush=True)
+    print(f"[sdsx-aux] structure={bool(getattr(args, 'structure_loss', True))}"
+          f"(w={float(getattr(args, 'structure_weight', 0.05))}) "
+          f"causal={bool(getattr(args, 'causal_loss', True))}"
+          f"(w={float(getattr(args, 'causal_weight', 0.05))}) "
+          f"redundancy={bool(getattr(args, 'redundancy_loss', True))}"
+          f"(w={float(getattr(args, 'redundancy_weight', 0.02))}) "
+          f"target=x0-derived-proxy", flush=True)
+    # 2026-12-06：ISARA-BSA 五组件实际启用状态（默认全开，显式可关）。
+    print(f"[text-route] default=null(zero-token+all-true-mask) "
+          f"text_dropout={float(getattr(args, 'text_dropout', 0.0))} "
+          f"text_emb_dir={bool(getattr(args, 'text_emb_dir', ''))} "
+          f"text_token_dir={bool(getattr(args, 'text_token_dir', ''))} "
+          f"(缺失缓存仍 hard-fail；null 样本 _text_valid=0 不贡献文本对齐 loss)", flush=True)
+    print(f"[isara-bsa] isara_mode={args.isara_mode} "
+          f"sara_lite={args.isara_mode == 'isara'} "
+          f"bsa_backend={os.environ.get('PYRAGATE_ATTN_BACKEND', 'full')} "
+          f"bsa_adaptive={os.environ.get('PYRAGATE_BSA_ADAPTIVE', '1')} "
+          f"crepa_weight={os.environ.get('ISARA_CREPA_WEIGHT', '0')} "
+          f"align_path={os.environ.get('ISARA_ALIGN_PATH', 'forward')} "
+          f"(关闭: --isara-mode legacy / PYRAGATE_ATTN_BACKEND=full / "
+          f"ISARA_CREPA_WEIGHT=0 / ISARA_ALIGN_PATH=forward)", flush=True)
+    _ebm_w_startup = (0.0 if getattr(args, "no_helios_ebm_energy", False)
+                      else float(getattr(args, "helios_ebm_energy_weight", 0.02)))
+    print(f"[ebm-energy] enabled={_ebm_w_startup > 0} w={_ebm_w_startup:g} "
+          f"(2026-12-07 接线修复：_last_ebm_aux 此前只写不读；"
+          f"关闭: --no-helios-ebm-energy / --helios-ebm-energy-weight 0)", flush=True)
+
     os.makedirs(args.out, exist_ok=True)
     os.makedirs(os.path.join(args.out, "stage_ckpts"), exist_ok=True)
     torch.cuda.reset_peak_memory_stats()
@@ -3617,7 +4407,9 @@ def main():
     elif args.resume and resume_train_state.get("sample_cursor") is not None:
         sample_cursor = max(0, int(resume_train_state["sample_cursor"]))
     elif args.resume:
-        sample_cursor = max(0, (start_step - 1) * max(1, args.accum))
+        # 每步消费 accum × micro_batch 个样本；漏掉 micro_batch 会让续跑重复喂数据
+        sample_cursor = max(0, (start_step - 1) * max(1, args.accum)
+                            * max(1, int(getattr(args, "micro_batch", 1) or 1)))
     else:
         sample_cursor = 0
     # 2026-12-02 双先验：仅 opt-in 构造，关闭时无任何 RNG/文件副作用。
@@ -3637,6 +4429,11 @@ def main():
         _partial_sidecar = PartialSidecar.load(args.partial_sidecar, strict_paths=False)
         print(f"[dual-prior] on seed={args.dual_prior_seed} weights={_task_sampler.weights} "
               f"sidecar={args.partial_sidecar}", flush=True)
+    # 三项辅助损失：延迟 import（dry-run 不碰 torch），默认开，显式 --no-*-loss 可关。
+    from sdsx.losses import (structure_gradient_loss, causal_loss,
+                             redundancy_loss,
+                             structure_gradient_cauchy_loss,
+                             second_order_diff_loss)  # noqa: E402
     running = float(resume_train_state.get("running", 0.0))
     best_loss = float(resume_train_state.get("best_loss", float("inf")))
     n_done = int(resume_train_state.get("n_done", 0))
@@ -3793,6 +4590,32 @@ def main():
     _speed_stats = {"n": 0, "sum": 0.0, "max": 0.0, "alerts": 0}
     _last_step_dur = 0.0
 
+    # 2026-12-06：诊断防线一次性化。逐参数 D2H 同步是本机步速瓶颈
+    # （GSTEP_PROBE=1 时约 3300 次阻塞同步/step，把 2-3s 拖到 15-17s）。
+    # 每次拉起只在首个 micro 跑一次**逐参数 D2H 探针**（GSTEP_PROBE）；
+    # 但轻量 GRAD_BARRIER（逐张量 .float() 物化 + 单次合并 D2H）必须每 micro
+    # 常驻，连同每 micro 一次 torch.cuda.synchronize()：历史 4 次受控实验
+    # 证明去掉会让 ROCm bf16 异步竞态在 step20~150 冲出 inf（r3 step26
+    # gnorm=inf、r4 step116 pred 变 nan 两次实证），而它们合计约 1~2ms/step。
+    _DIAG_ONCE = {"probe": False, "barrier": False}
+    if (os.environ.get("GSTEP_PROBE") == "1"
+            or os.environ.get("GRAD_BARRIER", "0") == "1"):
+        print("[diag-once] 逐参数 D2H 探针只在首步执行一次；"
+              "轻量梯度屏障 + 每 micro device synchronize 常驻（防 bf16 竞态）",
+              flush=True)
+
+    # 2026-12-07 加速统一接入：默认开、可回滚、失败自动回退 eager。
+    # 放在所有诊断改参 / EMA 初始化 / resume 加载之后，避免编译后再改参数触发重编译。
+    from speed_compile import maybe_compile as _maybe_compile
+    from speed_compile import env_enabled as _compile_env_enabled
+    model, _speed_compile_applied = _maybe_compile(
+        model,
+        enabled=bool(getattr(args, "torch_compile", True)) and _compile_env_enabled(),
+        mode=str(getattr(args, "compile_mode", "default")),
+        tag="train",
+    )
+    args._speed_compile_applied = bool(_speed_compile_applied)
+
     try:
         # 高σ逐样本方向平衡：每样本 cos 滑动窗口 + 跨样本难度基准。
         _hi_cos_hist = {}
@@ -3815,7 +4638,34 @@ def main():
                 torch.cuda.manual_seed_all(int(args.seed))
             print(f"[seed][loop] 循环起点重新播种 seed={args.seed}"
                   "（A/B 可复现模式：两条臂 ε/σ 序列应逐位一致）", flush=True)
+        # 2026-12-07：gnorm 非有限（inf）的连续计数。inf 与"大但有限"本质同类
+        # （都是梯度方向不可信），本该 skip 一小步；旧逻辑无条件 NAN-HALT，
+        # 会把一次可恢复的瞬态尖峰升级成整轮停机（实测 A 组 step57 即因此中止，
+        # 而同配方 r4 基线 1200 步内本身就有 18 次 GNORM-SKIP，属既存抖动）。
+        # 连续 3 次才 halt，保留"真坏死"的保护。
+        _gnf_streak = 0
+        # 2026-12-07：loss 非有限（前向产出 NaN）同样按"跳过 micro"处理。
+        # 旧逻辑一次 NaN 就整轮停机 —— 实测 A 组 step26 在 sigma=0.9023 因
+        # x0hat 全 NaN 直接终止，而 step26 远早于第一个存档点(step100)，整轮白跑。
+        # 单个 micro 的 NaN 不应污染其余 micro 的梯度；连续 3 次才认作真坏死。
+        _lnf_streak = 0
         for step in range(start_step, args.until_step + 1):
+            _set_bsa_step(step)  # BSA 退火调度按 global_step 取值
+            _bsa_st = _bsa_sched.state(step)
+            # 2026-12-05 重要修正：`_bsa_st` 来自 AnnealedSparsitySchedule（旧调度器），
+            # 它**只用于日志展示**，和真正执行的 bsa_policy 调度器是两套独立实现。
+            # 日志里 bsakv 显示 0.10 而实际跑的是 0.60，曾因此误判「稀疏已生效」。
+            # 这里改为读真实生效的 schedule 状态（attn_backend 里的进程级单例）。
+            try:
+                try:
+                    from attn_backend import bsa_sparse_state as _bsa_real
+                except ImportError:
+                    from .attn_backend import bsa_sparse_state as _bsa_real
+                _real = _bsa_real(step)
+                if _real:
+                    _bsa_st = _real
+            except Exception:
+                pass
             spec = sch[step - 1]
             # LR 调度按“真正执行的 optimizer.step”计数；跳步不推进 warmup/cosine。
             # 否则长程 skip 频繁时，名义步数>有效更新步数，lr 会衰减偏快。
@@ -3833,9 +4683,21 @@ def main():
                         fresh = list_pt(path)
                         if fresh:
                             data[key] = fresh
+            # resume 冲击保护（2026-12-04）：权重是已经训了 N 步的，但优化器
+            # 状态（Adafactor 的 row_var/col_var）从零开始，方差估计尚未收敛。
+            # 此时直接上满 lr，长尾参数的更新步长会异常放大 —— 实测 gnorm 从
+            # 6 一路飙到 22~31，随后前向溢出、loss 变 NaN（B 组 step1124、
+            # D 组 step1143 均 NAN-HALT，A 组侥幸未炸）。这里在 resume 起点
+            # 后的 LR_RESUME_WARMUP 步内把 lr 从 10% 线性升到 100%。
+            # 从头训（start_step==1）不受影响。
+            _lr_ramp = 1.0
+            _wu = int(os.environ.get("LR_RESUME_WARMUP", "0") or 0)
+            if _wu > 0 and start_step > 1:
+                _k = max(0, step - start_step)
+                _lr_ramp = min(1.0, 0.1 + 0.9 * (_k / float(_wu)))
             for g in opt.param_groups:
                 if not g.get("head_group"):
-                    g["lr"] = lr_spec.lr * args.lr_scale
+                    g["lr"] = lr_spec.lr * args.lr_scale * _GUARD["lr_scale"] * _lr_ramp
             if opt_gate is not None:
                 # 门控 lr 跟随阶段 lr：始终以 2e-4 为基准按比例缩放。
                 # 否则恒定 1e-4 跑满 16000 步会把 local gate 从 0.02 推到 >1。
@@ -3858,7 +4720,9 @@ def main():
                         # gate_lr*gate_scale 覆盖到 ~1.7e-4（17×）。独立分支固定 1e-5。
                         g["lr"] = 1e-5
                     else:
-                        g["lr"] = args.gate_lr * gate_scale
+                        # gate 组的 AdamW8bit 状态同样在 resume 时被重置，
+                        # 一并走 lr 爬坡，避免门控前几十步被大更新推歪。
+                        g["lr"] = args.gate_lr * gate_scale * _lr_ramp
             # P5 单独加大正则，结束后恢复
             want_wd = 1.5e-2 if spec.stage == "P5-anime" else args.weight_decay
             for g in opt.param_groups:
@@ -3952,6 +4816,15 @@ def main():
 
             step_temporal = _ZERO.clone()
 
+            # MDM-TL 分项诊断（方向/幅值/细节/运动占比）
+            step_mdir = _ZERO.clone()
+            step_mmag = _ZERO.clone()
+            step_mdet = _ZERO.clone()
+            step_mwdet = _ZERO.clone()
+            step_mfrac = _ZERO.clone()
+            step_lmotion = _ZERO.clone()
+            step_lstatic = _ZERO.clone()
+
             step_fdiff = _ZERO.clone()
 
             step_lag_patch = _ZERO.clone()
@@ -3961,6 +4834,9 @@ def main():
             step_lag_fdiff = _ZERO.clone()
 
             step_msc = _ZERO.clone()
+
+            # 2026-12-07 联合损失分项（频域项复用 step_x0f；此处只记低噪 cosine）
+            step_x0_lp = _ZERO.clone()
 
             _lag_metrics = {}
             step_x0 = _ZERO.clone()
@@ -3978,10 +4854,21 @@ def main():
             step_coarse = _ZERO.clone()
 
             step_repa = _ZERO.clone()
+            step_route = _ZERO.clone()
 
             step_syn = _ZERO.clone()
 
             step_gspx = _ZERO.clone()
+
+            step_spb = _ZERO.clone()
+
+            step_viab = _ZERO.clone()
+            step_gstab = _ZERO.clone()
+            step_rho = _ZERO.clone()
+            step_vlo = _ZERO.clone()
+            step_vhi = _ZERO.clone()
+            step_vsproj_g = _ZERO.clone()
+            step_vgate_g = _ZERO.clone()
 
             step_hi_mult = _ZERO.clone()
 
@@ -3990,6 +4877,13 @@ def main():
             step_stdreg = _ZERO.clone()
 
             step_x0hp = _ZERO.clone()
+
+            step_structure = _ZERO.clone()
+            step_second_order = _ZERO.clone()  # 2026-12-07 二阶差分 loss
+            step_clsc = _ZERO.clone()          # 2026-12-07 CLSC-lite 跨层关系
+            step_ebm_energy = _ZERO.clone()    # 2026-12-07 EBM 四能量对比 loss
+            step_causal = _ZERO.clone()
+            step_redundancy = _ZERO.clone()
 
             step_x0f = _ZERO.clone()
 
@@ -4026,19 +4920,33 @@ def main():
             step_boosted = 0
             step_hi_gnorm = 0.0
             skip_update = False
+            _nmb = max(1, int(getattr(args, "micro_batch", 1) or 1))
+            # 2026-12-07 辅助项降频：重项(x0f 多级 WPT / redundancy 通道 bmm)
+            # 每 accum 个 micro 才算一次（即每个 optimizer step 一次）。
+            # 因 backward 统一除 args.accum，降频项的 loss 与 metric 都乘回
+            # _AUX_DECIMATE，保证有效梯度权重、日志口径与旧行为一致。
+            # 回滚：--no-aux-decimate → _AUX_DECIMATE=1（每 micro 都算，原样）。
+            _AUX_DECIMATE = (1 if bool(getattr(args, "no_aux_decimate", False))
+                             else max(1, int(args.accum)))
             for micro in range(args.accum):
                 prof_t0 = time.time()
                 if prof_on:
                     torch.cuda.synchronize()
                 sample_idx = sample_cursor
-                sample_cursor += 1
+                sample_cursor += _nmb
                 sigma = None
                 _fpath = None
+                _fpaths = []
                 _frame_valid = None  # F1: 9f→13f 补齐帧mask；None=全帧有效
                 _valid_T = None      # F1: 频域/统计量辅助只取真实帧数
                 if spec.mode == "distill":
+                    if _nmb > 1:
+                        raise SystemExit(
+                            "[micro-batch] distill 分支按教师缓存逐条取数，暂不支持 "
+                            f"--micro-batch {_nmb}；请改回 1，或改用 --accum 提高有效 batch")
                     _pick = sampler.next_file() if sampler is not None else None
                     _fpath = _pick
+                    _fpaths = [_pick]
                     x0, t_emb, text_emb, teacher_nt, target = make_batch(
                         args, device, dtype, None, sample_idx, data["ds2"], None,
                         teacher_file=_pick)
@@ -4108,17 +5016,31 @@ def main():
                         t_emb = sinusoidal_timestep_embedding(t_new, args.t_dim).to(dtype)
                         teacher_nt = (_nt, t_new)
                 else:
-                    _self_pick = samplers[spec.ds].next_file() if spec.ds in samplers else None
-                    _fpath = _self_pick
-                    if _fpath is None and spec.ds in data and data[spec.ds]:
-                        try:
-                            _seq = data[spec.ds]
-                            _fpath = _seq[sample_idx % len(_seq)]
-                        except Exception:
-                            _fpath = None
-                    x0, _, _, teacher_nt, target = make_batch(
-                        args, device, dtype, ([_self_pick] if _self_pick else data[spec.ds]),
-                        sample_idx, None, _buf)
+                    # 2026-12-07 micro-batch：逐样本取素材再沿 batch 维拼接。
+                    # _buf（预分配 out= 缓冲）在 N>1 时禁用——两次 make_batch 会写同一块
+                    # 内存，导致第 0 个样本被第 1 个覆盖（静默串样本）。
+                    _xs, _fps = [], []
+                    for _j in range(_nmb):
+                        _self_pick = (samplers[spec.ds].next_file()
+                                      if spec.ds in samplers else None)
+                        _fpj = _self_pick
+                        if _fpj is None and spec.ds in data and data[spec.ds]:
+                            try:
+                                _seq = data[spec.ds]
+                                _fpj = _seq[(sample_idx + _j) % len(_seq)]
+                            except Exception:
+                                _fpj = None
+                        _xj, _, _, _ntj, _tj = make_batch(
+                            args, device, dtype,
+                            ([_self_pick] if _self_pick else data[spec.ds]),
+                            sample_idx + _j, None,
+                            (_buf if _nmb == 1 else None))
+                        _xs.append(_xj)
+                        _fps.append(_fpj)
+                    x0 = _xs[0] if _nmb == 1 else torch.cat(_xs, dim=0)
+                    teacher_nt, target = _ntj, _tj
+                    _fpaths = _fps
+                    _fpath = _fps[0]
                     # 2026-11-30 修复：真实 latent 自监督路径里 make_batch 返回的是
                     # CPU/FP32 张量（disk 缓存口径），而噪声/条件已在 GPU/BF16。
                     # 不在这里统一设备+dtype，torch.randn(out=) 会 dtype 不匹配，
@@ -4224,6 +5146,10 @@ def main():
                 noise, t = teacher_nt
                 text_tokens = None
                 text_mask = None
+                field_tokens = None
+                field_mask = None
+                semantic_tokens = None
+                semantic_token_mask = None
                 _text_valid = None
                 # 2026-11-29 修复条件错配：self 阶段按本步实际样本 _fpath 读真文本
                 # （与 text_tokens 同源、严格对齐）。此前 self 全程零文本，采样喂真文本，
@@ -4231,33 +5157,154 @@ def main():
                 if (spec.mode == "self" and getattr(args, "text_emb_dir", "")
                         and bool(getattr(args, "self_text", True)) and _fpath):
                     from train_backbone import _load_external_text_emb
-                    text_emb = _load_external_text_emb(
-                        os.path.join(args.text_emb_dir, os.path.basename(_fpath)),
-                        device, dtype, args.cond_dim).expand(x0.shape[0], -1).contiguous()
+                    # micro-batch：逐素材读各自的文本嵌入再拼批，禁止用第 0 个广播
+                    # （那会让同批两个样本吃到同一句 prompt，条件与画面错配）。
+                    _tes = [
+                        _load_external_text_emb(
+                            os.path.join(args.text_emb_dir, os.path.basename(_fp)),
+                            device, dtype, args.cond_dim)
+                        for _fp in (_fpaths or [_fpath])
+                    ]
+                    text_emb = (torch.cat(_tes, dim=0) if len(_tes) > 1 else _tes[0])
+                    text_emb = text_emb.expand(x0.shape[0], -1).contiguous()
+                # UMT5-XXL Enhanced：语义 token 与 pooled 文本逐素材同源读取。
+                if (bool(getattr(args, "semantic_token", True))
+                        and getattr(args, "text_emb_dir", "")
+                        and bool(getattr(args, "self_text", True)) and _fpath):
+                    from train_backbone import _load_external_semantic_tokens
+                    _sts = [
+                        _load_external_semantic_tokens(
+                            os.path.join(args.text_emb_dir, os.path.basename(_fp)),
+                            device, dtype,
+                            int(getattr(args, "semantic_token_count", 64)),
+                            int(getattr(args, "semantic_token_dim", 512)))
+                        for _fp in (_fpaths or [_fpath])
+                    ]
+                    semantic_tokens = (torch.cat(_sts, dim=0) if len(_sts) > 1
+                                       else _sts[0])
+                    semantic_tokens = semantic_tokens.expand(
+                        x0.shape[0], -1, -1).contiguous()
+                    # 有效 token mask：Refiner key_padding_mask / 交叉注意力屏蔽 /
+                    # pooled mask-aware mean 都靠它。缺字段时退化旧口径但必须告警。
+                    from train_backbone import _load_external_semantic_token_mask
+                    _tk_cnt = int(getattr(args, "semantic_token_count", 64))
+                    _ms = [
+                        _load_external_semantic_token_mask(
+                            os.path.join(args.text_emb_dir, os.path.basename(_fp)),
+                            _tk_cnt)
+                        for _fp in (_fpaths or [_fpath])
+                    ]
+                    if all(m is not None for m in _ms):
+                        semantic_token_mask = (
+                            torch.stack(_ms, 0) if len(_ms) > 1
+                            else _ms[0].unsqueeze(0))
+                        semantic_token_mask = semantic_token_mask.to(device)
+                        semantic_token_mask = semantic_token_mask.expand(
+                            x0.shape[0], -1).contiguous()
+                    else:
+                        _warn_token_mask_missing(args.text_emb_dir)
                 if getattr(args, "text_token_dir", "") and _fpath:
-                    text_tokens, text_mask = load_text_tokens(
-                        args.text_token_dir, os.path.basename(_fpath),
-                        device, dtype, token_dim=int(args.text_cross_text_dim))
-                # CFG 训练：10% 样本走 null 分支。null 必须是 zero token +
+                    # 2026-12-08 L2：逐素材读取 token 序列并按 micro-batch 拼批。
+                    # 旧代码在 micro_batch>1 时直接 SystemExit（"序列长度可能不同"）；
+                    # 现在缓存按有效 token 存（长度随样本变化），这里按批内最大长度
+                    # 右侧零填充，padding 位 mask=False → cross-attn 的 SDPA 屏蔽掉，
+                    # 与逐条前向严格等价，不再牺牲 micro-batch 配方。
+                    from train_backbone import load_text_tokens
+                    _tts, _tms = [], []
+                    for _fp in (_fpaths or [_fpath]):
+                        _t1, _m1 = load_text_tokens(
+                            args.text_token_dir, os.path.basename(_fp),
+                            device, dtype,
+                            token_dim=int(args.text_cross_text_dim))
+                        _tts.append(_t1[0])
+                        _tms.append(_m1[0])
+                    if len(_tts) > 1:
+                        _Lmax = max(int(t.shape[0]) for t in _tts)
+                        _tts = [torch.nn.functional.pad(
+                                    t, (0, 0, 0, _Lmax - int(t.shape[0])))
+                                if int(t.shape[0]) < _Lmax else t for t in _tts]
+                        _tms = [torch.nn.functional.pad(
+                                    m, (0, _Lmax - int(m.shape[0])), value=False)
+                                if int(m.shape[0]) < _Lmax else m for m in _tms]
+                        text_tokens = torch.stack(_tts, dim=0)
+                        text_mask = torch.stack(_tms, dim=0)
+                    else:
+                        text_tokens = _tts[0].unsqueeze(0)
+                        text_mask = _tms[0].unsqueeze(0)
+                # 2026-12-08 结构化字段槽：逐素材读取 ENTITY/APPEARANCE/SPATIAL/
+                # ACTION/ORIGINAL_PROMPT 的独立槽向量，与 text_tokens 同源同 basename。
+                if getattr(args, "text_field_dir", "") and _fpath:
+                    from train_backbone import load_structured_fields
+                    _fts, _fms = [], []
+                    for _fp in (_fpaths or [_fpath]):
+                        _f1, _m1 = load_structured_fields(
+                            args.text_field_dir, os.path.basename(_fp),
+                            device, dtype,
+                            n_fields=int(getattr(args, "structured_field_count",
+                                                 5) or 5),
+                            field_dim=int(getattr(args, "structured_field_dim",
+                                                  3072) or 3072))
+                        _fts.append(_f1[0])
+                        _fms.append(_m1[0])
+                    field_tokens = torch.stack(_fts, dim=0)
+                    field_mask = torch.stack(_fms, dim=0)
+                # CFG 训练：20% 样本走 null 分支。null 必须是 zero token +
                 # 全 True mask；全 False mask 会让 SDPA 产生 NaN。
-                if (text_tokens is not None
-                        and float(getattr(args, "text_dropout", 0.0) or 0.0) > 0.0):
+                # 2026-12-04 修补：池化 text_emb 必须同步置零——此前只清
+                # text_tokens，cond_proj/style/vlm 仍吃到真文本，无条件分支
+                # 实际从未训练（CFG 在 ckpt 上外推未训练方向出方块的根因）。
+                if float(getattr(args, "text_dropout", 0.0) or 0.0) > 0.0:
                     _p = float(args.text_dropout)
                     _drop = torch.rand(x0.shape[0], device=device) < _p
                     if bool(_drop.any()):
-                        text_tokens = text_tokens.clone()
-                        text_mask = text_mask.clone()
-                        text_tokens[_drop] = 0.0
-                        text_mask[_drop] = True
+                        if text_tokens is not None:
+                            text_tokens = text_tokens.clone()
+                            text_mask = text_mask.clone()
+                            text_tokens[_drop] = 0.0
+                            text_mask[_drop] = True
+                        if text_emb is not None:
+                            text_emb = text_emb.clone()
+                            text_emb[_drop] = 0.0
+                        if semantic_tokens is not None:
+                            semantic_tokens = semantic_tokens.clone()
+                            semantic_tokens[_drop] = 0.0
+                        if semantic_token_mask is not None:
+                            semantic_token_mask = semantic_token_mask.clone()
+                            # 全 False = 该样本无有效语义 token；injector 内部
+                            # 用乘法掩码做零贡献，等价真正的 null 条件。
+                            semantic_token_mask[_drop] = False
+                        if field_tokens is not None:
+                            # 结构化字段槽也必须同步走 null：否则无条件分支
+                            # 仍然通过字段槽看到真文本，CFG 方向被污染。
+                            field_tokens = field_tokens.clone()
+                            field_tokens[_drop] = 0.0
+                            if field_mask is not None:
+                                field_mask = field_mask.clone()
+                                field_mask[_drop] = False
                     _text_valid = (~_drop).to(dtype).view(-1, 1)
+                # 2026-12-06 空文本默认路由（显式、可复现）：
+                # text_dropout 命中时上方已置 zero token + 全 True mask + text_emb 归零；
+                # 未命中但文本缓存缺失时，沿用同一口径构造 null 条件，绝不广播 -inf，
+                # 也不让 text_cross 变死开关。_text_valid 标 0 表示本样本不贡献文本对齐 loss。
                 if _text_valid is None:
                     _text_valid = torch.ones(x0.shape[0], 1, device=device, dtype=dtype)
+                    if (text_tokens is None and text_emb is not None
+                            and bool(getattr(args, "text_dropout", 0.0) or 0.0) > 0.0):
+                        # 只有池化文本而无 token：按 null 路由把池化文本也归零，
+                        # 与 text_dropout 命中分支完全同口径（避免两条 null 路径）。
+                        text_emb = torch.zeros_like(text_emb)
+                        _text_valid = torch.zeros_like(_text_valid)
                 if data_reporter is not None and spec.ds == "ds1":
-                    try:
-                        data_reporter.record(step, micro, spec.ds, _fpath, t, x0)
-                    except Exception as _rep_e:
-                        print(f"[data-gate-report][warn] step {step} micro {micro} "
-                              f"统计失败: {_rep_e}", flush=True)
+                    # micro-batch：逐样本登记，否则 2 个样本只留 1 条账，data-gate 统计会漏
+                    _rep_paths = _fpaths or [_fpath]
+                    for _j, _fpj in enumerate(_rep_paths):
+                        try:
+                            _tj = (t[_j:_j + 1] if t.numel() > 1 else t)
+                            _xj = (x0[_j:_j + 1] if x0.shape[0] > 1 else x0)
+                            data_reporter.record(step, micro, spec.ds, _fpj, _tj, _xj)
+                        except Exception as _rep_e:
+                            print(f"[data-gate-report][warn] step {step} micro {micro} "
+                                  f"统计失败: {_rep_e}", flush=True)
                 if args.cond_mode == "fixed":
                     # 修复（2026-11-23，两条分支共用）：
                     # 1) 真实 t -> 正弦时间步嵌入（内部乘 1000 对齐教师）；
@@ -4274,9 +5321,14 @@ def main():
                         # 后者每步一次 GPU→CPU 标量同步；bool(tensor.all()) 同为该开销，
                         # 但可配合下方条件只在配置了 text-emb-dir 时执行（本轮未配，恒跳过）。
                         if text_emb is None or bool((text_emb == 0).all()):
-                            raise RuntimeError(
-                                f"text_emb_dir 已设置但本步 text_emb 为零/为空 "
-                                f"(mode={spec.mode}, ds={spec.ds})")
+                            # 条件丢弃把整批置零属合法无条件分支（CFG 训练需要），
+                            # 不能按"缺文本嵌入"fatal；仅在非丢弃导致的全零时拒绝。
+                            _all_dropped = (_text_valid is not None
+                                            and bool((_text_valid == 0).all()))
+                            if not _all_dropped:
+                                raise RuntimeError(
+                                    f"text_emb_dir 已设置但本步 text_emb 为零/为空 "
+                                    f"(mode={spec.mode}, ds={spec.ds})")
                     else:
                         text_emb = torch.zeros(x0.shape[0], args.cond_dim,
                                                device=device, dtype=dtype)
@@ -4290,13 +5342,25 @@ def main():
                 # - ref latent：当前噪声 latent 的第一帧（不用 x0，避免目标泄漏）。
                 _vlm_hidden = None
                 if getattr(model, "vlm_injector", None) is not None:
-                    _vlm_hidden = (text_tokens if text_tokens is not None
-                                   else text_emb.unsqueeze(1))
+                    # 2026-12-08 L2 修复：vlm_hidden 走 Qwen3-VL 的 4096 维 bridge，
+                    # 而新加载的 text_tokens 是 Wan text_embedder 的 3072 维序列，
+                    # 只服务 text_cross。二者不可复用（旧代码 text_tokens 恒 None
+                    # 才没暴露这个维度冲突）。保持原代理输入：pooled text_emb。
+                    _vlm_hidden = text_emb.unsqueeze(1)
                 _style_tokens = None
                 if getattr(model, "style_encoder", None) is not None:
                     # cond_proj 接收 cond_dim pooled embedding；VLM token 序列由独立 bridge 消费。
                     with torch.no_grad():
                         _style_tokens = model.cond_proj(text_emb.unsqueeze(1)).detach()
+                _scene_ast = None
+                if (bool(getattr(args, "uscc_ast_from_prompt", False))
+                        and getattr(args, "text_emb_dir", "") and _fpath):
+                    from train_backbone import _load_external_prompt
+                    _pr = _load_external_prompt(
+                        os.path.join(args.text_emb_dir, os.path.basename(_fpath)))
+                    if _pr is not None:
+                        from sdsx.control.prompt_ast import scene_ast_from_prompt
+                        _scene_ast = scene_ast_from_prompt(_pr)
                 _ref_latent = None
                 if getattr(model, "ref_align_encoder", None) is not None:
                     _ref_latent = xt[:, :, :1].contiguous()
@@ -4307,6 +5371,7 @@ def main():
                     "style_tokens": _style_tokens,
                     "ref_latent": _ref_latent,
                     "crossmodal_budget": _crossmodal_budget,
+                    "scene_ast": _scene_ast,
                 }
                 # 2026-12-02 双先验：整微批分派，strict null 清掉所有隐藏语义路径，
                 # partial 只保留池化文本（方案 B），full 保持原条件不变。
@@ -4342,6 +5407,7 @@ def main():
                         _cond_extra["style_tokens"] = None
                         _cond_extra["ref_latent"] = None
                         _cond_extra["crossmodal_budget"] = 0.0
+                        _cond_extra["scene_ast"] = None
                         _cond_extra.pop("msp_targets", None)
                         _cond_extra.pop("gspx_targets", None)
                     # 让 NASR 用真实训练步号（此前无人写入，warmup 恒为 0）。
@@ -4386,6 +5452,9 @@ def main():
                         pred0 = model(xt, t_emb, text_emb, return_aux=False,
                                       sigma=sigma, backbone_no_grad=True,
                                       text_tokens=text_tokens, text_mask=text_mask,
+                             field_tokens=field_tokens, field_mask=field_mask,
+                                      semantic_tokens=semantic_tokens,
+                                      semantic_token_mask=semantic_token_mask,
                                       text_valid=_text_valid, **_cond_extra)
                         x0_pred0 = (xt.float() - tv.float() * pred0.float()).detach()
                     del pred0
@@ -4419,6 +5488,9 @@ def main():
                         pred0 = model(xt, t_emb, text_emb, return_aux=False,
                                       sigma=sigma, backbone_no_grad=True,
                                       text_tokens=text_tokens, text_mask=text_mask,
+                             field_tokens=field_tokens, field_mask=field_mask,
+                                      semantic_tokens=semantic_tokens,
+                                      semantic_token_mask=semantic_token_mask,
                                       text_valid=_text_valid, **_cond_extra)
                         x0_pred0 = (xt.float() - tv.float() * pred0.float()).detach()
                     del pred0
@@ -4463,12 +5535,39 @@ def main():
                     _trms = target.float().pow(2).mean(dim=(1, 2, 3, 4)).sqrt()
                     _fh._rms_target_ext = _trms.detach().repeat_interleave(x0.shape[2])
                 _ms_feats = ([] if args.multi_scale_align_weight > 0 else None)
+                # AHT-SDS-X：按开关派生各单元独立时钟；默认关 → _aht_clocks=None，
+                # 主前向与基线逐 bit 等价。aux/二次前向（pred0/consistency/renoise）
+                # 仍用各自独立 σ，不挂 AHT 时钟。
+                _aht_clocks = None
+                if getattr(args, "aht", False) and sigma is not None:
+                    try:
+                        from aht_clock import coupled_offset_clocks
+                    except ImportError:
+                        from .aht_clock import coupled_offset_clocks
+                    _aht_clocks = coupled_offset_clocks(
+                        sigma, delta=float(args.aht_delta),
+                        four=(args.aht_clocks == "four"))
                 pred = model(xt, t_emb, text_emb, return_aux=False, sigma=sigma,
                              backbone_no_grad=bool(args.freeze_backbone or args.train_mod_only),
                              text_tokens=text_tokens, text_mask=text_mask,
+                             field_tokens=field_tokens, field_mask=field_mask,
+                                      semantic_tokens=semantic_tokens,
+                                      semantic_token_mask=semantic_token_mask,
                              text_valid=_text_valid,
-                             feature_pool=_ms_feats, **_cond_extra)
+                             feature_pool=_ms_feats, clocks=_aht_clocks,
+                             **_cond_extra)
                 _main_enc_feature = getattr(model, "_last_enc_feature", None)
+                # 2026-12-07 CLSC-lite：浅层 tap 必须在主前向立即快照，
+                # 否则后续无梯度二次前向会覆盖它。教师侧 detach，学生侧为 enc 末端。
+                # 优先用模型专用浅层 tap（layer=repa_layer//2）；老模型没有时
+                # 才回退 REPA tap，并打显式告警（禁止静默用同层特征算出自欺欺人的 0）。
+                _main_repa_tap = getattr(model, "_last_clsc_feature", None)
+                if _main_repa_tap is None:
+                    _main_repa_tap = getattr(model, "_last_repa_feature", None)
+                    if (_main_repa_tap is not None and step == 1 and micro == 0
+                            and float(getattr(args, "clsc_weight", 0.02)) > 0):
+                        print("[aux][warn] clsc 专用浅层 tap 未产出，回退 REPA tap；"
+                              "若其与 enc 末端同层则 CLSC 恒 0", flush=True)
                 # 关键：主前向的 aux 属性必须立刻快照。后面 flow-consist /
                 # self-renoise 等无梯度二次前向会进 eval 并把 model 上的
                 # _last_full_head_aux / _last_token_bd / _last_vmag_loss 覆盖成
@@ -4478,19 +5577,27 @@ def main():
                     "tbd": getattr(model, "_last_token_bd", None),
                     "corr": getattr(model, "_last_corr_defect", None),
                     "vmag": getattr(model, "_last_vmag_loss", None),
+                    # 2026-12-07 接线修复：四项能量对比 loss 此前写入后无人读取。
+                    "ebm_energy": getattr(model, "_last_ebm_aux", None),
                     "rms": getattr(model, "_last_out_rms", None),
                     "rtgt": getattr(model, "_last_rms_target", None),
                     "syntax": getattr(model, "_last_syntax_aux", None),
                     "msp": getattr(model, "_last_msp_aux", None),
                     "gspx": getattr(model, "_last_gspx_aux", None),
+                    "spb": getattr(model, "_last_spb_aux", None),
                 }
+                # 2026-12-07 EBM 四能量 loss 权重（默认开、显式关回滚）
+                _ebm_energy_w = (0.0 if getattr(args, "no_helios_ebm_energy", False)
+                                 else float(getattr(args, "helios_ebm_energy_weight", 0.02)))
                 # 历史日志里 faux/tbd/vmag 曾整段为 0：不是“损失没启用”，而是
                 # 主前向后又被无梯度二次前向覆盖。现在快照已拿走；若仍然 None，
                 # 至少打一次明确 warn，避免再次静默跳过。
                 for _aux_key, _aux_w in (("faux", args.frame_aux),
                                          ("tbd", args.token_bd_loss),
                                          ("vmag", args.vmag_loss),
-                                         ("syntax", args.syntax_aux_weight)):
+                                         ("syntax", args.syntax_aux_weight),
+                                         ("spb", getattr(args, "spb_aux_weight", 0.0)),
+                                         ("ebm_energy", _ebm_energy_w)):
                     if _aux_w > 0 and _main_aux[_aux_key] is None:
                         _tag = f"missing_{_aux_key}"
                         if _tag not in _AUX_WARNED:
@@ -4536,6 +5643,9 @@ def main():
                         with torch.no_grad():
                             model(_xt2, _te2, text_emb, return_aux=False, sigma=_sig2,
                                   text_tokens=text_tokens, text_mask=text_mask,
+                             field_tokens=field_tokens, field_mask=field_mask,
+                                      semantic_tokens=semantic_tokens,
+                                      semantic_token_mask=semantic_token_mask,
                                   text_valid=_text_valid, **_cond_extra)
                             _f2 = getattr(model, "_last_enc_feature", None)
                     finally:
@@ -4675,6 +5785,34 @@ def main():
                 else:
                     loss = args.v_loss_weight * _masked_mean_all(
                         (v_pred - target.float()).pow(2), _frame_valid)
+                # 2026-12-07 联合损失 ②：低噪区 x0-space 空间低通 cosine。
+                # 先对 x0hat/x0 在 (H,W) 做 AvgPool 低通再 cosine，方向监督落在结构，
+                # 避开 hf_raw_hp/patch_subpixel 高频头；只在 σ≤阈值的 batch 启用。
+                _xlp_on = (bool(getattr(args, "x0_lowpass_cos", True))
+                           and os.environ.get("PYRAGATE_X0_LP_COS", "1").strip().lower()
+                           not in ("0", "false", "off"))
+                if (_xlp_on and float(args.x0_lowpass_cos_weight) > 0
+                        and float(_sig_flat.mean()) <= float(args.x0_lowpass_sigma_max)):
+                    _k = max(1, int(args.x0_lowpass_kernel))
+                    _xb, _xc, _xt, _xh, _xw = x0hat.shape
+                    _x0hat_lp = torch.nn.functional.adaptive_avg_pool2d(
+                        x0hat.reshape(_xb * _xt, _xc, _xh, _xw),
+                        (max(1, _xh // _k), max(1, _xw // _k)))
+                    _x0_lp = torch.nn.functional.adaptive_avg_pool2d(
+                        x0.float().reshape(_xb * _xt, _xc, _xh, _xw),
+                        (max(1, _xh // _k), max(1, _xw // _k)))
+                    _xlp_cos = torch.nn.functional.cosine_similarity(
+                        _x0hat_lp.flatten(1), _x0_lp.flatten(1), dim=1)
+                    _xlp_loss = float(args.x0_lowpass_cos_weight) * (1.0 - _xlp_cos).mean()
+                    loss = loss + _xlp_loss
+                    step_x0_lp += _stat_t(_xlp_loss.detach())
+                    if not globals().get("_X0_LP_COS_LOGGED"):
+                        globals()["_X0_LP_COS_LOGGED"] = True
+                        print(f"[x0-lp-cos] 低噪区启用 kernel={_k} "
+                              f"sigma_max={float(args.x0_lowpass_sigma_max):.2f} "
+                              f"w={float(args.x0_lowpass_cos_weight):.3f} "
+                              f"rollback=--no-x0-lowpass-cos/PYRAGATE_X0_LP_COS=0",
+                              flush=True)
                 # 高σ流向一致性：同一 batch 的 x0hat(σ) 与低σ分支 x0hat(σ*ratio)
                 # 方向一致。低σ分支用 no_grad，省显存；只有高σ分支回传。
                 if (args.flow_consist_weight > 0
@@ -4695,6 +5833,9 @@ def main():
                             sigma=_s_low.view(-1, 1).to(dtype),
                             backbone_no_grad=True,
                             text_tokens=text_tokens, text_mask=text_mask,
+                             field_tokens=field_tokens, field_mask=field_mask,
+                                      semantic_tokens=semantic_tokens,
+                                      semantic_token_mask=semantic_token_mask,
                             text_valid=_text_valid, **_cond_extra)
                         if args.predict_x0:
                             _x0_low = _pred_low.float()
@@ -4737,81 +5878,105 @@ def main():
                             / _wv.sum().clamp_min(1.0))
                     loss = loss + args.multi_scale_align_weight * _align
                 if args.repa_weight > 0:
-                    # REPA：消费模型独立 tap 槽 _last_repa_feature（不进 feature_pool），
-                    # 经 repa_proj 投影到冻结 DINOv2 教师空间算 1-cos。学生侧留在反挂图内，
-                    # 教师缓存侧 detach；只挂主 loss，不进 _x0_loss_hi 双回传路径。
-                    _repa_tap = getattr(model, "_last_repa_feature", None)
-                    _repa_proj = getattr(model, "repa_proj", None)
-                    if _repa_tap is None or _repa_proj is None:
-                        # fail-fast：REPA 已启用但 tap/投影缺失是接线 bug，不静默跳过。
-                        raise RuntimeError(
-                            f"[repa][fatal] _last_repa_feature/repa_proj 为 None "
-                            f"（repa_dim={getattr(model.cfg, 'repa_dim', 0)}），REPA 接线缺失")
-                    else:
+                    if args.isara_mode == "isara":
                         try:
-                            _repa_path = _repa_target_path(args.repa_cache_dir, _fpath)
-                            if not _repa_path or not os.path.isfile(_repa_path):
-                                raise FileNotFoundError(
-                                    _repa_path or "<empty repa_cache_dir>")
-                            _repa_tgt = _load_repa_target(
-                                _repa_path, device, _repa_proj.out_features)
-                            _stu = _repa_proj(_repa_tap)  # [B,N,D]，学生侧不 detach
-                            _Br, _Nr, _Dr = _stu.shape
-                            _tg = _repa_tgt
-                            if _tg.shape[0] == 1 and _Br > 1:
-                                _tg = _tg.expand(_Br, -1, -1)
-                            if _tg.shape[0] != _Br:
-                                _tg = _tg[0:1].expand(_Br, -1, -1)
-                            _Pt = int(_tg.shape[1])
-                            if _Nr == _Pt:
-                                _s_feat = _stu.float()
-                                _t_feat = _tg.float()
-                            else:
-                                pt, ph, pw = model.cfg.patch_size
-                                _T0, _H0, _W0 = x0.shape[2], x0.shape[3], x0.shape[4]
-                                _Hg, _Wg = _H0 // int(ph), _W0 // int(pw)
-                                if _Nr == _T0 * _Hg * _Wg:
-                                    _g = _stu.view(_Br, _T0, _Hg, _Wg, _Dr).permute(
-                                        0, 1, 4, 2, 3)
-                                    _g = _g.reshape(_Br * _T0, _Dr, _Hg, _Wg)
-                                    _gs = int(round(_Pt ** 0.5))
-                                    _g = torch.nn.functional.interpolate(
-                                        _g, size=(_gs, _gs), mode="bilinear",
-                                        align_corners=False)
-                                    _s_feat = (_g.reshape(_Br, _T0, _Dr, _gs, _gs)
-                                               .permute(0, 1, 3, 4, 2)
-                                               .reshape(_Br, _T0 * _gs * _gs, _Dr).float())
-                                    if _tg.shape[1] != _s_feat.shape[1]:
-                                        _tg2 = torch.nn.functional.interpolate(
-                                            _tg.permute(0, 2, 1),
-                                            size=_s_feat.shape[1], mode="linear",
-                                            align_corners=False)
-                                        _tg = _tg2.permute(0, 2, 1)
+                            _loss_i, _stats_i = _compute_isara_loss(
+                                model, args, step, x0, text_emb, _fpath, device,
+                                sigma=sigma if sigma is not None else None)
+                            loss = loss + _loss_i
+                            step_repa += _stat_t(_stats_i["trd"])
+                            step_route += _stat_t(_stats_i["route"])
+                        except FileNotFoundError:
+                            if _fpath not in _REPA_WARNED:
+                                _REPA_WARNED.add(_fpath)
+                                print(f"[isara][skip] 教师缓存未就绪 @ "
+                                      f"{os.path.basename(str(_fpath))}，本批跳过 iSARA",
+                                      flush=True)
+                    else:
+                        # REPA：消费模型独立 tap 槽 _last_repa_feature（不进 feature_pool），
+                        # 经 repa_proj 投影到冻结 DINOv2 教师空间算 1-cos。学生侧留在反挂图内，
+                        # 教师缓存侧 detach；只挂主 loss，不进 _x0_loss_hi 双回传路径。
+                        _repa_tap = getattr(model, "_last_repa_feature", None)
+                        _repa_proj = getattr(model, "repa_proj", None)
+                        if _repa_tap is None or _repa_proj is None:
+                            # fail-fast：REPA 已启用但 tap/投影缺失是接线 bug，不静默跳过。
+                            raise RuntimeError(
+                                f"[repa][fatal] _last_repa_feature/repa_proj 为 None "
+                                f"（repa_dim={getattr(model.cfg, 'repa_dim', 0)}），REPA 接线缺失")
+                        else:
+                            try:
+                                _repa_path = _repa_target_path(args.repa_cache_dir, _fpath)
+                                if not _repa_path or not os.path.isfile(_repa_path):
+                                    raise FileNotFoundError(
+                                        _repa_path or "<empty repa_cache_dir>")
+                                _repa_missing = False
+                                _repa_tgt = _load_repa_target(
+                                    _repa_path, device, _repa_proj.out_features)
+                                _stu = _repa_proj(_repa_tap)  # [B,N,D]，学生侧不 detach
+                                _Br, _Nr, _Dr = _stu.shape
+                                _tg = _repa_tgt
+                                if _tg.shape[0] == 1 and _Br > 1:
+                                    _tg = _tg.expand(_Br, -1, -1)
+                                if _tg.shape[0] != _Br:
+                                    _tg = _tg[0:1].expand(_Br, -1, -1)
+                                _Pt = int(_tg.shape[1])
+                                if _Nr == _Pt:
+                                    _s_feat = _stu.float()
                                     _t_feat = _tg.float()
                                 else:
-                                    _s_feat = _stu.float().mean(dim=1)
-                                    _t_feat = _tg.float().mean(dim=1)
-                            _t_feat = _t_feat.detach()
-                            _cos = torch.nn.functional.cosine_similarity(
-                                _s_feat, _t_feat, dim=-1, eps=1e-6).clamp(-1, 1)
-                            _repa_loss = (1.0 - _cos).mean()
-                            _warm = max(0, int(args.repa_warmup))
-                            _dec = max(1, int(args.repa_decay))
-                            if step < _warm:
-                                _repa_scale = (float(step) / _warm) if _warm > 0 else 1.0
-                            elif step < _warm + _dec:
-                                _repa_scale = 0.5 * (1.0 + math.cos(
-                                    math.pi * (step - _warm) / _dec))
-                            else:
-                                _repa_scale = 0.0
-                            loss = (loss + float(args.repa_weight)
-                                    * _repa_scale * _repa_loss)
-                            step_repa += _stat_t(_repa_loss.detach())
-                        except Exception as _repa_e:
-                            # fail-fast：cache 缺失/维度不符/对齐失败直接中断，不静默跳过。
-                            raise RuntimeError(
-                                f"[repa][fatal] 目标特征加载/对齐失败 @ {_fpath}: "
-                                f"{type(_repa_e).__name__}: {_repa_e}") from _repa_e
+                                    pt, ph, pw = model.cfg.patch_size
+                                    _T0, _H0, _W0 = x0.shape[2], x0.shape[3], x0.shape[4]
+                                    _Hg, _Wg = _H0 // int(ph), _W0 // int(pw)
+                                    if _Nr == _T0 * _Hg * _Wg:
+                                        _g = _stu.view(_Br, _T0, _Hg, _Wg, _Dr).permute(
+                                            0, 1, 4, 2, 3)
+                                        _g = _g.reshape(_Br * _T0, _Dr, _Hg, _Wg)
+                                        _gs = int(round(_Pt ** 0.5))
+                                        _g = torch.nn.functional.interpolate(
+                                            _g, size=(_gs, _gs), mode="bilinear",
+                                            align_corners=False)
+                                        _s_feat = (_g.reshape(_Br, _T0, _Dr, _gs, _gs)
+                                                   .permute(0, 1, 3, 4, 2)
+                                                   .reshape(_Br, _T0 * _gs * _gs, _Dr).float())
+                                        if _tg.shape[1] != _s_feat.shape[1]:
+                                            _tg2 = torch.nn.functional.interpolate(
+                                                _tg.permute(0, 2, 1),
+                                                size=_s_feat.shape[1], mode="linear",
+                                                align_corners=False)
+                                            _tg = _tg2.permute(0, 2, 1)
+                                        _t_feat = _tg.float()
+                                    else:
+                                        _s_feat = _stu.float().mean(dim=1)
+                                        _t_feat = _tg.float().mean(dim=1)
+                                _t_feat = _t_feat.detach()
+                                _cos = torch.nn.functional.cosine_similarity(
+                                    _s_feat, _t_feat, dim=-1, eps=1e-6).clamp(-1, 1)
+                                _repa_loss = (1.0 - _cos).mean()
+                                _warm = max(0, int(args.repa_warmup))
+                                _dec = max(1, int(args.repa_decay))
+                                if step < _warm:
+                                    _repa_scale = (float(step) / _warm) if _warm > 0 else 1.0
+                                elif step < _warm + _dec:
+                                    _repa_scale = 0.5 * (1.0 + math.cos(
+                                        math.pi * (step - _warm) / _dec))
+                                else:
+                                    _repa_scale = 0.0
+                                loss = (loss + float(args.repa_weight)
+                                        * _repa_scale * _repa_loss)
+                                step_repa += _stat_t(_repa_loss.detach())
+                            except FileNotFoundError as _repa_miss:
+                                # 缓存尚未补到该样本：本批跳过 REPA 项（不致命），
+                                # 缓存补齐后自动恢复；每个文件只告警一次。
+                                if _fpath not in _REPA_WARNED:
+                                    _REPA_WARNED.add(_fpath)
+                                    print(f"[repa][skip] 教师缓存未就绪 @ "
+                                          f"{os.path.basename(str(_fpath))}，本批跳过 REPA",
+                                          flush=True)
+                            except Exception as _repa_e:
+                                # 维度不符/对齐失败等接线问题仍 fail-fast，不静默跳过。
+                                raise RuntimeError(
+                                    f"[repa][fatal] 目标特征加载/对齐失败 @ {_fpath}: "
+                                    f"{type(_repa_e).__name__}: {_repa_e}") from _repa_e
                 if args.low_tv_loss > 0:
                     # 低频结构约束：对 low band 的 IFFT 结果算相邻像素 L1。
                     # 目标不是单纯压平，而是用 1e-4~1e-3 的小权重抑制
@@ -4850,8 +6015,13 @@ def main():
                     # 相对放大高σ有效梯度，全σ平滑无跳变（优于手动阈值）。
                     _snr = ((1.0 - _sig_flat.clamp(0.01, 0.99))
                             / _sig_flat.clamp(0.01, 0.99)).pow(2)
-                    _msnr_w = (float(args.min_snr_gamma) / _snr.clamp_min(1e-6)
-                               ).clamp(max=1.0)
+                    _g = float(args.min_snr_gamma)
+                    if bool(getattr(args, "min_snr_soft", True)):
+                        # 2026-12-07 平滑版：w=γ/(snr+γ)。snr→∞ 时 ≈γ/snr（同硬版），
+                        # snr→0 时 →1（同硬版），中间连续可导，抹平 snr=γ 处 kink。
+                        _msnr_w = _g / (_snr + _g)
+                    else:
+                        _msnr_w = (_g / _snr.clamp_min(1e-6)).clamp(max=1.0)
                     _sig_w = _sig_w * _msnr_w
                     step_msnr += _stat_t(_msnr_w.mean().detach())
                 _x0_w = _sig_w * _hyb_x0_w
@@ -4937,11 +6107,24 @@ def main():
                     _xh = _ph - _ph.mean(dim=(4, 6), keepdim=True)
                     _x0r = _x0_ref.reshape(_B0, _C0, _T0, _H0 // 2, 2, _W0 // 2, 2)
                     _x0h = _x0r - _x0r.mean(dim=(4, 6), keepdim=True)
-                    hp_mse = _masked_mean_all(
-                        (_xh - _x0h.detach()).pow(2), _frame_valid)
-                    loss = loss + args.x0_hp_loss * _sig_w * hp_mse
+                    # 2026-12-05 修复：min-snr 下 _sig_w 是逐样本 [B]，必须先把
+                    # hp 残差归约成 [B] 再加权；旧实现拿标量 hp_mse 乘 [B] 权重，
+                    # loss 被抬成向量，日志步 f-string 直接 TypeError。
+                    _hp_se = (_xh - _x0h.detach()).pow(2)
+                    if _frame_valid is not None:
+                        _w7 = _frame_valid.to(
+                            device=_hp_se.device, dtype=_hp_se.dtype).reshape(
+                            _B0, 1, _T0, 1, 1, 1, 1)
+                        _hp_se = ((_hp_se * _w7).sum(dim=tuple(range(1, _hp_se.ndim)))
+                                  / _w7.sum(dim=tuple(range(1, _w7.ndim)))
+                                  .clamp_min(1.0))
+                    else:
+                        _hp_se = _hp_se.mean(dim=tuple(range(1, _hp_se.ndim)))
+                    hp_mse = _hp_se.mean()
+                    loss = loss + args.x0_hp_loss * (_sig_w * _hp_se).mean()
                     step_x0hp += _stat_t(hp_mse.detach())
                     if "hf" in args._lag_set:
+
                         _hf_ratio = _xh.std(dim=(4, 6)).mean() / (
                             _x0h.std(dim=(4, 6)).mean() + 1e-6)
                         _hf_coef = lagrange_coef(
@@ -4953,7 +6136,116 @@ def main():
                         loss = loss + _hf_coef * _hf_viol
                         step_lag_hf += _stat_t(_hf_viol.detach())
                         _lag_metrics["hf"] = float(_hf_ratio.detach())
-                if args.x0_fourier_loss > 0:
+
+                # 2026-12-06 三项辅助损失（默认开，--no-*-loss 可关）：
+                # 2026-12-07 类别标记（逐步落实，重项已降频）：
+                #   [loss]   structure / causal / x0_hp / repa / gspx / spb
+                #   [loss]   redundancy / x0f（重项，每 accum micro 一次）
+                #   [metric] step_* 全部走 _stat_t=detach，不进 backward；
+                #            x0f 的 band_ratios 在 no_grad 内
+                #   [debug]  [NAN-DIAG] 系列（仅非有限时打印）
+                #   [gradient_check] vg_sp / vg_gate（恒 0，待加诊断开关）
+                # target 全部来自真实 x0 派生量，真值侧在函数内 detach。
+                # 用已按 _valid_T 裁剪的 _x0hat_freq / _x0_ref_freq，
+                # 掩码同步裁到同一帧数，避免 9f 复制尾帧进入监督。
+                _sdsx_aux_fv = _frame_valid
+                if _sdsx_aux_fv is not None and _valid_T is not None:
+                    _sdsx_aux_fv = _sdsx_aux_fv[:, :_valid_T]
+                if (bool(getattr(args, "structure_loss", True))
+                        and float(getattr(args, "structure_weight", 0.05)) > 0):
+                    # 2026-12-07：默认走 Cauchy 鲁棒版（异常残差梯度饱和）。
+                    # --structure-cauchy-c 0 回滚到原 MSE 口径。
+                    _l_struct = structure_gradient_cauchy_loss(
+                        _x0hat_freq.float(), _x0_ref_freq.float(),
+                        frame_valid=_sdsx_aux_fv,
+                        cauchy_c=float(getattr(args, "structure_cauchy_c", 0.1)))
+                    loss = loss + float(args.structure_weight) * _l_struct
+                    step_structure += _stat_t(_l_struct.detach())
+                # 2026-12-07 二阶差分（拉普拉斯）：补一阶梯度没有的"变化趋势"约束。
+                # 权重 0 回滚；与 structure loss 共用裁剪后的 x0hat/x0 与帧掩码。
+                if float(getattr(args, "second_order_weight", 0.02)) > 0:
+                    _l_second = second_order_diff_loss(
+                        _x0hat_freq.float(), _x0_ref_freq.float(),
+                        frame_valid=_sdsx_aux_fv)
+                    loss = loss + float(args.second_order_weight) * _l_second
+                    step_second_order += _stat_t(_l_second.detach())
+                # 2026-12-07 CLSC-lite：跨层关系一致性（浅层 tap 教师 / enc 末端学生）。
+                # 只在两者形状可比对时计算；关系矩阵按位置数降采样到 <=256 控制开销。
+                # 2026-12-07 用户亲订"不准静默回退"：CLSC 无法计算时必须显式告警，
+                # 不允许像 spb 那样静默产 0（审计记录：encoder 末端经 merges 下采样后
+                # grid 与 repa_layer tap 不同，形状不等 → 本项恒 0）。
+                if float(getattr(args, "clsc_weight", 0.02)) > 0:
+                    _clsc_why = None
+                    if _main_repa_tap is None:
+                        _clsc_why = "repa tap 未产出（repa_proj/layer 不匹配）"
+                    elif _main_enc_feature is None:
+                        _clsc_why = "enc 末端特征未产出"
+                    elif (_main_repa_tap.dim() != 3
+                          or _main_enc_feature.dim() != 3
+                          or _main_repa_tap.shape[0] != _main_enc_feature.shape[0]
+                          or _main_repa_tap.shape[-1] != _main_enc_feature.shape[-1]):
+                        _clsc_why = (f"两 tap 不可对齐 tap={tuple(_main_repa_tap.shape)} "
+                                     f"enc={tuple(_main_enc_feature.shape)}"
+                                     "（需同为 [B,N,D] 且 D/batch 一致）")
+                    if _clsc_why is not None and step == 1 and micro == 0:
+                        print(f"[aux][warn] clsc 权重={args.clsc_weight} 但无法计算："
+                              f"{_clsc_why}；该项本步不进 loss", flush=True)
+                if (float(getattr(args, "clsc_weight", 0.02)) > 0
+                        and _main_repa_tap is not None
+                        and _main_enc_feature is not None
+                        and _main_repa_tap.dim() == 3
+                        and _main_enc_feature.dim() == 3
+                        and _main_repa_tap.shape[0] == _main_enc_feature.shape[0]
+                        and _main_repa_tap.shape[-1] == _main_enc_feature.shape[-1]):
+                    # 位置数可能不同（encoder 末端经 merges 下采样）。用自适应池化
+                    # 统一到同一位置数，保证该项真的计算，而非形状不等就静默跳过。
+                    _N_CAP = 256
+                    _n_common = min(int(_main_enc_feature.shape[1]),
+                                    int(_main_repa_tap.shape[1]), _N_CAP)
+                    _fs = torch.nn.functional.adaptive_avg_pool1d(
+                        _main_enc_feature.float().transpose(1, 2),
+                        _n_common).transpose(1, 2)
+                    _ft = torch.nn.functional.adaptive_avg_pool1d(
+                        _main_repa_tap.float().transpose(1, 2).detach(),
+                        _n_common).transpose(1, 2)
+                    _fs_n = torch.nn.functional.normalize(_fs, dim=-1, eps=1e-6)
+                    _ft_n = torch.nn.functional.normalize(_ft, dim=-1, eps=1e-6)
+                    _as = _fs_n @ _fs_n.transpose(-1, -2)
+                    _at = _ft_n @ _ft_n.transpose(-1, -2)
+                    _l_clsc = (_as - _at).abs().mean()
+                    if step == 1 and micro == 0:
+                        print(f"[clsc][dbg] enc={tuple(_main_enc_feature.shape)} "
+                              f"tap={tuple(_main_repa_tap.shape)} n={_n_common} "
+                              f"same_ptr={_main_enc_feature.data_ptr()==_main_repa_tap.data_ptr()} "
+                              f"Amean={_as.abs().mean().item():.5f} "
+                              f"Tmean={_at.abs().mean().item():.5f} "
+                              f"featdiff={(_fs-_ft).abs().mean().item():.5f} "
+                              f"raw={_l_clsc.item():.8f}", flush=True)
+                    loss = loss + float(args.clsc_weight) * _l_clsc
+                    step_clsc += _stat_t(_l_clsc.detach())
+                if (bool(getattr(args, "causal_loss", True))
+                        and float(getattr(args, "causal_weight", 0.05)) > 0):
+                    _l_causal = causal_loss(
+                        _x0hat_freq.float(), None, _x0_ref_freq.float(),
+                        frame_valid=_sdsx_aux_fv)
+                    if _l_causal is not None:
+                        loss = loss + float(args.causal_weight) * _l_causal
+                        step_causal += _stat_t(_l_causal.detach())
+                # [kind=loss] redundancy：通道去相关代理，重项(bmm B×C×C×N)。
+                # 每 _AUX_DECIMATE 个 micro 算一次；乘回 decimate 保梯度/日志口径。
+                if (bool(getattr(args, "redundancy_loss", True))
+                        and float(getattr(args, "redundancy_weight", 0.02)) > 0
+                        and (micro % _AUX_DECIMATE == 0)):
+                    _l_red = redundancy_loss(_x0hat_freq.float())
+                    if _l_red is not None:
+                        loss = loss + (_AUX_DECIMATE
+                                       * float(args.redundancy_weight) * _l_red)
+                        step_redundancy += _stat_t(
+                            (_AUX_DECIMATE * _l_red).detach())
+                # [kind=loss] x0f：频带能量对齐，重项(多级 WPT + collapse EMA)。
+                # 每 _AUX_DECIMATE 个 micro 算一次；乘回 decimate 保梯度/日志口径。
+                # [kind=metric] 紧随其后的 wpt_band_ratios 同频降频，已在 no_grad 内。
+                if args.x0_fourier_loss > 0 and (micro % _AUX_DECIMATE == 0):
                     # 2026-11-29: 默认 WPT 局部频带 loss（逐 patch、逐通道），
                     # 彻底不走 FFT；设 SAKIKO_SPECTRUM_BACKEND=fft 才回退旧实现。
                     # 消融：fft=Baseline(FFT+Fourier)，dct=V1(DCT 路由+旧 Fourier)，
@@ -4974,8 +6266,8 @@ def main():
                             _x0hat_freq, _x0_ref_freq,
                         weight=float(args.x0_fourier_loss),
                             sigma=sigma, sigma_weighted=bool(args.fourier_sigma_weight))
-                    loss = loss + x0f_loss
-                    step_x0f += _stat_t(x0f_loss.detach())
+                    loss = loss + _AUX_DECIMATE * x0f_loss
+                    step_x0f += _stat_t((_AUX_DECIMATE * x0f_loss).detach())
                     with torch.no_grad():
                         if _SPECTRUM_BACKEND == 'wpt':
                             from wavelet_loss import wpt_band_ratios
@@ -4984,9 +6276,9 @@ def main():
                                 levels=int(getattr(args, 'wpt_levels', 3))).mean(dim=0)
                         else:
                             _br = x0_band_energy_ratios(x0hat.detach()).mean(dim=0)
-                    step_x0f_low += _stat_t(_br[0])
-                    step_x0f_mid += _stat_t(_br[1])
-                    step_x0f_high += _stat_t(_br[2])
+                    step_x0f_low += _stat_t(_br[0] * _AUX_DECIMATE)
+                    step_x0f_mid += _stat_t(_br[1] * _AUX_DECIMATE)
+                    step_x0f_high += _stat_t(_br[2] * _AUX_DECIMATE)
                 # 2026-11-30 阶段1最小拆分：独立 FFT / WPT 分支。
                 # 只有显式传新权重才计算；legacy --x0-fourier-loss 路径完全不碰，
                 # 因此 B0(全关) 与旧行为的唯一差别就是这两个 if 都不进。
@@ -5202,11 +6494,35 @@ def main():
                         loss = loss + args.spectrum_loss * spec_loss
                         step_spec += _stat_t(spec_loss.detach())
                     if args.temporal_loss > 0 and x0hat.shape[2] > 1:
-                        # 时间差分匹配：约束帧间变化幅值和方向，而不是简单压成静态。
-                        td_p = x0hat[:, :, 1:] - x0hat[:, :, :-1]
-                        td_t = x0[:, :, 1:] - x0[:, :, :-1]
-                        temporal_loss = _masked_mean_transition(
-                            (td_p - td_t).abs(), _frame_valid)
+                        if getattr(args, "temporal_mode", "legacy") == "mdm":
+                            from mdm_temporal import mdm_temporal_loss as _mdm_tl
+                            temporal_loss, _mst = _mdm_tl(
+                                x0hat, x0, _frame_valid, tv,
+                                lambda_dir=args.mdm_lambda_dir,
+                                lambda_mag=args.mdm_lambda_mag,
+                                tau0=args.mdm_tau0, tau1=args.mdm_tau1,
+                                w_motion=args.mdm_w_motion,
+                                w_static=args.mdm_w_static,
+                                w_detail=args.mdm_w_detail,
+                                detail_sigma_pow=args.mdm_detail_sigma_pow)
+                            step_mdir += _stat_t(_mst["dir"])
+                            step_mmag += _stat_t(_mst["mag"])
+                            step_mdet += _stat_t(_mst["detail"])
+                            step_mwdet += _stat_t(_mst["w_detail"])
+                            step_mfrac += _stat_t(_mst["motion_frac"])
+                            step_lmotion += _stat_t(_mst["l_motion"])
+                            step_lstatic += _stat_t(_mst["l_static"])
+                        else:
+                            # 旧式：整张 latent 帧差 L1——把「正确运动」和「少运动」
+                            # 混为一谈，抹平帧间差即可降 loss，是过平滑嫌疑源。
+                            td_p = x0hat[:, :, 1:] - x0hat[:, :, :-1]
+                            td_t = x0[:, :, 1:] - x0[:, :, :-1]
+                            # 2026-12-07 修复：_masked_mean_transition 按 dim=(1,2,3,4)
+                            # 聚合，返回 [B] 而非标量；B>1 时 .reshape(()) 必崩
+                            # （RuntimeError: shape '[]' invalid for input of size 2）。
+                            # 此前 temporal_loss 默认 0 从不触发，开放后才暴露。
+                            temporal_loss = _masked_mean_transition(
+                                (td_p - td_t).abs(), _frame_valid).mean()
                         loss = loss + args.temporal_loss * temporal_loss
                         step_temporal += _stat_t(temporal_loss.detach())
                     if args.anti_collapse > 0 or "patch" in args._lag_set:
@@ -5481,6 +6797,49 @@ def main():
                     if _gaux is not None:
                         loss = loss + float(args.gspx_aux_weight) * _gaux
                         step_gspx += _stat_t(_gaux.detach())
+                if getattr(args, "spb_aux_weight", 0.0) > 0:
+                    _spb_aux = _main_aux.get("spb")
+                    if _spb_aux is not None:
+                        loss = loss + float(args.spb_aux_weight) * _spb_aux
+                        step_spb += _stat_t(_spb_aux.detach())
+                # ---- S 分支存活损失：贡献比软上下界 + 门稳定项 ----
+                if args.viability_weight > 0 or args.gate_stab_weight > 0:
+                    _uni = getattr(model, "sds_unify", None)
+                    if _uni is not None:
+                        from helios_sds import s_branch_viability
+                        _lv, _lg, _vst = s_branch_viability(
+                            _uni, args.viability_rho_min, args.viability_rho_max,
+                            args.gate_stab_target)
+                        if _lv is not None:
+                            # 参考基准用当前累计 loss（已含其它辅助项）的量级；
+                            # 仅作辅助项是否喧宾夺主的代理，不参与生成目标。
+                            _ref = loss.detach().abs().clamp_min(1e-8)
+                            _wv, _wg = args.viability_weight, args.gate_stab_weight
+                            _aux = _wv * _lv + _wg * _lg
+                            _ratio = float((_aux.detach() / _ref))
+                            if _ratio > args.viability_aux_ratio:
+                                _sc = args.viability_aux_ratio / max(_ratio, 1e-8)
+                                _wv *= _sc
+                                _wg *= _sc
+                                if "viability_ratio" not in _AUX_WARNED:
+                                    _AUX_WARNED.add("viability_ratio")
+                                    print(f"[viability][warn] aux/main 比 "
+                                          f"{_ratio:.2f} 超阈值 "
+                                          f"{args.viability_aux_ratio}，本步权重按 "
+                                          f"{_sc:.2f} 下调", flush=True)
+                            loss = loss + _wv * _lv + _wg * _lg
+                            step_viab += _stat_t(_lv.detach())
+                            step_gstab += _stat_t(_lg.detach())
+                            step_rho += _stat_t(_vst["rho"])
+                            step_vlo += _stat_t(_vst["lo"])
+                            step_vhi += _stat_t(_vst["hi"])
+                # 2026-12-07 EBM 四能量对比 loss 接线：此前 _last_ebm_aux 只写不读。
+                # 正样本=真实 s/r，负样本=r 加噪/错批，能量头只在 loss 里用、不进主前向。
+                if _ebm_energy_w > 0:
+                    _ebm_aux = _main_aux.get("ebm_energy")
+                    if _ebm_aux is not None:
+                        loss = loss + _ebm_energy_w * _ebm_aux
+                        step_ebm_energy += _stat_t(_ebm_aux.detach())
                 if args.frame_aux > 0:
                     faux = _main_aux["faux"]
                     if faux is not None:
@@ -5591,10 +6950,25 @@ def main():
                               f"sigma={float(sigma.detach().float().mean()):.4f} "
                               f"loss={float(loss.detach()):.4f} bad_locals={len(bad_loc)} "
                               f"first={bad_loc[:15]}", flush=True)
+                    if _env_flag("NAN_HALT", True):
+                        # 2026-12-07：单个 micro 的 NaN 先 skip；连续 3 次才 halt。
+                        # 回滚：NAN_HALT_STREAK=1 恢复"一次就停"的旧行为。
+                        _lnf_streak += 1
+                        _lim = int(os.environ.get("NAN_HALT_STREAK", "3"))
+                        if _lnf_streak >= max(1, _lim):
+                            _nan_halt(step, "loss_nonfinite",
+                                      f"micro={micro} sigma={float(sigma.detach().float().mean()):.4f} "
+                                      f"streak={_lnf_streak}", samplers)
+                        else:
+                            print(f"[EXPLODE] step {step} micro {micro} loss 非有限"
+                                  f"（第 {_lnf_streak}/{max(1, _lim)} 次连续），"
+                                  f"skip 该 micro 继续", flush=True)
                     opt.zero_grad(set_to_none=True)
                     if opt_gate is not None:
                         opt_gate.zero_grad(set_to_none=True)
                     continue
+                # 本 micro loss 有限：清空"连续 NaN micro"计数
+                _lnf_streak = 0
                 if os.environ.get("SAKIKO_MEM_TRACE") == "1":
                     print(f"[memtrace] step={step} micro={micro} before_bwd "
                           f"alloc={torch.cuda.memory_allocated()/2**30:.3f}GB "
@@ -5624,6 +6998,58 @@ def main():
                     torch.cuda.synchronize()
                     prof["bwd"] += time.time() - prof_t0
                     prof_t0 = time.time()
+                if (os.environ.get("GSTEP_PROBE") == "1"
+                        and not _DIAG_ONCE["probe"]):
+                    _DIAG_ONCE["probe"] = True
+                    # 2026-12-03 夜：gnorm 非有限但 bad_grad=0，说明单个梯度仍有限，
+                    # 只是数值大到 fp32 平方和溢出。clip_grad_norm_ 与旧 dbg-grp
+                    # 都用 fp32 平方和，自己也会溢出，因此报不出是哪一层。
+                    # 这里用「abs-max + 缩放后的 L2」避免任何中间量溢出：
+                    #   norm(g) = |g|max * ||g / |g|max||，除后每项 <=1，平方和不炸。
+                    _g_rows = []
+                    _g_grp = {}
+                    _sig_mean = (float(sigma.detach().float().mean())
+                                 if torch.is_tensor(sigma) else float("nan"))
+                    for _pn, _pp in model.named_parameters():
+                        _gg = _pp.grad
+                        if _gg is None:
+                            continue
+                        _gf = _gg.detach().float()
+                        _mx = float(_gf.abs().max())
+                        if not math.isfinite(_mx):
+                            _nr = float("inf")
+                        elif _mx == 0.0:
+                            _nr = 0.0
+                        else:
+                            _nr = _mx * float((_gf / _mx).norm())
+                        _g_rows.append((_mx, _nr, _pn))
+                        _grp = _pn.split(".", 1)[0]
+                        _c_mx, _c_sq = _g_grp.get(_grp, (0.0, 0.0))
+                        _g_grp[_grp] = (max(_c_mx, _mx), _c_sq + _nr * _nr)
+                    _g_rows.sort(key=lambda r: (-(r[0] if math.isfinite(r[0])
+                                                  else 1e300)))
+                    _pmax = _g_rows[0][0] if _g_rows else 0.0
+                    _tot = math.sqrt(sum(r[1] * r[1] for r in _g_rows
+                                         if math.isfinite(r[1])))
+                    print(f"[gstep] step={step} micro={micro} sig={_sig_mean:.4f} "
+                          f"pmax={_pmax:.3e} tot={_tot:.4e} n={len(_g_rows)}",
+                          flush=True)
+                    if _pmax > float(os.environ.get("GSTEP_PROBE_TH", "1e4")):
+                        for _mx, _nr, _pn in _g_rows[:12]:
+                            print(f"[gstep]   |g|max={_mx:.3e} norm={_nr:.3e} {_pn}",
+                                  flush=True)
+                        for _grp, (_gmx, _gsq) in sorted(
+                                _g_grp.items(),
+                                key=lambda kv: -(kv[1][0] if math.isfinite(kv[1][0])
+                                                 else 1e300))[:12]:
+                            print(f"[gstep]   <grp> {_grp:20s} max={_gmx:.3e} "
+                                  f"norm={_gsq ** 0.5:.3e}", flush=True)
+                    # 一次性探针：首步跑完后只关逐参数读取；
+                    # 绝不设 SAKIKO_NO_SYNC_FIX=1，否则廉价 device 同步也没了，
+                    # ROCm bf16 竞态会立刻把 gnorm 打成 inf（r3 step26 实证）。
+                    os.environ["GSTEP_PROBE"] = "0"
+                    print("[diag-once] 逐参数梯度探针已执行并关闭；device 同步保留",
+                          flush=True)
                 if os.environ.get("SAKIKO_DEBUG_GRAD") and micro == 0:
                     pg = dict(model.named_parameters())
                     for nm in ("head.head.weight", "patchify.weight",
@@ -5643,6 +7069,55 @@ def main():
                             continue
                         tot = float(torch.sqrt(sum(g.float().pow(2).sum() for g in gs)))
                         print(f"[dbg-grp] {pref:18s} gnorm={tot:.3e} n={len(gs)}", flush=True)
+                # 2026-12-04 梯度屏障（GRAD_BARRIER，默认关）：复刻 GSTEP_PROBE 里
+                # 实证能消除尖峰的「逐张量 .float() 物化 + host 读取」动作，去掉
+                # 诊断用的打印/字典/norm，只保留同步副作用。
+                # 背景：4 次受控实验证明——开逐层探针(每 micro 对 1547 个 grad 做
+                # float(t.abs().max())) 则 60 步 pmax 最大仅 4.78、零尖峰；
+                # 不开则每 100~150 步 gnorm 冲到 1e7~1e17 并溢出成 inf。
+                # 单个 torch.cuda.synchronize()（下方 sync fix）不足以替代：
+                # .float() 是真实 kernel，强制 bf16 梯度物化落定，规避 ROCm bf16
+                # 异步算子竞态。代价：逐张量 float 物化 kernel + 一次合并 D2H 取回，
+                # 远小于回滚 100+ 步。SAKIKO_NO_SYNC_FIX=1 可整体关闭做受控复核。
+                # 2026-12-06 18:50：梯度屏障必须每 micro 执行。
+                # r4 只做一次屏障后 step116 的 pred (_pd) 直接变 nan（-loss_nonfinite）。
+                # 真正贵的是 GSTEP_PROBE 的逐参数 D2H 读取；本屏障只在 GPU 上做
+                # float 物化 + 一次合并 host 读取，历史稳态 3.3s/step，不是瓶颈。
+                if (os.environ.get("GRAD_BARRIER", "0") == "1"
+                        and os.environ.get("SAKIKO_NO_SYNC_FIX") != "1"
+                        and torch.cuda.is_available()
+                        and os.environ.get("GSTEP_PROBE") != "1"):
+                    # 探针已开时它本身就在做同样的事，跳过避免重复开销。
+                    # 2026-12-05 性能修正：原先每个参数都做 float(grad.float().abs().max())，
+                    # 上千次阻塞 D2H 取回；这里保留逐张量 .float() 物化（强制 bf16 梯度
+                    # 落定、规避 ROCm 异步竞态的关键动作），但 host 读取合并成一次：
+                    # 各张量 max 先在 GPU 上归约，stack 后单次 .max() + float() 取回。
+                    _bmax = []
+                    for _bp in model.parameters():
+                        _bg = _bp.grad
+                        if _bg is not None:
+                            _bmax.append(_bg.detach().float().abs().max())
+                    if _bmax:
+                        _ = float(torch.stack(_bmax).max())
+                    if not _DIAG_ONCE["barrier"]:
+                        _DIAG_ONCE["barrier"] = True
+                        print("[diag-once] 逐参数梯度屏障每 micro 常驻（防 ROCm bf16 竞态）；"
+                              "仅 GSTEP_PROBE 逐参数 D2H 诊断一次性化", flush=True)
+                # viability 监控：S 投影 / 上采样门的组合反向梯度范数快照。
+                # 这是主损失+辅助项合并后的梯度，不是按来源隔离的 aux 梯度；
+                # 用于观察 S 链是否重新拿到有效更新，以及门梯度是否被辅助项主导。
+                if args.viability_weight > 0 or args.gate_stab_weight > 0:
+                    _uni = getattr(model, "sds_unify", None)
+                    if _uni is not None:
+                        # 2026-12-08：dual stream 默认删除 s_proj，viability 的
+                        # S 投影梯度快照退化为 0（该路已不存在），门梯度照常统计。
+                        _sp = getattr(_uni, "s_proj", None)
+                        _wp = _sp.weight.grad if _sp is not None else None
+                        step_vsproj_g += _stat_t(
+                            _wp.detach().float().norm() if _wp is not None else 0.0)
+                        _gg = _uni.gate.grad
+                        step_vgate_g += _stat_t(
+                            _gg.detach().float().norm() if _gg is not None else 0.0)
                 step_loss += _stat_t(loss.detach())
                 # 2026-12-03 NaN 时序修复：去掉大量 float(tensor) 同步后，异步算子
                 # 暴露出对时序敏感的非有限输出（两次长跑分别 step2350/2500 NaN，
@@ -5688,6 +7163,26 @@ def main():
                     print(f"[grad-probe] {_pfx:22s} none={_none} zero={_zero} "
                           f"nonzero={_nz} sumnorm={_tot:.4e} maxnorm={_mx:.4e}",
                           flush=True)
+            # 2026-12-04 止血：clip 之前先清掉瞬态 inf/NaN。ROCm bf16 异步竞态
+            # 会让个别梯度瞬时非有限；若先算 clip_grad_norm_ 就直接 NAN-HALT
+            # 并回滚 40~80 步。先钳成有限值后，大梯度由下面的 gnorm-skip 拦下，
+            # 只损失当前一小步，权重不会被写坏。loss/weights 非有限仍走硬 halt。
+            if _env_flag("GRAD_SANITIZE", True):
+                _gcap = float(os.environ.get("GRAD_SANITIZE_CAP", "1e2"))
+                for _p in model.parameters():
+                    _g = _p.grad
+                    if _g is None:
+                        continue
+                    torch.nan_to_num_(_g, nan=0.0, posinf=_gcap, neginf=-_gcap)
+                    _g.clamp_(-_gcap, _gcap)
+                # 2026-12-07 step863 rc=44 修复：sanitize 与 clip 之间必须 device 同步。
+                # 现场证据：gnorm=inf 停机，但 NAN-DIAG bad_grad=0/bad_weight=0——
+                # 钳制 kernel 尚未落定，clip_grad_norm_ 读到未钳制的瞬态 inf，
+                # 等诊断读回时已修复，故看不到坏值。约 1~2ms/step。
+                # 可回滚：SAKIKO_SANITIZE_SYNC=0 恢复旧行为（受控复核用）。
+                if (os.environ.get("SAKIKO_SANITIZE_SYNC", "1") != "0"
+                        and torch.cuda.is_available()):
+                    torch.cuda.synchronize()
             grad_norm = torch.nn.utils.clip_grad_norm_(
                 model.parameters(), float(getattr(args, "grad_clip", 1.0)))
             if prof_on:
@@ -5713,13 +7208,27 @@ def main():
                     print(f"[NAN-DIAG] step={step} micro={micro} bad_grad={len(bad_g)} "
                           f"first={bad_g[:8]} bad_weight={len(bad_w)} "
                           f"first_w={bad_w[:8]}", flush=True)
+                if _env_flag("NAN_HALT", True):
+                    # 2026-12-07：inf 型 gnorm 先 skip；连续 3 次才认作真坏死。
+                    # 回滚：NAN_HALT_STREAK=1 恢复"一次就停"的旧行为。
+                    _gnf_streak += 1
+                    _lim = int(os.environ.get("NAN_HALT_STREAK", "3"))
+                    if _gnf_streak >= max(1, _lim):
+                        _nan_halt(step, "gnorm_nonfinite",
+                                  f"gnorm={_gn} streak={_gnf_streak}", samplers)
+                    else:
+                        print(f"[EXPLODE] step {step} gnorm 非有限（第 {_gnf_streak}/"
+                              f"{max(1, _lim)} 次连续），skip 本步继续", flush=True)
                 opt.zero_grad(set_to_none=True)
                 if opt_gate is not None:
                     opt_gate.zero_grad(set_to_none=True)
                 continue
+            # 走到这里说明 gnorm 有限：清空 inf 连续计数
+            _gnf_streak = 0
             skip_update = bool(args.gnorm_skip > 0 and _gn > args.gnorm_skip)
             if skip_update:
                 # 硬尖峰防护：这一小步的梯度方向不可信，不写进 Adafactor/AdamW 状态。
+                _GUARD["last_skip_step"] = step
                 print(f"[GNORM-SKIP] step {step} gnorm={_gn:.3f} "
                       f"> {args.gnorm_skip:.3f}，跳过 optimizer.step", flush=True)
                 opt.zero_grad(set_to_none=True)
@@ -5743,6 +7252,27 @@ def main():
                                 _v = _st.get(_k)
                                 if torch.is_tensor(_v):
                                     _v.clamp_(min=float(args.opt_var_floor))
+                # 2026-12-08 step2286 NaN 事故根因修复：Adafactor 二阶矩出现 Inf/NaN 时，
+                # 上面的 clamp(min=) 管不到 Inf（Inf 仍 > min），下一步 opt.step() 会用
+                # Inf 算出 NaN 更新把权重写坏（实测 qkv.weight 6143 个 NaN）。
+                # 这里在 opt.step() 前把 row_var/col_var 的非有限值原地修复为 0，
+                # 正常有限状态零改动。默认开；SAKIKO_ADAFACTOR_FINITE_GUARD=0 回滚。
+                if _env_flag("SAKIKO_ADAFACTOR_FINITE_GUARD", True):
+                    _n_fixed = 0
+                    for _g in opt.param_groups:
+                        for _p in _g["params"]:
+                            _st = opt.state.get(_p)
+                            if not _st:
+                                continue
+                            for _k in ("row_var", "col_var"):
+                                _v = _st.get(_k)
+                                if torch.is_tensor(_v) and not bool(
+                                        torch.isfinite(_v).all()):
+                                    _n_fixed += int((~torch.isfinite(_v)).sum())
+                                    torch.nan_to_num_(_v, nan=0.0, posinf=0.0, neginf=0.0)
+                    if _n_fixed:
+                        print(f"[ADAFACTOR-FINITE-GUARD] step={step} 修复非有限二阶矩 "
+                              f"元素={_n_fixed}（已置 0，本步更新继续）", flush=True)
                 if _ot:
                     torch.cuda.synchronize()
                     _o1 = time.time()
@@ -5882,6 +7412,11 @@ def main():
                     if _bad:
                         for _n, _mx in _bad[:8]:
                             print(f"[WEIGHT-HEALTH][fatal] {_n} max={_mx:.4g}", flush=True)
+                        if _env_flag("NAN_HALT", True):
+                            # 权重已被写坏：不能靠回滚内存修复，必须外层重载干净 ckpt。
+                            # halt 不写盘、落账本、以专用码退出交给守护脚本回滚。
+                            _nan_halt(step, "weight_health",
+                                      f"bad={len(_bad)} first={_bad[0][0]}", samplers)
                         raise SystemExit(
                             f"权重健康检查失败 step={step}: {len(_bad)} 个张量超过 "
                             f"{args.weight_health_max}")
@@ -5945,7 +7480,8 @@ def main():
                 bhr_str = ("-" if bhr_now is None
                            else "/".join("%.2e" % x for x in bhr_now))
                 print(f"[step {step:5d}] stage={spec.stage:24s} mode={spec.mode:8s} "
-                      f"lr={lr_spec.lr * args.lr_scale:.2e} loss={step_loss:.5f} avg={running/n_done:.5f} "
+                      f"lr={lr_spec.lr * args.lr_scale * _lr_ramp:.2e} lrr={_lr_ramp:.2f} "
+                      f"loss={step_loss:.5f} avg={running/n_done:.5f} "
                       f"opt_avg={running_applied/max(1,n_applied):.5f} applied={n_applied} "
                       f"zero_avg={zero_running/n_done:.5f} best={best_loss:.5f} "
                       f"cos={(step_cos/args.accum):+.4f} "
@@ -5976,19 +7512,39 @@ def main():
                       f"psd={step_psd/args.accum:.5f} "
                       f"loc={step_local/args.accum:.5f} spt={step_spec/args.accum:.5f} "
                       f"tmp={step_temporal/args.accum:.5f} "
+                      f"mdir={step_mdir/args.accum:.4f} mmag={step_mmag/args.accum:.4f} "
+                      f"mdet={step_mdet/args.accum:.4f} mwd={step_mwdet/args.accum:.4f} "
+                      f"mfr={step_mfrac/args.accum:.3f} "
+                      f"lmot={step_lmotion/args.accum:.4f} lstt={step_lstatic/args.accum:.4f} "
                       f"fdiff={step_fdiff/args.accum:.5f} "
                       f"lagp={step_lag_patch/args.accum:.5f} "
                       f"lagh={step_lag_hf/args.accum:.5f} "
                       f"lagf={step_lag_fdiff/args.accum:.5f} "
                       f"msc={step_msc/args.accum:.5f} "
+                      f"xlp={step_x0_lp/args.accum:.5f} "
                       f"msnr={step_msnr/args.accum:.5f} hlf={step_hi_lowfreq/args.accum:.5f} "
                       f"msanti={step_ms_anti/args.accum:.5f} agfft={step_antigrid/args.accum:.5f} "
                       f"x0={step_x0/args.accum:.5f} x0hp={step_x0hp/args.accum:.5f} "
+                      f"struct={step_structure/args.accum:.5f} "
+                      f"s2nd={step_second_order/args.accum:.5f} "
+                      f"clsc={step_clsc/args.accum:.5f} "
+                      f"ebm={step_ebm_energy/args.accum:.5f} "
+                      f"causal={step_causal/args.accum:.5f} "
+                      f"redun={step_redundancy/args.accum:.5f} "
                       f"xcos={step_x0cos/args.accum:.5f} "
                       f"coarse={step_coarse/args.accum:.5f} "
                       f"repa={step_repa/args.accum:.5f} "
+                      f"route={step_route/args.accum:.5f} "
+                      f"bsasp={_bsa_st['sparsity']:.2f} "
+                      f"bsakv={_bsa_st['kv_keep']:.2f} "
+                      f"bsatau={_bsa_st['tau']:.2f} "
                       f"syn={step_syn/args.accum:.5f} "
                       f"gspx={step_gspx/args.accum:.5f} "
+                      f"spb={step_spb/args.accum:.5f} "
+                      f"viab={step_viab/args.accum:.5f} gstab={step_gstab/args.accum:.5f} "
+                      f"rho={step_rho/args.accum:.4f} vlo={step_vlo/args.accum:.5f} "
+                      f"vhi={step_vhi/args.accum:.5f} "
+                      f"vg_sp={step_vsproj_g/args.accum:.3e} vg_gate={step_vgate_g/args.accum:.3e} "
                       f"himul={step_hi_mult/max(1,args.accum):.3f} "
                       f"hig={step_hi_gnorm:.3f} "
                       f"xf={step_x0f/args.accum:.5f} "
@@ -6012,6 +7568,64 @@ def main():
                       f"dcr={(0.0 if dcr_now is None else float(dcr_now)):.4f} "
                       f"pnrz={(0.0 if pnrz_now is None else float(pnrz_now)):.4f} "
                       f"chstd={step_chstd/args.accum:.5f} {watch.report(model)}", flush=True)
+                # 2026-12-04 后段守卫：route 跳变硬拦截 + skip/route 自动降级
+                _route_now = float(step_route) / max(1, args.accum)
+                _rjump = float(os.environ.get("ROUTE_HALT_JUMP", "0") or 0)
+                _rgrace = float(os.environ.get("ROUTE_HALT_WARMUP", "50") or 0)
+                # 原始 route 在高σ批次间抖动可达数倍（0.08->0.29），直接按原值
+                # 判 20% 会每 60 步误停机。改用 5 步 EMA 判同一阈值：保留停机
+                # 语义，但只拦截持续性跳变，不过滤掉正常批次 noise 之外的信号。
+                _rp = _GUARD["last_route"]
+                _re = (_rp if _rp is None
+                       else 0.8 * _rp + 0.2 * _route_now)
+                if (_rjump > 0 and _rp is not None
+                        and step - start_step >= _rgrace
+                        and _rp > 1e-6
+                        and abs(_re - _rp) / _rp > _rjump):
+                    print(f"[ROUTE-JUMP] step={step} ema {_rp:.4f}->{_re:.4f} "
+                          f"raw={_route_now:.4f} delta={abs(_re-_rp)/_rp:.1%} "
+                          f"> {_rjump:.0%}", flush=True)
+                    if _env_flag("NAN_HALT", True):
+                        _nan_halt(step, "route_jump",
+                                  f"ema {_rp:.4f}->{_re:.4f}", samplers)
+                _GUARD["last_route"] = _re
+                if os.environ.get("SKIP_STREAK_REMEDY") == "1":
+                    if _GUARD["last_skip_step"] == step:
+                        _GUARD["skip_streak"] += 1
+                    else:
+                        _GUARD["skip_streak"] = 0
+                    if _GUARD["skip_streak"] >= 2:
+                        _GUARD["lr_scale"] = max(0.5, _GUARD["lr_scale"] * 0.8)
+                        _GUARD["trd_scale"] = max(0.4, _GUARD["trd_scale"] * 0.85)
+                        _bsa_sched.max_sparsity = max(
+                            0.5, _bsa_sched.max_sparsity * 0.9)
+                        print(f"[REMEDY] step={step} skip_streak=2 "
+                              f"lr_scale={_GUARD['lr_scale']:.3f} "
+                              f"trd_scale={_GUARD['trd_scale']:.3f} "
+                              f"bsa_max={_bsa_sched.max_sparsity:.3f}", flush=True)
+                        _GUARD["skip_streak"] = 0
+                if (os.environ.get("ROUTE_RISE_REMEDY") == "1"
+                        and args.log_every and step % args.log_every == 0):
+                    _hs = _GUARD["route_samples"]
+                    _hs.append(_route_now)
+                    if len(_hs) > 3:
+                        _hs.pop(0)
+                    if (_GUARD["route_stage_base"] is None
+                            or _GUARD["route_stage_idx"] != step // 100):
+                        _GUARD["route_stage_base"] = _route_now
+                        _GUARD["route_stage_idx"] = step // 100
+                    _rb = _GUARD["route_stage_base"]
+                    _rise2 = bool(len(_hs) >= 3 and _hs[-1] > _hs[-2] > _hs[-3])
+                    _rise10 = bool(_rb > 1e-6 and (_route_now - _rb) / _rb > 0.10)
+                    if _rise2 or _rise10:
+                        _GUARD["trd_scale"] = max(0.4, _GUARD["trd_scale"] * 0.85)
+                        _bsa_sched.max_sparsity = max(
+                            0.5, _bsa_sched.max_sparsity * 0.9)
+                        print(f"[ROUTE-REMEDY] step={step} rise2={_rise2} "
+                              f"rise10={_rise10} trd_scale={_GUARD['trd_scale']:.3f} "
+                              f"bsa_max={_bsa_sched.max_sparsity:.3f}", flush=True)
+                        _GUARD["route_stage_base"] = _route_now
+                        _hs.clear()
                 if os.environ.get("CLAMP_STAT") == "1":
                     _fh_c = getattr(model, "full_head", None)
                     _sat = getattr(_fh_c, "_last_clamp_sat", None)
@@ -6198,6 +7812,22 @@ def main():
               f"avg={_speed_stats['sum']/_speed_stats['n']:.2f}s/step "
               f"max={_speed_stats['max']:.2f}s/step "
               f"alerts={_speed_stats['alerts']}", flush=True)
+    # FA2 命中率：成功时完全静默，不主动打印就无法判断加速是真是假。
+    try:
+        from attn_backend import fa2_stats as _fa2_stats, attn_timing as _attn_tm
+    except ImportError:
+        try:
+            from .attn_backend import fa2_stats as _fa2_stats, attn_timing as _attn_tm
+        except ImportError:
+            _fa2_stats = _attn_tm = None
+    if _fa2_stats is not None and os.environ.get("PYRAGATE_TRITON_FA2", "0") == "1":
+        _fa2_stats(verbose=True)
+    if _attn_tm is not None and os.environ.get("PYRAGATE_ATTN_TIMING", "0") == "1":
+        _tm = _attn_tm(verbose=True)
+        _wall_ms = (time.time() - t_start) * 1000.0
+        if _wall_ms > 0:
+            print(f"[attn-timing] attention 占墙钟 {100.0*_tm['ms']/_wall_ms:.1f}% "
+                  f"({_tm['ms']/1000:.1f}s / {_wall_ms/1000:.1f}s)", flush=True)
     print(f"[done] step {args.until_step} 完成，总耗时 {time.time()-t_start:.0f}s", flush=True)
     # 2026-12-02 硬规矩修复：每条数据最多两遍，短训（<save_every=50 样本）
     # 中途不落盘，退出若不 save 就会重复发同一批样本。正常退出前强制落盘所有账本。
