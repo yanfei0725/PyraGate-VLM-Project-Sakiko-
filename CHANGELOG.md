@@ -2,6 +2,28 @@
 
 All notable changes to PyraGate-VLM are documented here.
 
+## [3.3] - 2026-12-08
+
+Layer-2 token conditioning, structured-field slots, dead-module removal, and NaN-write guards. **No weights published; visual quality still below target.**
+
+### Added
+- **Layer-2 text conditioning**: UMT5 token sequence feeds block-level cross-attention inside the encoder stem (8 layers, rank-256 Q/O projections, 3072-dim text tokens). Pooled embedding still drives AdaLN unchanged. Default on; `--no-text-cross-attn` rolls back.
+- **Structured field slots**: parsed prompt fields (ENTITY / APPEARANCE / SPATIAL / ACTION / ORIGINAL) become five independent KV slots prepended to the text cross-attention sequence, each with a learned type embedding. Default on; `--no-structured-field-cond` rolls back.
+- **Wan text-token cache pipeline**: `precompute_text_tokens_wan.py` stores only valid tokens (median length 217; old fixed 128 truncated the prompt body), with `--use-prompt-condition` keeping pooled and token conditions text-identical.
+- **Finite-value guards**: checkpoint-write scan and Adafactor second-moment repair, both default on (`SAKIKO_CKPT_FINITE_GUARD` / `SAKIKO_ADAFACTOR_FINITE_GUARD` roll back).
+
+### Changed
+- **Gate floors**: `gate = clamp(base_gate * sigma, floor, 0.2)` for text cross-attention (floor 0.03); `tanh(gate)` floors on the semantic injector (0.05) — prevents scalar gates from starving their branches to zero.
+- **Zero-init guard corrected**: the previous ancestor-prefix match falsely paired a zero gate in one submodule with a zero projection in a sibling; matching is now restricted to the gate's own module path.
+
+### Removed
+- **Four classes of permanently dead modules (~112M params, default off)**: legacy OutputHead triplet (detail head / head mod / auxiliary head, 84.8M), `ref_proj` (9.4M, superseded by reference-align encoder), `sds_unify` s/r projections (11.8M, superseded by dual-stream readout), and `vlm_injector.cross_injectors` (6.3M, superseded by in-layer cross-KV). `--restore-dead-modules` restores construction for old-checkpoint parity.
+- `repa_proj` (1.18M) removed by default in the same line; `--legacy-repa-proj` restores it.
+
+### Verified
+- Four-way build check: default path and `--restore-dead-modules` both construct, forward/backprop, and resume with optimizer momentum preserved; parameter counts 3.608B vs 3.721B.
+- Steady-state training step time ~13.4s on the target ROCm device with fast attention backend (`bsa` + `sdpa_flash`); the ~23s figure seen in one-step probes is cold-start only.
+
 ## [3.2] - 2026-12-08
 
 Semantic-conditioning chain repair and training-stability engineering on top of the v3.0 architecture. **No weights published; visual quality still below target.** See `docs/V3_2_RELEASE_NOTES.md` for the full account.
