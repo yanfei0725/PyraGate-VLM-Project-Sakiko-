@@ -181,7 +181,7 @@ class VLMInjector(nn.Module):
     def __init__(self, dim: int, num_heads: int, n_blocks: int,
                  vlm_dim: int = 4096, stage_ratio: float = 0.5,
                  bridge: Optional[NorthBridge] = None, low_rank: int = 0,
-                 bridge_rank: int = 0):
+                 bridge_rank: int = 0, legacy_dead_modules: bool = False):
         super().__init__()
         self.dim = dim
         self.n_blocks = n_blocks
@@ -201,11 +201,14 @@ class VLMInjector(nn.Module):
         self.global_proj = nn.Sequential(nn.LayerNorm(dim), nn.Linear(dim, dim))
         nn.init.zeros_(self.global_proj[-1].weight)
         nn.init.zeros_(self.global_proj[-1].bias)
-        # per-token 路径：每个高分辨率 block 一个 cross-attn 注入器
+        # 2026-12-08：cross_injectors(6.3M) 已被层内 cross_kv 取代，
+        # 训练/采样当前都走 cross_kv 路径，这组独立注入器恒不执行。
+        # 默认不构造；legacy_dead_modules=True（--restore-dead-modules）恢复。
+        # inject_high/disable_all 已有 len() 保护，空列表安全。
         self.cross_injectors = nn.ModuleList([
             CrossAttnInjector(dim, num_heads, low_rank=self.low_rank)
             for _ in range(n_blocks - self.split_idx)
-        ])
+        ] if bool(legacy_dead_modules) else [])
 
     def global_cond(self, vlm_cond: torch.Tensor) -> torch.Tensor:
         """低分辨率粗语义：per-token 池化 -> [B,dim]，用于加进 AdaLN cond。"""
