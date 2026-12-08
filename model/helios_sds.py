@@ -55,7 +55,7 @@ class LowRankCrossComm(nn.Module):
     """
     def __init__(self, src_dim: int, dst_dim: int, rank: int = 256,
                  gate_init: float = 0.3, slots: int = 8, heads: int = 8,
-                 token_level: bool = True):
+                 token_level: bool = True, bypass_cfg: dict | None = None):
         super().__init__()
         self.rank = int(rank)
         self.n_slots = int(slots)
@@ -67,6 +67,35 @@ class LowRankCrossComm(nn.Module):
         self.gate = nn.Parameter(torch.tensor(float(gate_init)))
         nn.init.xavier_uniform_(self.down.weight)
         nn.init.xavier_uniform_(self.up.weight)
+
+        # ---- #52-C/D：S-Path 残差旁路（opt-in，默认关闭，旧 ckpt 逐 bit 等价）----
+        # 原低路 dst_down -> SDPA -> up 完全保留；旁路是从 dst 原始特征轻量
+        # 直连到 dst 空间的第二条梯度通道，绕开近均匀注意力的 Q 路瓶颈。
+        #   轻量：bottleneck=rank 的两层投影，不复制整套 S 分支；
+        #   独立归一化：bypass_norm 与主 self.norm 分离，避免两路尺度互相污染；
+        #   受限 α：alpha = clamp(alpha0 + (alpha_max-alpha0)*tanh(raw), 0, alpha_max)，
+        #            不可无限放大；raw=0 -> alpha=alpha0（小非零初值，旁路内部
+        #            权重第一步即可拿到梯度，禁止完全零初始化融合系数）。
+        self.bypass_cfg = dict(bypass_cfg) if bypass_cfg else None
+        self.bypass_norm = None
+        self.bypass_down = None
+        self.bypass_up = None
+        self.bypass_alpha_raw = None
+        if self.bypass_cfg and bool(self.bypass_cfg.get("enabled", False)):
+            bn = int(self.bypass_cfg.get("bottleneck", rank))
+            self.bypass_use_norm = bool(self.bypass_cfg.get("use_norm", True))
+            if self.bypass_use_norm:
+                self.bypass_norm = nn.LayerNorm(dst_dim)
+            self.bypass_down = nn.Linear(dst_dim, bn, bias=False)
+            self.bypass_up = nn.Linear(bn, dst_dim, bias=False)
+            # 标准 xavier 尺度：旁路内部梯度与主路同档，避免小增益把首步
+            # 梯度压到 Adafactor eps2 下限以下；初始贡献幅度由受限 α 控制，
+            # 不再靠缩小权重二次压缩。
+            nn.init.xavier_uniform_(self.bypass_down.weight)
+            nn.init.xavier_uniform_(self.bypass_up.weight)
+            self.bypass_alpha0 = float(self.bypass_cfg.get("alpha0", 0.10))
+            self.bypass_alpha_max = float(self.bypass_cfg.get("alpha_max", 0.5))
+            self.bypass_alpha_raw = nn.Parameter(torch.tensor(0.0))
         if self.token_level:
             # dst 侧投影到同一低秩空间；heads 取能整除 rank 的最大值。
             self.dst_down = nn.Linear(dst_dim, rank, bias=False)
@@ -141,7 +170,37 @@ class LowRankCrossComm(nn.Module):
                      .reshape(B, self.n_slots, C_src)
             msg_slots = self.up(self.down(slots))
             msg = msg_slots.mean(dim=1, keepdim=True).expand(-1, Nd, -1)
-        return self.norm(dst + torch.tanh(self.gate) * msg)
+        if self.bypass_up is not None:
+            xb = self.bypass_norm(dst) if self.bypass_norm is not None else dst
+            bp = self.bypass_up(F.gelu(self.bypass_down(xb)))
+            fused = dst + torch.tanh(self.gate) * msg + self._bypass_alpha() * bp
+        else:
+            fused = dst + torch.tanh(self.gate) * msg
+        return self.norm(fused)
+
+    def _bypass_alpha(self) -> torch.Tensor:
+        """受限可训练融合系数：上界 alpha_max，初值 alpha0（小非零）。"""
+        span = self.bypass_alpha_max - self.bypass_alpha0
+        a = self.bypass_alpha0 + span * torch.tanh(self.bypass_alpha_raw)
+        return a.clamp(0.0, self.bypass_alpha_max)
+
+
+class StrandAdaLNZero(nn.Module):
+    """链上 AdaLN-Zero 调制（零初始化残差分支）。
+
+    输入链条件向量 cond [B, cond_dim]，输出 shift/scale [B, dim]。投影末层
+    零初始化 → step0 shift=0、scale=0，归一化等价原 LayerNorm，旧 ckpt 热启动
+    逐值不变。只做 scale/shift；残差门控仍沿用块内既有标量 s_gate/r_gate。
+    """
+    def __init__(self, dim: int, cond_dim: int):
+        super().__init__()
+        self.proj = nn.Linear(cond_dim, 2 * dim)
+        nn.init.zeros_(self.proj.weight)
+        nn.init.zeros_(self.proj.bias)
+
+    def forward(self, cond: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        sh, sc = self.proj(cond).chunk(2, dim=-1)
+        return sh, sc
 
 
 class SDSCoreBlock(nn.Module):
@@ -160,7 +219,9 @@ class SDSCoreBlock(nn.Module):
                  hafb: bool = False, hafb_cond_dim: int = 0,
                  dyt_rendering: bool = False, hgm_ffn: bool = False,
                  hgm_rank_ratio: float = 0.125,
-                 fused_norm: bool = False, fused_norm_scope: str = "rendering"):
+                 fused_norm: bool = False, fused_norm_scope: str = "rendering",
+                 cond_dim: int = 0, bypass_cfg: dict | None = None,
+                 scf_cfg: dict | None = None, layer_idx: int = 0):
         super().__init__()
         self.s_attn, self.r_attn = s_attn, r_attn
         self.s_ffn, self.r_ffn = s_ffn, r_ffn
@@ -191,6 +252,14 @@ class SDSCoreBlock(nn.Module):
         # True：同一轮里 S/R 都用更新前的两链做双向通信（对称）；
         # False：保留旧的顺序更新（S→R 后的 r 立刻喂给 R→S）。
         self.symmetric_comm = bool(symmetric_comm)
+        # 2026-12-06 SDS-X：SCF 稀疏通信织网（默认开启；--no-sdsx 回退旧低秩通信）。
+        # 只有显式 scf_cfg.enabled=False 才保留 comm_s2r/comm_r2s 旧路径。
+        self.scf = None
+        if scf_cfg is not None and bool(scf_cfg.get("enabled", True)):
+            from sdsx import SDSXConfig, SparseCommunicationFabric
+            _cfg = SDSXConfig.from_dict(scf_cfg)
+            self.scf = SparseCommunicationFabric(
+                s_dim, r_dim, _cfg, layer_idx=int(layer_idx))
         # 2026-12-02 HAFB-HG：Rendering 链后段局部空间增强。
         # out_proj 零初始化 -> step0 严格恒等，旧 ckpt 可热启动。
         # 不替换 HGConvGLU（其 gate_spatial 已训，替换会改形状破坏热启动），
@@ -205,7 +274,7 @@ class SDSCoreBlock(nn.Module):
         if hgm_ffn and HGMFFN is not None:
             self.r_hgm = HGMFFN(r_dim, rank_ratio=hgm_rank_ratio,
                                 spatial=True, residual=True)
-        if self.coupled:
+        if self.coupled and self.scf is None:
             # heads 取 <=cap 且能整除 src_dim 的最大值。
             # 真实 4B：S=1536->8、R=2304->12（与原硬编码完全一致，默认零影响）；
             # tiny/链宽消融：自动下调避免 "heads 不整除 src_dim" 断言。
@@ -216,12 +285,19 @@ class SDSCoreBlock(nn.Module):
                 return max(1, h)
             self.comm_s2r = LowRankCrossComm(s_dim, r_dim, comm_rank, gate_init,
                                              heads=_fit_heads(s_dim, 8),
-                                             token_level=token_level)
+                                             token_level=token_level,
+                                             bypass_cfg=bypass_cfg)
             self.comm_r2s = LowRankCrossComm(r_dim, s_dim, comm_rank, gate_init,
                                              heads=_fit_heads(r_dim, 12),
-                                             token_level=token_level)
+                                             token_level=token_level,
+                                             bypass_cfg=bypass_cfg)
         self.num_heads = int(num_heads)
         self.s_dim, self.r_dim = int(s_dim), int(r_dim)
+        # AHT per-strand AdaLN：cond_dim>0 时才建参数；None 时前向回退纯 LayerNorm。
+        self.s_adaln = self.r_adaln = None
+        if int(cond_dim) > 0:
+            self.s_adaln = StrandAdaLNZero(self.s_dim, int(cond_dim))
+            self.r_adaln = StrandAdaLNZero(self.r_dim, int(cond_dim))
 
     @staticmethod
     def _control_at(value, index, width, batch, device, dtype):
@@ -242,7 +318,12 @@ class SDSCoreBlock(nn.Module):
         return v.to(device=device, dtype=dtype).unsqueeze(1)
 
     def forward(self, s, r, s_grid, r_grid, sigma=None,
-                ffn_modulation=None, tier_mod=None, hafb_aux_cond=None):
+                ffn_modulation=None, tier_mod=None, hafb_aux_cond=None,
+                sigma_s=None, sigma_r=None,
+                cond_s=None, cond_r=None, control_plan=None):
+        # AHT：各链独立时钟；None 时回退共享 sigma（基线逐 bit 等价）。
+        sig_s = sigma_s if sigma_s is not None else sigma
+        sig_r = sigma_r if sigma_r is not None else sigma
         # PAU 的逐块/逐层控制投影到两条窄链宽度；零初始化时严格恒等。
         sm = self._control_at(ffn_modulation, 0, self.s_dim,
                               s.shape[0], s.device, s.dtype)
@@ -256,9 +337,20 @@ class SDSCoreBlock(nn.Module):
             sm = st if sm is None else sm + st
         if rt is not None:
             rm = rt if rm is None else rm + rt
-        # 链内自更新
-        s_attn = self.s_attn(self.s_norm1(s), grid=s_grid, sigma=sigma)
-        r_attn = self.r_attn(self.r_norm1(r), grid=r_grid, sigma=sigma)
+        # 链内自更新（AHT per-strand AdaLN：cond 给定时叠加零初始化 shift/scale；
+        # 否则纯 LayerNorm，与基线逐值等价）。
+        if self.s_adaln is not None and cond_s is not None:
+            _sh, _sc = self.s_adaln(cond_s)
+            _hs = self.s_norm1(s) * (1.0 + _sc.unsqueeze(1)) + _sh.unsqueeze(1)
+        else:
+            _hs = self.s_norm1(s)
+        if self.r_adaln is not None and cond_r is not None:
+            _sh, _sc = self.r_adaln(cond_r)
+            _hr = self.r_norm1(r) * (1.0 + _sc.unsqueeze(1)) + _sh.unsqueeze(1)
+        else:
+            _hr = self.r_norm1(r)
+        s_attn = self.s_attn(_hs, grid=s_grid, sigma=sig_s)
+        r_attn = self.r_attn(_hr, grid=r_grid, sigma=sig_r)
         s = s + torch.tanh(self.s_gate) * s_attn
         r = r + torch.tanh(self.r_gate) * r_attn
         if bool(getattr(self.s_ffn, "needs_grid", False)):
@@ -278,13 +370,16 @@ class SDSCoreBlock(nn.Module):
         # HAFB-HG：Rendering 链后段局部空间增强（零初始化 -> 严格恒等）。
         # 放在跨链通信之前，使增强后的细节能作为 _r0 参与 S<->R 通信。
         if self.r_hafb is not None:
-            r = self.r_hafb(r, sigma=sigma,
+            r = self.r_hafb(r, sigma=sig_r,
                             aux_cond=hafb_aux_cond, grid=r_grid)
         # HOM-3 Engine A：HGM-FFN 增量（零初始化 -> 恒等；默认未挂载）
         if self.r_hgm is not None:
             r = r + self.r_hgm(r, grid=r_grid)
-        # 低秩双向通信（token-level 带网格位置先验）
-        if self.coupled:
+        # 跨链通信：SCF 优先（默认）；只有显式关闭才走旧低秩双向通信。
+        if self.coupled and self.scf is not None:
+            s, r = self.scf(s, r, s_grid, r_grid, sigma=sig_s,
+                            control_plan=control_plan)
+        elif self.coupled:
             if self.symmetric_comm:
                 # 2026-12-01 1.3 修复：同一轮用更新前的 s/r 做对称双向通信，
                 # 避免 S→R 的结果立刻影响 R→S 的顺序偏置。
@@ -323,26 +418,70 @@ class SDSMerge(nn.Module):
 class SDSUnify(nn.Module):
     """Dual Core -> Tail：s coarse 上采样到 fine，与 r 融合回统一 dim=D。"""
     def __init__(self, s_dim: int, r_dim: int, dim: int, comm_rank: int = 256,
-                 gate_init: float = 0.3, token_level: bool = True):
+                 gate_init: float = 0.3, token_level: bool = True,
+                 gate_floor: float = 0.05, dual_cfg: dict | None = None,
+                 legacy_dead_modules: bool = False):
         super().__init__()
         self.token_level = bool(token_level)
-        self.s_proj = nn.Linear(s_dim, dim, bias=False)
-        self.r_proj = nn.Linear(r_dim, dim, bias=False)
+        # 2026-12-06 SDS-X：双流独立预测出口（默认开启；--no-sdsx 回退旧融合）。
+        self.dual = None
+        if dual_cfg is not None and bool(dual_cfg.get("enabled", True)):
+            from sdsx.dual_prediction import DualStreamReadout
+            self.dual = DualStreamReadout(
+                s_dim, r_dim, dim,
+                joint_rank=int(dual_cfg.get("joint_rank", 128)))
+        # 2026-12-08：dual stream 启用时 s/r_proj(11.8M) 已被取代，
+        # forward 的 dual 分支提前 return，这组旧融合投影恒不执行。
+        # 默认不构造；--restore-dead-modules 或 dual 关闭（--no-sdsx 回滚）
+        # 时保留构造，保证旧路径逐位可复现。
+        _need_legacy_proj = bool(legacy_dead_modules) or self.dual is None
+        self.s_proj = (nn.Linear(s_dim, dim, bias=False)
+                       if _need_legacy_proj else None)
+        self.r_proj = (nn.Linear(r_dim, dim, bias=False)
+                       if _need_legacy_proj else None)
         # 全局汇聚的低秩残差（结构证据以 slot 摘要注入统一流）
         self.s_comm_down = nn.Linear(s_dim, comm_rank, bias=False)
         self.s_comm_up = nn.Linear(comm_rank, dim, bias=False)
         self.norm = nn.LayerNorm(dim)
+        # 2026-12-05 拆分：上采样 S 残差与低秩摘要 S 分支各用独立门，关掉一个
+        # 不再连带切断另一个。旧 ckpt 的单个 `gate` 键落到上采样门 `gate`。
         self.gate = nn.Parameter(torch.tensor(float(gate_init)))
-        # 2026-12-01 1.3 修复：结构注入原本有两个来源（s_proj 上采样残差 +
-        # s_comm 低秩摘要），却共用同一个 gate，关掉等于两个一起关，无法做
-        # 「只留上采样 / 只留摘要」的消融。
+        self.gate_comm = nn.Parameter(torch.tensor(float(gate_init)))
+        # 死门下限：系数 = floor + (1-floor)·tanh(gate)。门被优化到 0 附近时
+        # S 分支仍保留 floor 量级通路，梯度不会被标量门整路截断（同 SPB/NASR
+        # 死门修复思路）；floor 给 0.05，避免把休眠分支强行开太宽。
+        self.gate_floor = float(gate_floor)
         # comm_scale 初始为 1.0：旧 ckpt 缺这个键时乘 1 在 IEEE 下是恒等，
         # 所以 step-0 输出与修复前逐 bit 一致；把它置 0 即可只关摘要分支。
         self.comm_scale = nn.Parameter(torch.ones(1))
-        nn.init.xavier_uniform_(self.s_proj.weight)
-        nn.init.xavier_uniform_(self.r_proj.weight)
+        if self.s_proj is not None:
+            nn.init.xavier_uniform_(self.s_proj.weight)
+            nn.init.xavier_uniform_(self.r_proj.weight)
+
+    def _s_coef(self, gate: torch.Tensor) -> torch.Tensor:
+        # 负 tanh 兜底：S 分支不接受负贡献，激活钳到非负，系数硬下限 = gate_floor。
+        # 未钳位的原始系数走 _coef_raw 单独缓存，供门稳定项在负区仍取得到门梯度。
+        t = torch.tanh(gate).clamp(min=0.0)
+        return self.gate_floor + (1.0 - self.gate_floor) * t
+
+    @staticmethod
+    def _coef_raw(gate: torch.Tensor, floor: float) -> torch.Tensor:
+        """未钳位系数（仅损失/监控取梯度用，不进前向融合）。"""
+        return floor + (1.0 - floor) * torch.tanh(gate)
 
     def forward(self, s, r, grid, s_grid):
+        # 双流独立预测：S / R / Joint 三路出口，缓存字段与旧 SDSUnify 对齐，
+        # 保证 s_branch_viability() 与现有 loss 代码无需改动。
+        if self.dual is not None:
+            fused, _parts = self.dual(s, r, grid, s_grid)
+            self._last_R_u = self.dual._last_R_u
+            self._last_S_u = self.dual._last_S_u
+            self._last_S_g = self.dual._last_S_g
+            self._last_g_comm = self.dual._last_g_comm
+            self._last_coef_up = self.dual._last_coef_up
+            self._last_coef_up_raw = self.dual._last_coef_up_raw
+            self._last_coef_comm = self.dual._last_coef_comm
+            return fused
         B, Nr, _ = r.shape
         Tf, Hf, Wf = int(grid[0]), int(grid[1]), int(grid[2])
         Hc, Wc = int(s_grid[0]), int(s_grid[1])
@@ -354,10 +493,15 @@ class SDSUnify(nn.Module):
         sc = s.view(B, Tf, Hc, Wc, -1).permute(0, 4, 1, 2, 3).reshape(B * Tf, -1, Hc, Wc)
         sc = F.interpolate(sc, size=(Hf, Wf), mode="bilinear", align_corners=False)
         sc = sc.view(B, Tf, -1, Hf, Wf).permute(0, 2, 1, 3, 4).reshape(B, Nr, -1)
-        # 链内投影 + 结构全局摘要残差
-        fused = self.r_proj(r) + torch.tanh(self.gate) * self.s_proj(sc)
+        # 链内投影 + 结构全局摘要残差；S 两个来源各走独立门 + 死门下限。
+        R_u = self.r_proj(r)
+        S_u = self.s_proj(sc)
+        _s_coef = self._s_coef(self.gate)
+        _coef_up_raw = self._coef_raw(self.gate, self.gate_floor)
+        S_g = _s_coef * S_u
+        fused = R_u + S_g
         # 摘要分支用独立缩放（comm_scale=0 只关摘要，不动上采样残差）。
-        _g_comm = torch.tanh(self.gate) * self.comm_scale.to(fused.dtype)
+        _g_comm = self._s_coef(self.gate_comm) * self.comm_scale.to(fused.dtype)
         if self.token_level:
             # N3：用已上采样到 fine 的 sc 作 token 级结构残差（每个 token 各自取证据），
             # 不再把 Ns 个 token 压成 1 个全局向量；无新参数。
@@ -365,7 +509,73 @@ class SDSUnify(nn.Module):
             fused = fused + _g_comm * g
         else:
             g = self.s_comm_up(self.s_comm_down(s.mean(dim=1)))  # [B,dim]
-            # 2026-12-01 P2 修复：与 token_level=True 分支一致，gate=0 时结构摘要
+            # 2026-12-01 P2 修复：token_level=True 分支一致，gate=0 时结构摘要
             # 必须零注入；原实现漏乘 tanh(gate)，零门控下仍会强行注入摘要。
             fused = fused + _g_comm * g.unsqueeze(1)
+        # 缓存分支中间量供 S 分支存活损失使用：S 侧保留计算图（不 detach），
+        # R_u 仅作参考基准，在损失函数内部再 detach，避免辅助 loss 主动压低 R。
+        self._last_R_u = R_u
+        self._last_S_u = S_u
+        self._last_S_g = S_g
+        self._last_g_comm = g
+        self._last_coef_up = _s_coef
+        self._last_coef_up_raw = _coef_up_raw
+        self._last_coef_comm = _g_comm
         return self.norm(fused)
+
+
+def s_branch_viability(uni, rho_min: float, rho_max: float, g_target: float,
+                       eps: float = 1e-6):
+    """S 分支存活损失（2026-12-05）。
+
+    返回 ``(l_viab, l_gate, stats)``；前向未缓存时返回 ``(None, None, {})``。
+
+    - ``rho_s = RMS(S_g) / (RMS(stopgrad R_u) + eps)``，逐样本、逐空间维 RMS。
+    - ``l_viab = relu(log(rho_min/rho))² + relu(log(rho/rho_max))²``，软上下界，
+      不要求 S/R 相等；样本级罚分取中位数稳健聚合。
+    - ``l_gate = relu(g_target - coef_raw)²``：只阻止上采样门重回近零，不锁定初值；
+      系数取未钳位原始值，门为负时稳定项仍回传梯度把门推回区间。
+    - S 分支张量保留梯度；R_u 在这里 detach，辅助 loss 不会为降损失压低 R。
+
+    方案 2（2026-12-05）：**存活项梯度只作用于 S 投影，不回传上采样门标量**。
+    算 rho 时把门系数 detach：lv 仍按当前门后贡献度量，但对 `gate` 无梯度，
+    只经 `S_u` 流向 `s_proj`；门的开合交给 `gate_floor` 结构通路 + `l_gate`
+    稳定项单独管，避免贡献比损失在单元素门上压过主损失方向。
+    """
+    Sg = getattr(uni, "_last_S_g", None)
+    Ru = getattr(uni, "_last_R_u", None)
+    Su = getattr(uni, "_last_S_u", None)
+    if Sg is None or Ru is None:
+        return None, None, {}
+
+    def _rms(x: torch.Tensor) -> torch.Tensor:
+        return x.float().pow(2).mean(dim=(1, 2)).clamp_min(eps).sqrt()
+
+    coef_up = uni._last_coef_up
+    # 未钳位原始系数：门稳定项在门为负时仍能回传梯度把门推回区间；
+    # rho/存活项仍用前向兜底下限后的 coef_up。
+    coef_raw = getattr(uni, "_last_coef_up_raw", coef_up)
+    ru = _rms(Ru.detach())
+    # 系数 detach：存活项不推动门标量；S_u 保留对 s_proj 的梯度。
+    S_g_v = coef_up.detach() * Su
+    rho = _rms(S_g_v) / (ru + eps)
+    tmin = torch.as_tensor(rho_min, device=rho.device, dtype=rho.dtype)
+    tmax = torch.as_tensor(rho_max, device=rho.device, dtype=rho.dtype)
+    lo = torch.relu(torch.log(tmin / rho)).pow(2)
+    hi = torch.relu(torch.log(rho / tmax)).pow(2)
+    l_viab = (lo + hi).median()
+
+    tgt = torch.as_tensor(g_target, device=coef_up.device, dtype=coef_up.dtype)
+    l_gate = torch.relu(tgt - coef_raw).pow(2)
+
+    stats = {
+        "rho": float(rho.median().detach()),
+        "rho_mean": float(rho.mean().detach()),
+        "lo": float(lo.median().detach()),
+        "hi": float(hi.median().detach()),
+        "coef_up": float(coef_up.detach()),
+        "coef_raw": float(coef_raw.detach()),
+        "coef_comm": float(getattr(uni, "_last_coef_comm", coef_up).detach()),
+        "as_ar": float((_rms(Su) / (ru + eps)).median().detach()),
+    }
+    return l_viab, l_gate, stats
