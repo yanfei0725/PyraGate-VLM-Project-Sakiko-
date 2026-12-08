@@ -107,13 +107,25 @@ def build_model(kind: str, args) -> UViT3D:
     # 2026-12-01 enable-all：补上 CLI→cfg 透传，否则工厂里构造了也没入口打开。
     cfg.band_cond_enabled = bool(getattr(args, "band_cond", False))
     cfg.helios_struct_mem = bool(getattr(args, "helios_struct_mem", False))
+    # 2026-12-08：repa_proj 死权重默认不构造；--legacy-repa-proj 恢复。
+    cfg.legacy_repa_proj = bool(getattr(args, "legacy_repa_proj", False))
+    # 2026-12-08：四类确认永久死的旧模块默认不构造（约 112M）；
+    # --restore-dead-modules 恢复（旧 ckpt 严格对照 / 回滚路径）。
+    cfg.legacy_dead_modules = bool(getattr(args, "restore_dead_modules", False))
+    print(f"[dead-modules] legacy_dead_modules={cfg.legacy_dead_modules} "
+          f"({'RESTORE 旧模块 112M' if cfg.legacy_dead_modules else 'REMOVED 默认省 112M'}；"
+          "回滚: --restore-dead-modules)", flush=True)
     cfg.helios_ebm_gate = bool(getattr(args, "helios_ebm_gate", False))
     # 2026-12-03 v3.1 全模块：CLI 显式开关 → UViT3DConfig。默认 False/legacy，
     # 与冻结 ckpt 构图一致；只有显式传 --plan-cond / --nasr / --spb 等才改图。
     cfg.plan_cond_enabled = bool(getattr(args, "plan_cond", False))
-    cfg.nasr_enabled = bool(getattr(args, "nasr", False))
-    cfg.spb_enabled = bool(getattr(args, "spb", False))
-    cfg.sds_hwm_direct = bool(getattr(args, "sds_hwm_direct", False))
+    cfg.nasr_enabled = bool(getattr(args, "nasr", 1))
+    cfg.spb_enabled = bool(getattr(args, "spb", 1))
+    cfg.sds_hwm_direct = bool(getattr(args, "sds_hwm_direct", True))
+    cfg.ast_scene_inject = bool(getattr(args, "ast_scene_inject", True))
+    cfg.ast_scene_feat_dim = int(getattr(args, "ast_scene_feat_dim", 10) or 10)
+    cfg.ast_scene_max_slots = int(getattr(args, "ast_scene_max_slots", 16) or 16)
+    cfg.ast_scene_hidden = int(getattr(args, "ast_scene_hidden", 128) or 128)
     cfg.sr_shared_proj_enabled = bool(getattr(args, "sr_shared_proj", False))
     cfg.sr_cond_mode = str(getattr(args, "sr_cond_mode", "legacy") or "legacy")
     # split 模式必须让 S/R 链条件不同，否则 SRConditionConfig.__post_init__ 会拒绝。
@@ -130,10 +142,63 @@ def build_model(kind: str, args) -> UViT3D:
     cfg.spb_sem = int(getattr(args, "spb_sem", 256) or 256)
     cfg.spb_slots = int(getattr(args, "spb_slots", 16) or 16)
     cfg.spb_align_weight = float(getattr(args, "spb_align_weight", 0.05) or 0.05)
+    cfg.spb_gate_init = float(getattr(args, "spb_gate_init", 0.15) if getattr(args, "spb_gate_init", 0.15) is not None else 0.15)
+    # #52-C/D S-Path 残差旁路（默认关；独立实验 ckpt 开启，不污染基线）。
+    cfg.sds_bypass_enabled = bool(getattr(args, "sds_bypass", False))
+    cfg.sds_bypass_alpha0 = float(getattr(args, "sds_bypass_alpha0", 0.10) or 0.10)
+    cfg.sds_bypass_alpha_max = float(getattr(args, "sds_bypass_alpha_max", 0.5) or 0.5)
+    cfg.sds_bypass_bottleneck = int(getattr(args, "sds_bypass_bottleneck", 0) or 0)
+    cfg.sds_bypass_use_norm = bool(getattr(args, "sds_bypass_use_norm", True))
+    # 2026-12-06 SDS-X / USCC（默认开启；--no-sdsx / --no-uscc 显式回滚）。
+    # 注意：这些字段必须真正被 sakiko 读取；只加 argparse 不映射 = 死参数。
+    cfg.sdsx_enabled = bool(getattr(args, "sdsx", True))
+    cfg.uscc_enabled = bool(getattr(args, "uscc", True))
+    cfg.uscc_trainable = bool(getattr(args, "uscc_trainable", False))
+    cfg.sdsx_packet_slots = int(getattr(args, "sdsx_packet_slots", 8) or 8)
+    cfg.sdsx_packet_rank = int(getattr(args, "sdsx_packet_rank", 256) or 256)
+    cfg.sdsx_event_threshold = float(getattr(args, "sdsx_event_threshold", 0.35))
+    cfg.sdsx_min_budget = float(getattr(args, "sdsx_min_budget", 0.15))
+    cfg.sdsx_max_budget = float(getattr(args, "sdsx_max_budget", 0.60))
+    cfg.sdsx_dual_prediction = bool(getattr(args, "sdsx_dual_prediction", True))
+    # 2026-12-07 UMT5-XXL Enhanced：默认开，CLI 缺失也按开启处理；
+    # --no-semantic-token 显式回滚 pooled-only。维度必须在建模型前落 cfg。
+    cfg.semantic_token_enabled = bool(getattr(args, "semantic_token", True))
+    cfg.semantic_token_dim = int(getattr(args, "semantic_token_dim", 512) or 512)
+    cfg.semantic_token_rank = int(getattr(args, "semantic_token_rank", 256) or 256)
+    cfg.semantic_token_count = int(getattr(args, "semantic_token_count", 64) or 64)
+    cfg.semantic_token_layers = int(getattr(args, "semantic_token_layers", 2) or 2)
+    cfg.semantic_token_heads = int(getattr(args, "semantic_token_heads", 8) or 8)
+    # 2026-12-08 梯度死锁修复：CLI 缺失也按"唤醒"处理（默认开，杜绝静默关闭）。
+    # 旧硬编码 0.0 让 out_proj/pool_proj 零初始化 + gate=0 互相锁死梯度，
+    # 语义 token 链训练 2202 步输出恒为 0（实测 ckpt 全是零张量）。
+    cfg.semantic_token_wakeup = bool(getattr(args, "semantic_token_wakeup", True))
+    cfg.semantic_token_gate_init = (
+        float(getattr(args, "semantic_token_gate_init", 0.1))
+        if cfg.semantic_token_wakeup else 0.0)
+    # 2026-12-08 门控最低限制保护：tanh(gate) 非零下限，防被压回 0 死锁。
+    # 0 = 回滚旧行为（允许完全关闭）。
+    cfg.semantic_token_gate_floor = float(
+        getattr(args, "semantic_token_gate_floor", 0.05) or 0.0)
+    print(f"[semantic-token] startup enabled={cfg.semantic_token_enabled} "
+          f"dim={cfg.semantic_token_dim} rank={cfg.semantic_token_rank} "
+          f"tokens={cfg.semantic_token_count} "
+          f"wakeup={cfg.semantic_token_wakeup} "
+          f"gate_init={cfg.semantic_token_gate_init} "
+          f"gate_floor={cfg.semantic_token_gate_floor}", flush=True)
+    # 2026-12-08 零初始化死锁运行期哨兵（用户亲订防复发）。
+    # 遍历模型里所有 Module，检测"输出投影权重全零 + gate 全零"且未被
+    # 白名单豁免的死锁模式；发现即 FATAL，杜绝"建了模块但梯度全断训练几千步"。
+    cfg.zero_init_guard = bool(getattr(args, "zero_init_guard", True))
+
+    cfg.sdsx_pull_enabled = bool(getattr(args, "pull", False))
+    # AHT-SDS-X 异步异构时钟（L1 脚手架，默认关；开启后不改 I/O 与流匹配目标）。
+    cfg.aht_enabled = bool(getattr(args, "aht", False))
+    cfg.aht_delta = float(getattr(args, "aht_delta", 0.30) or 0.30)
+    cfg.aht_clocks = str(getattr(args, "aht_clocks", "four") or "four")
     # 2026-12-02 SRF / MSP（默认开；--srf 0 / --msp 0 用于 A 组消融）
     cfg.srf_enabled = bool(int(getattr(args, "srf", 1)))
     cfg.msp_enabled = bool(int(getattr(args, "msp", 1)))
-    cfg.gspx_enabled = bool(int(getattr(args, "gspx", 0)))
+    cfg.gspx_enabled = bool(int(getattr(args, "gspx", 1)))
     cfg.gspx_sem = int(getattr(args, "gspx_sem", 256))
     cfg.gspx_rank = int(getattr(args, "gspx_rank", 64))
     cfg.gspx_aux_weight = float(getattr(args, "gspx_aux_weight", 0.02))
@@ -227,7 +292,9 @@ def build_model(kind: str, args) -> UViT3D:
         cfg.text_cross_attn = bool(_tc)
     if hasattr(args, "text_cross_rank"):
         cfg.text_cross_rank = int(args.text_cross_rank)
-    if hasattr(args, "text_cross_base_gate"):
+    # 2026-12-08：CLI 三态化后 default=None 表示「按工厂默认」，
+    # 不能无条件 float(None)（会 TypeError 直接崩在 GPU build）。
+    if getattr(args, "text_cross_base_gate", None) is not None:
         cfg.text_cross_base_gate = float(args.text_cross_base_gate)
     if hasattr(args, "text_cross_text_dim"):
         cfg.text_cross_text_dim = int(args.text_cross_text_dim)
@@ -241,6 +308,29 @@ def build_model(kind: str, args) -> UViT3D:
         cfg.text_cross_init_wan = str(args.text_cross_init_wan)
     if hasattr(args, "text_cross_decoder_layers"):
         cfg.text_cross_decoder_layers = int(args.text_cross_decoder_layers)
+    # 2026-12-08 L2：encoder 段 text-cross 参数透传（此前只透传 decoder，
+    # 导致 4b5sds 的 stem 段文本交叉注意力无法通过 CLI 控制）。
+    for _n in ("text_cross_encoder_layers", "text_cross_encoder_start",
+               "text_cross_encoder_rank"):
+        _v = getattr(args, _n, None)
+        if _v is not None and hasattr(cfg, _n):
+            setattr(cfg, _n, int(_v))
+    for _n in ("text_cross_gate_floor",):
+        _v = getattr(args, _n, None)
+        if _v is not None and hasattr(cfg, _n):
+            setattr(cfg, _n, float(_v))
+    for _n in ("text_cross_zero_init_o",):
+        _v = getattr(args, _n, None)
+        if _v is not None and hasattr(cfg, _n):
+            setattr(cfg, _n, bool(_v))
+    # 2026-12-08 结构化字段槽：把解析出的字段作为独立条件槽（默认开）。
+    _sfc = getattr(args, "structured_field_cond", None)
+    if _sfc is not None and hasattr(cfg, "structured_field_cond"):
+        cfg.structured_field_cond = bool(_sfc)
+    for _n in ("structured_field_count", "structured_field_dim"):
+        _v = getattr(args, _n, None)
+        if _v is not None and hasattr(cfg, _n):
+            setattr(cfg, _n, int(_v))
     if hasattr(args, "adaln_text_layers"):
         _atl = args.adaln_text_layers
         if isinstance(_atl, str):
@@ -258,9 +348,13 @@ def build_model(kind: str, args) -> UViT3D:
     # HELIOS-X SDS：bottleneck 被双链替代（深度 0），所有依赖它的 v3 开关必须
     # 强制关闭，防止 CLI/dummy 从旧 ckpt config 带来非 0 值触发构造期校验。
     if getattr(cfg, "sds_enabled", False):
-        cfg.text_cross_attn = False
+        # 2026-12-08 L2：text_cross 不再强制关闭。SDS 无 bottleneck，
+        # token 序列的交叉注意力改挂 enc_blocks（stem），由
+        # text_cross_encoder_layers 控制；bottleneck 专属的 decoder 段仍强制 0。
+        # 回滚：--no-text-cross-attn 显式关闭。
+        if not bool(getattr(cfg, "text_cross_attn", False)):
+            cfg.text_cross_encoder_layers = 0
         cfg.text_cross_decoder_layers = 0
-        cfg.text_cross_encoder_layers = 0
         cfg.adaln_text_all = False
         cfg.adaln_text_layers = ()
         cfg.context_tokens = False
@@ -349,6 +443,77 @@ def _load_external_text_emb(path, device, dtype, cond_dim):
     return vec.to(device=device, dtype=dtype).unsqueeze(0)
 
 
+@functools.lru_cache(maxsize=8192)
+def _load_external_semantic_tokens(path, device, dtype, token_count, token_dim):
+    """UMT5-XXL Enhanced 语义 token；缺失必须硬失败，不静默回 pooled-only。"""
+    p = str(path)
+    if not os.path.isfile(p):
+        raise FileNotFoundError(f"semantic_tokens cache missing: {p}")
+    obj = torch.load(p, map_location="cpu", weights_only=False)
+    tok = obj.get("semantic_tokens") if isinstance(obj, dict) else None
+    if not torch.is_tensor(tok):
+        raise ValueError(
+            f"{p} 缺 semantic_tokens；请先用 tools/encode_text_embeddings.py "
+            "--semantic-token 重建文本池，或显式 --no-semantic-token 回滚")
+    tok = tok.float()
+    if tok.ndim == 2:
+        tok = tok.unsqueeze(0)
+    if tuple(tok.shape[-2:]) != (int(token_count), int(token_dim)):
+        raise ValueError(f"semantic_tokens shape {tuple(tok.shape)} != "
+                         f"[*,{token_count},{token_dim}] in {p}")
+    if not torch.isfinite(tok).all():
+        raise ValueError(f"semantic_tokens non-finite in {p}")
+    return tok.to(device=device, dtype=dtype)
+
+
+def _load_external_semantic_token_mask(path, token_count):
+    """读取语义 token 的有效 mask；缓存缺字段时返回 None（由调用方决定告警）。
+
+    2026-12-07：Refiner 的 key_padding_mask、交叉注意力屏蔽与 pooled
+    mask-aware mean 都依赖它。早期缓存没这个字段，用
+    tools/backfill_token_mask.py 回填（只跑 tokenizer，不重跑 UMT5）。
+    缺 mask 不等于缺 token：返回 None 时模型退化为旧的全 token 口径，
+    不会静默丢掉语义 token 本身。
+    """
+    p = str(path)
+    if not os.path.isfile(p):
+        return None
+    try:
+        obj = torch.load(p, map_location="cpu", weights_only=False)
+    except Exception:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    m = obj.get("token_mask")
+    if not torch.is_tensor(m):
+        return None
+    m = m.reshape(-1).to(torch.bool)
+    if int(m.numel()) != int(token_count):
+        return None
+    return m
+
+
+def _load_external_prompt(path) -> str | None:
+    """读取文本缓存里的原始 caption；缺文件/缺字段/异常一律返回 None。
+
+    与 ``_load_external_text_emb`` 不同：prompt 只是 USCC AST 的可选来源，
+    缺失应回退中性计划，而不是把训练进程带崩。
+    """
+    p = str(path)
+    if not os.path.isfile(p):
+        return None
+    try:
+        obj = torch.load(p, map_location="cpu", weights_only=False)
+    except Exception:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    v = obj.get("prompt")
+    if isinstance(v, str) and v.strip():
+        return v
+    return None
+
+
 def load_text_tokens(text_dir, name, device, dtype, token_dim=3072):
     """Load 128-token UMT5 cache for v3 bottleneck cross-attn.
 
@@ -376,6 +541,39 @@ def load_text_tokens(text_dir, name, device, dtype, token_dim=3072):
         raise ValueError(f"text token cache {p}: empty attention mask")
     if not torch.isfinite(tok).all():
         raise ValueError(f"text token cache {p}: non-finite tokens")
+    return (tok.to(device=device, dtype=dtype).unsqueeze(0),
+            mask.to(device=device).unsqueeze(0))
+
+
+def load_structured_fields(field_dir, name, device, dtype,
+                           n_fields=5, field_dim=3072):
+    """加载结构化字段槽（tools/build_structured_field_tokens.py 产出）。
+
+    返回 (field_tokens [1,n,field_dim], field_mask [1,n] bool)。
+    缺文件/形状不符必须硬失败：静默回退会让"字段真正参与控制"变成空话，
+    而训练日志里看不出任何痕迹。
+    """
+    p = os.path.join(str(field_dir), os.path.basename(str(name)))
+    if not os.path.isfile(p):
+        raise FileNotFoundError(f"structured field cache missing: {p}")
+    obj = torch.load(p, map_location="cpu", weights_only=False)
+    if not isinstance(obj, dict) or "field_tokens" not in obj:
+        raise TypeError(f"field cache {p}: missing field_tokens")
+    tok = obj["field_tokens"]
+    mask = obj.get("field_mask")
+    if not torch.is_tensor(tok) or tok.ndim != 2:
+        raise TypeError(f"field cache {p}: field_tokens must be 2D")
+    if int(tok.shape[0]) != int(n_fields):
+        raise ValueError(f"field cache {p}: n_fields {tok.shape[0]} != {n_fields}")
+    if int(tok.shape[1]) != int(field_dim):
+        raise ValueError(f"field cache {p}: dim {tok.shape[1]} != {field_dim}")
+    if mask is None:
+        mask = torch.ones(tok.shape[0], dtype=torch.bool)
+    mask = mask.to(dtype=torch.bool).reshape(-1)
+    if int(mask.numel()) != int(tok.shape[0]):
+        raise ValueError(f"field cache {p}: mask {mask.numel()} != {tok.shape[0]}")
+    if not torch.isfinite(tok).all():
+        raise ValueError(f"field cache {p}: non-finite field tokens")
     return (tok.to(device=device, dtype=dtype).unsqueeze(0),
             mask.to(device=device).unsqueeze(0))
 
