@@ -188,6 +188,18 @@ class _QOLinear(nn.Module):
             return (self.proj.up.weight @ self.proj.down.weight).detach()
         return self.proj.weight.detach()
 
+    @torch.no_grad()
+    def zero_out(self) -> None:
+        """把出口置零（低秩时零 up 因子，等价零投影）。用于 step0 严格恒等接入。"""
+        if isinstance(self.proj, LowRankLinear):
+            nn.init.zeros_(self.proj.up.weight)
+            if self.proj.up.bias is not None:
+                nn.init.zeros_(self.proj.up.bias)
+        else:
+            nn.init.zeros_(self.proj.weight)
+            if self.proj.bias is not None:
+                nn.init.zeros_(self.proj.bias)
+
 
 # ---------------------------------------------------------------------------
 # Official Wan text projection (4096 UMT5 -> 3072 transformer width)
@@ -237,6 +249,8 @@ class TextCrossAttention(nn.Module):
         text_scale_alpha: float = 0.0,
         eps: float = 1e-5,
         freeze_kv: bool = True,
+        gate_floor: float = 0.0,
+        zero_init_o: bool = False,
     ):
         super().__init__()
         assert dim % num_heads == 0
@@ -247,6 +261,11 @@ class TextCrossAttention(nn.Module):
         self.rank = int(rank)
         self.freeze_kv = bool(freeze_kv)
         self.text_scale_alpha = float(text_scale_alpha)
+        # 2026-12-08 门控最低限制保护：σ 斜坡在低噪声端会把门压到 0，
+        # 模块在该区间完全不参与前向 → 长期被饿死（实测 semantic injector
+        # gate≈0.09 仍在衰减）。给一个非零下限，保证任何 σ 下都有最小注入。
+        self.gate_floor = float(gate_floor)
+        self.zero_init_o = bool(zero_init_o)
 
         self.q = _QOLinear(dim, rank=self.rank, bias=True)
         self.k = nn.Linear(text_dim, dim, bias=True)
@@ -257,6 +276,10 @@ class TextCrossAttention(nn.Module):
         self.norm_k = nn.RMSNorm(dim, eps=eps, elementwise_affine=True)
 
         self.base_gate = nn.Parameter(torch.tensor(float(base_gate)))
+        if self.zero_init_o:
+            # 出口零初始化 → 接入瞬间严格恒等（x + gate*0 == x），
+            # 但梯度仍能进 o（d/dO = gate*y ≠ 0），o 会自己学起来。
+            self.o.zero_out()
         if self.freeze_kv:
             self.k.weight.requires_grad_(False)
             self.k.bias.requires_grad_(False)
@@ -375,11 +398,57 @@ class TextCrossAttention(nn.Module):
         # 自适应门控：低 σ 关、高 σ 开。唯一 σ 斜坡入口 sigma_gate；输出限幅 [0,0.2]。
         g = sigma_gate(sigma, ref=x, lo=0.0, hi=1.0).reshape(B, 1, 1)
         gate = (self.base_gate.to(x.dtype) * g).clamp(0.0, 0.2)
+        if self.gate_floor > 0.0:
+            # 最低限制保护：不允许被 σ 斜坡压到 0（防饿死 / 完全输出为 0）。
+            gate = gate.clamp(min=min(float(self.gate_floor), 0.2))
         if text_valid is not None:
             # 全链路统一 null 语义：CFG 的 null 样本即使为了 SDPA 用全 True
             # mask + zero token，也必须在这里把整个文本残差精确关掉。
             gate = gate * text_valid.to(device=x.device, dtype=x.dtype).reshape(B, 1, 1)
         return x + gate * self.o(y)
+
+
+# ---------------------------------------------------------------------------
+# 结构化字段槽（2026-12-08）
+# ---------------------------------------------------------------------------
+class StructuredFieldSlots(nn.Module):
+    """把结构化解析出的字段作为**独立条件槽**，而不是摊平成一段文本再平均。
+
+    背景：`structured_prompt()` 已经把 prompt 解析成 ENTITY/APPEARANCE/SPATIAL/
+    ACTION 四个字段，但随后又被 render 回一整段字符串送进 UMT5，最后被 mean
+    pooling 抹成单向量 —— 字段边界在条件里完全不可见，解析成本白付。
+
+    这里每个字段一个槽向量（离线按 token 区间做掩码均值，见
+    `tools/build_structured_field_tokens.py`），再加一个**零初始化**的字段类型
+    embedding，让交叉注意力能区分"这个槽是实体还是动作"。零初始化保证接入
+    瞬间与"直接用字段均值"逐位等价，不扰动已训主干。
+
+    槽向量会被拼到 text_cross 的 K/V 序列**前面**（[slots ; tokens]），
+    与文本细节 token 一起被空间特征读取。
+    """
+
+    def __init__(self, text_dim: int = 3072, n_fields: int = 5,
+                 type_init: float = 0.0):
+        super().__init__()
+        self.text_dim = int(text_dim)
+        self.n_fields = int(n_fields)
+        self.type_emb = nn.Parameter(torch.full((self.n_fields, self.text_dim),
+                                                float(type_init)))
+
+    def forward(self, field_tokens: torch.Tensor,
+                field_mask: Optional[torch.Tensor] = None
+                ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        """field_tokens [B,n,text_dim] -> ([B,n,text_dim], [B,n] bool)"""
+        n = int(field_tokens.shape[1])
+        if n != self.n_fields:
+            raise ValueError(f"field 槽数 {n} != 配置 {self.n_fields}")
+        out = field_tokens + self.type_emb.to(field_tokens.dtype).unsqueeze(0)
+        if field_mask is None:
+            field_mask = torch.ones(field_tokens.shape[:2],
+                                    device=field_tokens.device, dtype=torch.bool)
+        else:
+            field_mask = field_mask.to(device=field_tokens.device, dtype=torch.bool)
+        return out, field_mask
 
 
 # ---------------------------------------------------------------------------
