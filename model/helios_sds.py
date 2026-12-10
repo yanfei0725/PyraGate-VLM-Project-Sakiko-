@@ -61,6 +61,9 @@ class LowRankCrossComm(nn.Module):
         self.n_slots = int(slots)
         self.heads = int(heads)
         self.token_level = bool(token_level)
+        # 预计算缓存：位置坐标只依赖 (grid,N,device,dtype)，逐 step 重建是纯浪费。
+        # 缓存项只读参与加法，不进 state_dict，不影响 ckpt 与梯度。
+        self._coord_cache = {}
         self.down = nn.Linear(src_dim, rank, bias=False)
         self.up = nn.Linear(rank, dst_dim, bias=False)
         self.norm = nn.LayerNorm(dst_dim)
@@ -104,6 +107,8 @@ class LowRankCrossComm(nn.Module):
             while h > 1 and rank % h != 0:
                 h -= 1
             self.heads = max(1, h)
+            # 每头的低秩宽度固定，前向不再重复整除。
+            self._dh = self.rank // self.heads
             self.slot_q = None
             self.slot_kv = None
             self.slots = None
@@ -122,21 +127,29 @@ class LowRankCrossComm(nn.Module):
             self.pos_q = None
             self.pos_k = None
 
-    @staticmethod
-    def _coords(grid, n_tokens: int, device, dtype):
-        """把 (T,H,W) 网格变成 [1,N,3] 的归一化坐标；不匹配则返回 None。"""
+    def _coords(self, grid, n_tokens: int, device, dtype):
+        """把 (T,H,W) 网格变成 [1,N,3] 的归一化坐标；不匹配则返回 None。
+
+        缓存键含 device/dtype：模块 .to() 后不会取到旧设备的张量。
+        """
         if grid is None:
             return None
         T, H, W = int(grid[0]), int(grid[1]), int(grid[2])
         if T * H * W != int(n_tokens):
             return None
+        key = (T, H, W, int(n_tokens), str(device), dtype)
+        cached = self._coord_cache.get(key)
+        if cached is not None:
+            return cached
         tt = torch.arange(T, device=device, dtype=dtype).view(T, 1, 1)
         hh = torch.arange(H, device=device, dtype=dtype).view(1, H, 1)
         ww = torch.arange(W, device=device, dtype=dtype).view(1, 1, W)
         tt = tt.expand(T, H, W) / max(T - 1, 1)
         hh = hh.expand(T, H, W) / max(H - 1, 1)
         ww = ww.expand(T, H, W) / max(W - 1, 1)
-        return torch.stack([tt, hh, ww], dim=-1).reshape(1, n_tokens, 3)
+        out = torch.stack([tt, hh, ww], dim=-1).reshape(1, n_tokens, 3)
+        self._coord_cache[key] = out
+        return out
 
     def forward(self, src: torch.Tensor, dst: torch.Tensor,
                 src_grid=None, dst_grid=None) -> torch.Tensor:
@@ -146,7 +159,7 @@ class LowRankCrossComm(nn.Module):
         if self.token_level:
             # 真正的 token 级：src/dst 都投到 rank 维，dst token 按内容
             # cross-attend 到 src token；带宽 = Nd × rank，不再是单一全局向量。
-            dh = self.rank // h
+            dh = self._dh
             src_low = self.down(src).view(B, Ns, h, dh).transpose(1, 2)
             dst_low = self.dst_down(dst).view(B, Nd, h, dh).transpose(1, 2)
             if self.pos_k is not None:
@@ -579,3 +592,89 @@ def s_branch_viability(uni, rho_min: float, rho_max: float, g_target: float,
         "as_ar": float((_rms(Su) / (ru + eps)).median().detach()),
     }
     return l_viab, l_gate, stats
+
+
+# ============================================================================
+# R2-G1 · J-07 opt-in：Unified SDS Communication Core (unified_comm=True)
+# ----------------------------------------------------------------------------
+# 这是**独立新增类**，不挂到 SDSCoreBlock/SDSUnify 的默认路径上：
+#   - 默认 SDS 构造签名 / forward 签名 / state_dict key / 老 ckpt 均不变；
+#   - write_gate/read_gate 初值由 gate_init 控制（默认 0），Phi 输出层与低秩读取
+#     输出层零初始化 -> step0 输出与输入逐位相等；
+#   - 回滚：不实例化本类（等价 unified_comm=False）；实例后把两个门置 0 或
+#     调用 reset() 即回到恒等共享状态。
+# 方程：C_{l+1} = C_l + Phi_l(P_S S_l, P_R R_l, C_l)
+#       S_{l+1} = S_l + g_read * Read_S(C_{l+1})
+#       R_{l+1} = R_l + g_read * Read_R(C_{l+1})
+# ============================================================================
+class UnifiedSDSComm(nn.Module):
+    """J-07 opt-in 统一 SDS 跨链共享状态（双链低秩读写同一状态 C）。
+
+    与 LowRankCrossComm 的区别：后者每次调用各自算一条独立摘要并即时注入；
+    本类维护跨层持久的 slot 状态 C，S/R 只通过低秩接口读写它，避免重复摘要。
+    """
+    def __init__(self, s_dim: int, r_dim: int, state_dim: int = 128,
+                 rank: int = 64, num_slots: int = 8, num_heads: int = 4,
+                 gate_init: float = 0.0):
+        super().__init__()
+        self.s_dim, self.r_dim = int(s_dim), int(r_dim)
+        self.state_dim, self.rank = int(state_dim), int(rank)
+        self.num_slots = int(num_slots)
+        h = min(int(num_heads), self.rank)
+        while h > 1 and self.rank % h != 0:
+            h -= 1
+        self.heads = max(1, h)
+        self.head_dim = self.rank // self.heads
+        self._scale = float(self.rank) ** -0.5
+        # 低秩写入接口 P_S / P_R / P_C（统一到 rank 维）
+        self.p_s = nn.Linear(self.s_dim, self.rank, bias=False)
+        self.p_r = nn.Linear(self.r_dim, self.rank, bias=False)
+        self.p_c = nn.Linear(self.state_dim, self.rank, bias=False)
+        self.slot_q = nn.Parameter(torch.randn(1, self.num_slots, self.rank) * 0.02)
+        # Phi：slot 汇聚 -> 状态增量（输出层零初始化）
+        self.phi = nn.Sequential(
+            nn.Linear(self.rank, self.rank), nn.Tanh(),
+            nn.Linear(self.rank, self.state_dim, bias=False))
+        nn.init.zeros_(self.phi[-1].weight)
+        # 低秩读取接口：同一 C 分别投影回 S/R 空间（输出层零初始化 -> 恒等）
+        self.read_s = nn.Sequential(
+            nn.Linear(self.state_dim, self.rank), nn.Tanh(),
+            nn.Linear(self.rank, self.s_dim, bias=False))
+        self.read_r = nn.Sequential(
+            nn.Linear(self.state_dim, self.rank), nn.Tanh(),
+            nn.Linear(self.rank, self.r_dim, bias=False))
+        nn.init.zeros_(self.read_s[-1].weight)
+        nn.init.zeros_(self.read_r[-1].weight)
+        self.write_gate = nn.Parameter(torch.tensor(float(gate_init)))
+        self.read_gate = nn.Parameter(torch.tensor(float(gate_init)))
+        self.state = None
+
+    def reset(self) -> None:
+        """清空跨链共享状态（新序列/回滚时调用）。"""
+        self.state = None
+
+    def detach_state(self) -> None:
+        """截断跨步计算图（推理/长序列滚动时调用）。"""
+        if self.state is not None:
+            self.state = self.state.detach()
+
+    def forward(self, s: torch.Tensor, r: torch.Tensor):
+        B, Ns, _ = s.shape
+        Nr = r.shape[1]
+        if (self.state is None or self.state.shape[0] != B or
+                self.state.device != s.device or self.state.dtype != s.dtype):
+            self.state = torch.zeros(B, self.num_slots, self.state_dim,
+                                     device=s.device, dtype=s.dtype)
+        C = self.state
+        keys = torch.cat([self.p_s(s), self.p_r(r), self.p_c(C)], dim=1)
+        q = self.slot_q.expand(B, -1, -1)
+        attn = torch.softmax(q @ keys.transpose(-1, -2) * self._scale, dim=-1)
+        agg = attn @ keys
+        delta = self.phi(agg)
+        C_new = C + torch.tanh(self.write_gate).to(C.dtype) * delta.to(C.dtype)
+        self.state = C_new
+        c_pool = C_new.mean(dim=1)
+        g = torch.tanh(self.read_gate).to(s.dtype)
+        ds = self.read_s(c_pool).unsqueeze(1).to(s.dtype)
+        dr = self.read_r(c_pool).unsqueeze(1).to(r.dtype)
+        return s + g * ds, r + g * dr

@@ -38,6 +38,14 @@ def _env_float(name: str, default: float) -> float:
     return float(raw)
 
 
+# 2026-12-10 G1 性能分发阈值。两条路径严格等价，仅执行层不同；环境变量可微调。
+# LocalSSM1D：GPU 上 conv1d 单 kernel 比向量扫描多次 launch 更省的最大 L。
+_SSM_GPU_CONV_MAX_L = int(os.environ.get("PYRAGATE_SSM_GPU_CONV_MAX_L", "4096"))
+# LocalRPE2D：小张量走原 unfold，避免 GPU depthwise conv 小尺寸回退；覆盖 B*C*H*W。
+# 实测 ROCm/WSL：<=13 万元素 unfold 更省，>52 万元素 conv 快 1.3-1.7x。
+_RPE_UNFOLD_MAX_ELEMS = int(os.environ.get("PYRAGATE_RPE_UNFOLD_MAX_ELEMS", "131072"))
+
+
 class DWModulator(nn.Module):
     def __init__(self, dim: int):
         super().__init__()
@@ -55,6 +63,19 @@ class LocalSSM1D(nn.Module):
     The note's kernel was not normalized; with A=sigmoid(-2)=0.88 and length 48
     the effective gain is ~6x. Here the kernel is L1-normalized per channel so
     the SSM is a stable weighted scan, not an amplifier.
+
+    2026-12-10 OP_033 refactor (backup copy):
+      The old implementation materialized a full [C, 1, L] kernel and ran a
+      full-length causal conv1d.  That is mathematically identical to the
+      first-order recurrence
+
+          s_t = Bx_t + A * s_{t-1}
+          h_t = s_t / Z,   Z = sum_{m=0}^{L-1} A^m + 1e-6
+
+      because conv1d's flipped kernel gives weight A^m / Z to lag m.
+      This version performs the exact recurrence directly (O(L) work, O(1)
+      kernel memory) while preserving the old dtype/accumulation semantics.
+      Parameter names are unchanged, so checkpoints load without remapping.
     """
 
     def __init__(self, dim: int, max_len: int = 128):
@@ -67,27 +88,56 @@ class LocalSSM1D(nn.Module):
         self.D = nn.Linear(dim, dim)
         self.norm = nn.LayerNorm(dim)
 
+    # 2026-12-10 G1：修复 OP_033 的 GPU 回退。原 `for t in range(L)` 每步一个
+    # kernel launch，GPU L=32/128 比原 conv1d 慢 3-9x（实测 0.11-0.35x）。
+    # 改为 Hillis-Steele 前缀扫描：s_t = sum_{k<=t} A^(t-k) * Bx_k，
+    # log2(L) 步全向量化、零时间轴 Python 循环；与 conv1d/原递推严格等价。
+    # GPU 短序列单条 conv1d kernel 反而比多次 launch 更省，按 device+L 混合。
+    def _kernel_scan(self, Bx: torch.Tensor, A: torch.Tensor, seq_len: int) -> torch.Tensor:
+        """原 conv1d 路径：GPU 短序列单 kernel 快速路径（严格等价）。"""
+        t_idx = torch.arange(seq_len, device=Bx.device, dtype=torch.float32)
+        A_pow = torch.pow(A.unsqueeze(0), t_idx.unsqueeze(1)).T  # [C, L]
+        kernel = A_pow.flip(-1).unsqueeze(1)           # [C, 1, L]
+        kernel = kernel / (kernel.sum(dim=-1, keepdim=True) + 1e-6)
+        h = F.conv1d(Bx, kernel, padding=seq_len - 1, groups=self.dim)
+        return h[..., :seq_len]
+
+    def _vectorized_scan(self, Bx: torch.Tensor, A: torch.Tensor,
+                         seq_len: int) -> torch.Tensor:
+        """Hillis-Steele 扫描：log2(L) 步 out-of-place 乘加，无 in-place 改动。"""
+        # Z 只在本路径用到，放到这里算，GPU conv 路径与旧实现逐 op 一致。
+        t_idx = torch.arange(seq_len, device=Bx.device, dtype=torch.float32)
+        A_pow = torch.pow(A.unsqueeze(0), t_idx.unsqueeze(1)).T  # [C, L]
+        Z = A_pow.sum(dim=-1) + 1e-6                   # [C]
+        y = Bx
+        a_pow = A
+        stride = 1
+        while stride < seq_len:
+            # y[t] <- y[t] + A^stride * y[t-stride]，左移补零
+            y = y + a_pow.view(1, -1, 1) * F.pad(y[..., :-stride], (stride, 0))
+            a_pow = a_pow * a_pow
+            stride *= 2
+        return y / Z.view(1, -1, 1)
+
     def forward(self, x: torch.Tensor, modulate: torch.Tensor) -> torch.Tensor:
         # x, modulate: [B, L, C]
         x = self.norm(x)
-        A = torch.sigmoid(self.A_log.float())
+        A = torch.sigmoid(self.A_log.float())          # [C], float32
         Bc = self.B(modulate)
         Cc = self.C(modulate)
         Dc = self.D(modulate)
 
-        Bx = (Bc * x).transpose(1, 2).float()          # [B, C, L]
+        Bx = (Bc * x).transpose(1, 2).float()          # [B, C, L], float32
         seq_len = x.shape[1]
-        t_idx = torch.arange(seq_len, device=x.device, dtype=torch.float32)
-        A_pow = torch.pow(A.unsqueeze(0), t_idx.unsqueeze(1)).T  # [C, L]
-        # 2026-12-01 SSM P0#1 修复：conv1d 的 w[k] 作用在 lag=L-1-k 上，
-        # 直接 A^k 会让最老样本权重最大、冲激峰值落在末端。翻转后再归一化，
-        # 得到从 t=0 递减的因果 EMA；保留 [:L] 的因果支撑不变。
-        kernel = A_pow.flip(-1).unsqueeze(1)           # [C, 1, L]
-        kernel = kernel / (kernel.sum(dim=-1, keepdim=True) + 1e-6)
 
-        h = F.conv1d(Bx, kernel, padding=seq_len - 1, groups=self.dim)
-        h = h[..., :seq_len]
-        h = h.transpose(1, 2).to(x.dtype)
+        # GPU 短序列走单 kernel conv；CPU 与长序列走向量扫描。两条路径同 fp32
+        # 累加、同 Z 归一化，严格等价（verify 覆盖 fp32/bf16、L=1..128）。
+        if Bx.is_cuda and seq_len <= _SSM_GPU_CONV_MAX_L:
+            h = self._kernel_scan(Bx, A, seq_len)
+        else:
+            h = self._vectorized_scan(Bx, A, seq_len)
+
+        h = h.transpose(1, 2).to(x.dtype)               # [B, L, C]
         y = Cc * h + Dc * x
         return y
 
@@ -138,6 +188,13 @@ class GroupMaskGate(nn.Module):
 
     def forward(self, x: torch.Tensor, cond: torch.Tensor) -> torch.Tensor:
         mask = self.mask(cond)
+        B, C, H, W = x.shape
+        # 2026-12-10 G1：chunk + G 次乘 + cat 产生 G 个临时张量；改为一次
+        # reshape + 广播乘，严格等价（channel 整除时逐位一致）。
+        if C % self.groups == 0:
+            xg = x.reshape(B, self.groups, C // self.groups, H, W)
+            return (xg * mask.unsqueeze(2)).reshape(B, C, H, W)
+        # C 不能被 groups 整除时 torch.chunk 不等长，保持原行为。
         chunks = torch.chunk(x, self.groups, dim=1)
         out_chunks = [ck * mask[:, idx:idx + 1] for idx, ck in enumerate(chunks)]
         return torch.cat(out_chunks, dim=1)
@@ -187,8 +244,9 @@ class BandFreqNorm(nn.Module):
         # 的逐像素跨通道归一化。后者会白化 patch 均值，直接破坏 DC 连续性。
         # 统计固定 fp32，避免 bf16 的 var/rsqrt 舍入把小 Rezero 更新淹没。
         xf = x.float()
-        mu = xf.mean(dim=(2, 3), keepdim=True)
-        var = xf.var(dim=(2, 3), keepdim=True, unbiased=False)
+        # 2026-12-10 G1：mean/var 共享一次 var_mean 归约（同一 kernel 同时产出），
+        # 替代两次独立 reduction；与原 mean+var 严格一致。
+        var, mu = torch.var_mean(xf, dim=(2, 3), keepdim=True, unbiased=False)
         return (xf - mu) * torch.rsqrt(var + self.eps)
 
     def forward(self, low: torch.Tensor, high: torch.Tensor):
@@ -268,8 +326,8 @@ class EmbeddedDualActGate(nn.Module):
         Bt, C, H, W = low.shape
         vf = low.float()
         pm = F.avg_pool2d(vf, 2, 2)
-        dc_mean = vf.mean(dim=(1, 2, 3))
-        dc_std = vf.std(dim=(1, 2, 3), unbiased=False)
+        # 2026-12-10 G1：std/mean 共享一次 std_mean 归约，严格等价。
+        dc_std, dc_mean = torch.std_mean(vf, dim=(1, 2, 3), unbiased=False)
         local_c = ((pm[..., 1:, :] - pm[..., :-1, :]).abs().mean(dim=(1, 2, 3))
                    + (pm[..., :, 1:] - pm[..., :, :-1]).abs().mean(dim=(1, 2, 3))) * 0.5
         # 时序 EMA 软锚：逐帧 DC 均值相对 EMA 的偏差，抑制色块漂移。
@@ -427,6 +485,15 @@ class LocalRPE2D(nn.Module):
     x + gamma * sum(offset * table).  The table is initialized with a small
     Normal(0, 0.01), not zero, so the residual is small but not bit-exact zero;
     gamma is clamped to [0, 0.1] at forward time.
+
+    2026-12-10 OP_043 refactor (backup copy):
+      The old forward materialized an [B, C*9, H*W] unfold tensor for a 3x3
+      offset-weighted sum.  That sum is exactly a depthwise 3x3 convolution
+      whose weight[c, i, j] = rpe_table[i*win+j, c].  This version keeps the
+      same replicate padding and the same parameter layout, but replaces the
+      unfold + multiply + sum with a single grouped convolution, avoiding the
+      explicit [B, C*9, H*W] neighborhood materialization.
+      Parameter names/shapes are unchanged, so checkpoints load directly.
     """
 
     def __init__(self, dim: int, win: int = 3):
@@ -438,14 +505,7 @@ class LocalRPE2D(nn.Module):
         # 邻域残差系数：init 0.01，clamp_max 0.1（架构先验，不靠大 loss 硬压）
         self.gamma = nn.Parameter(torch.tensor(0.01))
 
-    def forward(self, x: torch.Tensor, spatial_mask: torch.Tensor | None = None,
-                channel_mask: torch.Tensor | None = None) -> torch.Tensor:
-        B, C, H, W = x.shape
-        x_pad = F.pad(x, [self.pad] * 4, mode="replicate")
-        unfold = F.unfold(x_pad, kernel_size=self.win, stride=1)
-        unfold = unfold.view(B, C, self.win * self.win, H, W)
-        table = self.rpe_table.view(1, self.win * self.win, C, 1, 1).permute(0, 2, 1, 3, 4)
-        res = (unfold * table).sum(dim=2)
+    def _apply_masks_gamma(self, res: torch.Tensor, spatial_mask, channel_mask):
         if channel_mask is not None:
             res = res * channel_mask
         if spatial_mask is not None:
@@ -453,6 +513,36 @@ class LocalRPE2D(nn.Module):
         gamma = torch.clamp(self.gamma, 0.0, 0.1)
         # 返回已缩放残差；head 合成时不要再乘 alpha，避免重复缩放。
         return res * gamma
+
+    def _forward_unfold(self, x: torch.Tensor, spatial_mask, channel_mask) -> torch.Tensor:
+        """原 unfold 路径：小尺寸 GPU depthwise conv 回退时的快速路径。"""
+        B, C, H, W = x.shape
+        x_pad = F.pad(x, [self.pad] * 4, mode="replicate")
+        unfold = F.unfold(x_pad, kernel_size=self.win, stride=1)
+        unfold = unfold.view(B, C, self.win * self.win, H, W)
+        table = self.rpe_table.view(1, self.win * self.win, C, 1, 1) \
+                              .permute(0, 2, 1, 3, 4)
+        res = (unfold * table).sum(dim=2)
+        return self._apply_masks_gamma(res, spatial_mask, channel_mask)
+
+    def forward(self, x: torch.Tensor, spatial_mask: torch.Tensor | None = None,
+                channel_mask: torch.Tensor | None = None) -> torch.Tensor:
+        B, C, H, W = x.shape
+        # 2026-12-10 G1：depthwise conv 大张量快、小张量在 GPU 上回退（实测
+        # B=1,C=128,16x16 仅 0.45x）。按 B*C*H*W 阈值混合原 unfold 路径，两条
+        # 路径严格等价（verify 覆盖 win=3/5、mask 组合、fp32/bf16）。
+        if B * C * H * W <= _RPE_UNFOLD_MAX_ELEMS:
+            return self._forward_unfold(x, spatial_mask, channel_mask)
+        # rpe_table[p, c] with p = i*win+j maps to depthwise weight [c, 1, i, j].
+        # Old unfold.view(B,C,win*win,H,W) used the same row-major kernel order.
+        weight = self.rpe_table.view(self.win, self.win, C)  # [i, j, c]
+        weight = weight.permute(2, 0, 1).unsqueeze(1)        # [C, 1, i, j]
+
+        # Match the old promotion rule (x * fp32 table -> fp32 res).
+        compute_dtype = torch.promote_types(x.dtype, weight.dtype)
+        x_pad = F.pad(x.to(compute_dtype), [self.pad] * 4, mode="replicate")
+        res = F.conv2d(x_pad, weight.to(compute_dtype), groups=C)  # [B,C,H,W]
+        return self._apply_masks_gamma(res, spatial_mask, channel_mask)
 
 
 class SobelGradMod(nn.Module):
@@ -470,9 +560,11 @@ class SobelGradMod(nn.Module):
 
     def forward(self, feat: torch.Tensor) -> torch.Tensor:
         gray = feat.mean(dim=1, keepdim=True)
-        gx = F.conv2d(gray, self.sobel_x, padding=1)
-        gy = F.conv2d(gray, self.sobel_y, padding=1)
-        return self.proj(torch.cat([gx, gy], dim=1))
+        # 2026-12-10 G1：两个固定 3x3 Sobel 合并成一次 2-output conv，
+        # 同时省掉 gx/gy 的 cat；sobel_x/y buffer 名与 shape 均不变。
+        w = torch.cat([self.sobel_x, self.sobel_y], dim=0)  # [2,1,3,3]
+        g = F.conv2d(gray, w, padding=1)
+        return self.proj(g)
 
 
 class AdaptiveAntiAlias(nn.Module):
@@ -634,8 +726,13 @@ class FixedFreqSplit(nn.Module):
         if frames < 1 or Bt % frames != 0:
             raise RuntimeError(f"freq_split Bt={Bt} 不能被 frames={frames} 整除")
         w = self.weight.to(device=x.device, dtype=x.dtype)
-        x5 = x.reshape(Bt // frames, C, frames, H, W)
         pad = self.kernel // 2
+        if frames == 1:
+            # 2026-12-10 G1：frames=1 时 conv3d(1,K,K) 与 conv2d(K,K) 严格等价；
+            # 省掉 5D reshape / permute 与 conv3d，直接 2D 深度卷积。
+            w2 = w[:, 0, 0].unsqueeze(1)  # [C,1,K,K]
+            return F.conv2d(x, w2, bias=None, stride=1, padding=pad, groups=C)
+        x5 = x.reshape(Bt // frames, C, frames, H, W)
         y5 = F.conv3d(x5, w, bias=None, stride=1, padding=(0, pad, pad),
                       groups=C)
         y5 = y5.permute(0, 2, 1, 3, 4)
@@ -1048,6 +1145,31 @@ class FullGatedTokenHead(nn.Module):
         self.enable_dualact_gate = True
         self.enable_patch_norm = True
         self.frame_aux_weight = 1.0  # training arg multiplies this
+
+        # 2026-12-09 物理删除死模块（默认开，可回滚）。
+        # 这 9 个模块从未进入 forward、且 in_optimizer=0（已 freeze_dead_modules
+        # 永久冻结），是纯粹的 ckpt/显存占用。逐 key 实测：ssm_low/high 3310万、
+        # cross_film 944万、vlm_offset_mlp 629万、gate_base 256万、
+        # single_branch 236万、time_mod 39万、ctx_proj/sobel_mod 若干。
+        # 放在 __init__ 最后删除：不改前面活跃参数的注册顺序；
+        # 旧 ckpt 的这些 key 由 train_staged 的 _phys_deleted 白名单安全丢弃。
+        # 回滚：PYRAGATE_PRUNE_DEAD_MODULES=0 → 保留全部模块（旧行为，逐位等价）。
+        self._pruned_dead = False
+        _prune = str(os.environ.get("PYRAGATE_PRUNE_DEAD_MODULES", "1")).strip().lower() \
+            not in ("0", "false", "no", "off")
+        if _prune:
+            _n_pruned = 0
+            for _mname in ("ssm_low", "ssm_high", "single_branch", "cross_film",
+                           "time_mod", "sobel_mod", "ctx_proj", "gate_base",
+                           "vlm_offset_mlp"):
+                if hasattr(self, _mname):
+                    _mod = getattr(self, _mname)
+                    _n_pruned += sum(p.numel() for p in _mod.parameters())
+                    delattr(self, _mname)
+            self._pruned_dead = True
+            print(f"[prune-dead] 物理删除 FullGatedHead 9 个死模块 "
+                  f"{_n_pruned/1e6:.2f}M params "
+                  f"(回滚 PYRAGATE_PRUNE_DEAD_MODULES=0)", flush=True)
 
     # 历史遗留的「假开关」名字：对应的模块从未进入 forward 且已永久冻结。
     # 老 ckpt 的 full_head_disable 里可能还带着这些字符串，这里只警告不报错，

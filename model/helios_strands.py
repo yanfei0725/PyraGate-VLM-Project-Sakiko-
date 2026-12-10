@@ -43,6 +43,8 @@ class StructureSlotBank(nn.Module):
         # 2026-11-30 用户拍板：默认启用真实行为，不做零门控恒等（旧训练已脏，
         # 不迁就热启动）。proj 正常初始化，slot 注入一开始就参与计算。
         nn.init.xavier_uniform_(self.proj.weight)
+        # 预计算注意力缩放因子（原为 q.shape[-1] ** 0.5，逐 step 重复求幂）。
+        self._attn_scale = int(dim) ** 0.5
 
     def forward(self, s: torch.Tensor) -> torch.Tensor:
         # s: [B, Ns, C]；slots: [1, K, C]
@@ -51,7 +53,7 @@ class StructureSlotBank(nn.Module):
         q = self.q(slots)
         k, v = self.k(s), self.v(s)
         # [B,K,C] x [B,Ns,C] -> [B,K,C]
-        attn = torch.softmax(q @ k.transpose(-1, -2) / (q.shape[-1] ** 0.5), dim=-1)
+        attn = torch.softmax(q @ k.transpose(-1, -2) / self._attn_scale, dim=-1)
         pooled = attn @ v   # [B,K,C]，K 个槽的汇总
         # 2026-12-01 P2 修复：原来这里把 proj(norm(pooled)) 算了两遍。
         # 现在只算一次，既作为 last_slots 的残差，也作为写回 s 的槽摘要注入。
@@ -118,6 +120,8 @@ class SparseCrossCoupling(nn.Module):
         self.gate_s = nn.Parameter(torch.tensor(0.3))
         self.gate_r = nn.Parameter(torch.tensor(0.3))
         self.num_heads = int(num_heads)
+        # 预计算每头宽度与门控标量缓存键；维度固定，不再逐 step 整除/求 tanh 两次。
+        self._head_dim = int(dim) // self.num_heads
 
     def _cross_attn(self, q_src: torch.Tensor, kv_src: torch.Tensor,
                     q_proj, kv_proj) -> torch.Tensor:
@@ -129,9 +133,10 @@ class SparseCrossCoupling(nn.Module):
         q = q_proj(q_src)
         k, v = kv_proj(kv_src).chunk(2, dim=-1)
         B, Nq, C = q.shape
-        k = k.view(B, -1, self.num_heads, C // self.num_heads).transpose(1, 2)
-        v = v.view(B, -1, self.num_heads, C // self.num_heads).transpose(1, 2)
-        q = q.view(B, Nq, self.num_heads, C // self.num_heads).transpose(1, 2)
+        hd = self._head_dim
+        k = k.view(B, -1, self.num_heads, hd).transpose(1, 2)
+        v = v.view(B, -1, self.num_heads, hd).transpose(1, 2)
+        q = q.view(B, Nq, self.num_heads, hd).transpose(1, 2)
         out = F.scaled_dot_product_attention(q, k, v)
         out = out.transpose(1, 2).reshape(B, Nq, C)
         return out
@@ -147,3 +152,70 @@ class SparseCrossCoupling(nn.Module):
         s = s + torch.tanh(self.gate_s) * ds
         r = r + torch.tanh(self.gate_r) * dr
         return s, r
+
+
+# ============================================================================
+# R2-G1 · J-07 opt-in（骨架侧）：SharedStrandState (unified_comm=True)
+# ----------------------------------------------------------------------------
+# 独立新增类，不改动 SparseCrossCoupling/StructureStrandBlock/
+# RenderingStrandBlock 的默认路径与签名。共享 slot 状态取代"两路各自读状态 +
+# 各自 Cross-Attn + 再拼回"的重复摘要过程：S/R 均通过低秩接口读写同一 C。
+# 回滚：不实例化（unified_comm=False），或门置 0 / reset() 回到恒等。
+# ============================================================================
+class SharedStrandState(nn.Module):
+    """J-07 opt-in：双螺旋骨架上的共享跨链状态（按 step_idx 稀疏更新）。"""
+    def __init__(self, dim: int, state_dim: int = 128, rank: int = 64,
+                 num_slots: int = 8, coupled_steps=(0,), gate_init: float = 0.0):
+        super().__init__()
+        self.dim = int(dim)
+        self.state_dim, self.rank = int(state_dim), int(rank)
+        self.num_slots = int(num_slots)
+        self.coupled_steps = set(int(x) for x in coupled_steps)
+        self._scale = float(self.rank) ** -0.5
+        self.p_s = nn.Linear(self.dim, self.rank, bias=False)
+        self.p_r = nn.Linear(self.dim, self.rank, bias=False)
+        self.p_c = nn.Linear(self.state_dim, self.rank, bias=False)
+        self.slot_q = nn.Parameter(torch.randn(1, self.num_slots, self.rank) * 0.02)
+        self.phi = nn.Sequential(
+            nn.Linear(self.rank, self.rank), nn.Tanh(),
+            nn.Linear(self.rank, self.state_dim, bias=False))
+        nn.init.zeros_(self.phi[-1].weight)
+        self.read_s = nn.Sequential(
+            nn.Linear(self.state_dim, self.rank), nn.Tanh(),
+            nn.Linear(self.rank, self.dim, bias=False))
+        self.read_r = nn.Sequential(
+            nn.Linear(self.state_dim, self.rank), nn.Tanh(),
+            nn.Linear(self.rank, self.dim, bias=False))
+        nn.init.zeros_(self.read_s[-1].weight)
+        nn.init.zeros_(self.read_r[-1].weight)
+        self.write_gate = nn.Parameter(torch.tensor(float(gate_init)))
+        self.read_gate = nn.Parameter(torch.tensor(float(gate_init)))
+        self.state = None
+
+    def reset(self) -> None:
+        self.state = None
+
+    def detach_state(self) -> None:
+        if self.state is not None:
+            self.state = self.state.detach()
+
+    def forward(self, s: torch.Tensor, r: torch.Tensor, step_idx: int = 0):
+        if int(step_idx) not in self.coupled_steps:
+            return s, r
+        B = s.shape[0]
+        if (self.state is None or self.state.shape[0] != B or
+                self.state.device != s.device or self.state.dtype != s.dtype):
+            self.state = torch.zeros(B, self.num_slots, self.state_dim,
+                                     device=s.device, dtype=s.dtype)
+        C = self.state
+        keys = torch.cat([self.p_s(s), self.p_r(r), self.p_c(C)], dim=1)
+        q = self.slot_q.expand(B, -1, -1)
+        attn = torch.softmax(q @ keys.transpose(-1, -2) * self._scale, dim=-1)
+        delta = self.phi(attn @ keys)
+        C_new = C + torch.tanh(self.write_gate).to(C.dtype) * delta.to(C.dtype)
+        self.state = C_new
+        c_pool = C_new.mean(dim=1)
+        g = torch.tanh(self.read_gate).to(s.dtype)
+        ds = self.read_s(c_pool).unsqueeze(1).to(s.dtype)
+        dr = self.read_r(c_pool).unsqueeze(1).to(r.dtype)
+        return s + g * ds, r + g * dr

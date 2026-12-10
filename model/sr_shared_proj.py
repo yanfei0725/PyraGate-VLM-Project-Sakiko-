@@ -19,10 +19,12 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any, Dict, Optional
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 __all__ = ["SharedSRProjection"]
 
@@ -69,6 +71,10 @@ class SharedSRProjection(nn.Module):
             for head in (self.to_s, self.to_r):
                 nn.init.zeros_(head.weight)
                 nn.init.zeros_(head.bias)
+        # G9：share_trunk 时 h_s==h_r，把 to_s/to_r 合成一次投影；
+        # G9_SR_FUSE=0 回滚。参数名/key 不变。
+        self._fuse = str(os.environ.get("G9_SR_FUSE", "1")).strip().lower() \
+            not in ("0", "false", "no", "off")
         self._last_diag: Dict[str, Any] = {}
 
     def forward(self, cond: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -85,8 +91,15 @@ class SharedSRProjection(nn.Module):
             h_r = h_s
         else:
             h_r = self.norm(self.trunk_r(cond))
-        d_s = self.to_s(h_s)
-        d_r = self.to_r(h_r)
+        if self._fuse and self.trunk_r is None:
+            w = torch.cat([self.to_s.weight, self.to_r.weight], dim=0)
+            bb = torch.cat([self.to_s.bias, self.to_r.bias], dim=0)
+            d = F.linear(h_s, w, bb)
+            d_s = d[..., :self.s_dim]
+            d_r = d[..., self.s_dim:]
+        else:
+            d_s = self.to_s(h_s)
+            d_r = self.to_r(h_r)
         if self.training:
             with torch.no_grad():
                 self._last_diag = {

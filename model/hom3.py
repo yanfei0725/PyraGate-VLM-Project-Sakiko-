@@ -111,6 +111,14 @@ def calibrate_from_layernorm(dyt: DyT, ln: nn.LayerNorm,
 # ----------------------------------------------------------------------
 # HGM-FFN
 # ----------------------------------------------------------------------
+def _recursive_gate2(a: torch.Tensor, b: torch.Tensor,
+                     c: torch.Tensor):
+    """两级递归门控（严格等价）。DyT/gnConv 高阶数学仅在 opt-in 路径启用。"""
+    b = b * torch.sigmoid(a)
+    c = c * torch.sigmoid(b)
+    return b, c
+
+
 class HGMFFN(nn.Module):
     """Hierarchical Gated Mixer FFN。
 
@@ -180,8 +188,7 @@ class HGMFFN(nn.Module):
             h = hr.reshape(B, T, self.rank, H, W).permute(0, 1, 3, 4, 2)
             h = h.reshape(B, n, self.rank)
         a, b, c = self.proj3(h).chunk(3, dim=-1)
-        b = b * torch.sigmoid(a)
-        c = c * torch.sigmoid(b)
+        b, c = _recursive_gate2(a, b, c)
         h = self.grn(a + b + c)
         out = self.out(h)                              # 零初始化 -> 0
 
@@ -234,3 +241,57 @@ def hgm_param_count(dim: int, rank_ratio: float = 0.125,
     n += 2 * r                                # grn
     n += r * dim                              # out
     return n
+
+
+# ----------------------------------------------------------------------
+# OP_076 opt-in 对照：DyISRU / 可学习斜率（不替换全模型归一化）
+# ----------------------------------------------------------------------
+class DyISRU(nn.Module):
+    """Dynamic ISRU（Inverse Square Root Unit）+ 可学习斜率对照（opt-in）。
+
+    与 DyT 的 ``gamma*tanh(alpha*x)+beta`` 对照：
+        mode="isru" : gamma · slope·x / sqrt(1 + (slope*x)^2 + eps) + beta
+        mode="tanh" : gamma · tanh(slope*x) + beta   （即 DyT 形式）
+
+    slope / gamma / beta 全部可学习。**不替换**任何已有 LayerNorm 或 DyT 路径；
+    本类不实例化即回滚，默认归一化行为完全不变。
+
+    ``compare(x)`` 用同一组参数同时返回 isru / tanh 两路输出，便于斜率对照实验。
+    """
+
+    def __init__(self, dim: int, slope_init: float = 0.5,
+                 eps: float = 1e-6, mode: str = "isru"):
+        super().__init__()
+        self.dim = int(dim)
+        self.slope = nn.Parameter(torch.tensor(float(slope_init)))
+        self.gamma = nn.Parameter(torch.ones(self.dim))
+        self.beta = nn.Parameter(torch.zeros(self.dim))
+        self.eps = float(eps)
+        self.mode = str(mode)
+        if self.mode not in ("isru", "tanh"):
+            raise ValueError(f"mode must be isru|tanh, got {self.mode!r}")
+
+    def extra_repr(self) -> str:
+        return f"dim={self.dim} mode={self.mode} eps={self.eps}"
+
+    @staticmethod
+    def _isru(z: torch.Tensor, eps: float) -> torch.Tensor:
+        zf = z.float()
+        core = zf / torch.sqrt(1.0 + zf * zf + eps)
+        return core.to(z.dtype)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        a = self.slope.to(dtype=x.dtype)
+        z = a * x
+        core = self._isru(z, self.eps) if self.mode == "isru" else torch.tanh(z)
+        return self.gamma.to(dtype=x.dtype) * core + self.beta.to(dtype=x.dtype)
+
+    def compare(self, x: torch.Tensor) -> dict:
+        """同一组 slope/gamma/beta 下 isru 与 tanh 的对照输出。"""
+        a = self.slope.to(dtype=x.dtype)
+        z = a * x
+        g, b = self.gamma.to(dtype=x.dtype), self.beta.to(dtype=x.dtype)
+        return {
+            "isru": g * self._isru(z, self.eps) + b,
+            "tanh": g * torch.tanh(z) + b,
+        }

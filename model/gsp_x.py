@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import os
 from typing import Dict, Optional
 
 import torch
@@ -20,6 +21,21 @@ import torch.nn.functional as F
 
 
 DEFAULT_GROUPS = {"scene": 2, "object": 6, "relation": 4, "motion": 4}
+
+# OPT-IN 功能增强：16 槽全 Softmax -> 分组稀疏/结构关系注意力。
+# 默认 0，严格保持原来的全连接槽关系；置 1 才启用同组+相邻组稀疏掩码。
+_G4_SPARSE_REL = os.environ.get("G4_GSPX_SPARSE_REL", "0") == "1"
+
+
+def _slot_pool(z: torch.Tensor, n_slots: int, absolute: bool = False) -> torch.Tensor:
+    """确定性槽摘要：adaptive_avg_pool3d -> squeeze -> [B,K,C]。
+
+    GSPXStateEncoder 的 pooled / amp 两次调用共享同一归约实现（同一输出
+    尺寸、同一 transpose/contiguous 口径），数学与原版逐值一致。
+    """
+    v = z.abs() if absolute else z
+    v = F.adaptive_avg_pool3d(v, (n_slots, 1, 1)).squeeze(-1).squeeze(-1)
+    return v.transpose(1, 2).contiguous()
 
 
 class GSPXStateEncoder(nn.Module):
@@ -39,10 +55,8 @@ class GSPXStateEncoder(nn.Module):
     def forward(self, x0: torch.Tensor) -> torch.Tensor:
         z = x0.float()
         # [B,C,K,1,1]：K 个时间/空间自适应槽，保留全局布局的粗粒度变化。
-        pooled = F.adaptive_avg_pool3d(z, (self.n_slots, 1, 1)).squeeze(-1).squeeze(-1)
-        pooled = pooled.transpose(1, 2).contiguous()  # [B,K,C]
-        amp = F.adaptive_avg_pool3d(z.abs(), (self.n_slots, 1, 1)).squeeze(-1).squeeze(-1)
-        amp = amp.transpose(1, 2).contiguous()
+        pooled = _slot_pool(z, self.n_slots)                 # [B,K,C]
+        amp = _slot_pool(z, self.n_slots, absolute=True)     # [B,K,C]
         delta = torch.zeros_like(pooled)
         if self.n_slots > 1:
             delta[:, 1:] = pooled[:, 1:] - pooled[:, :-1]
@@ -56,19 +70,60 @@ class GSPXStateEncoder(nn.Module):
 class GSPXController(nn.Module):
     """GSP-X 规划核心：分层计划 + 稀疏关系交互 + sigma 感知双链调度。"""
 
+    # 类级 opt-in 开关（构造签名不变）；默认关，等于原全 Softmax 行为。
+    _g4_sparse_rel = _G4_SPARSE_REL
+
     def __init__(self, dim: int, in_ch: int, sem: int = 256,
                  n_slots: int = 16, rank: int = 64,
-                 groups: Optional[Dict[str, int]] = None):
+                 groups: Optional[Dict[str, int]] = None,
+                 s_dim: Optional[int] = None,
+                 r_dim: Optional[int] = None):
+        """s_dim / r_dim：SDS 双链的**实际**宽度。
+
+        2026-12-06 修复 GSPX-DIM：`d_s` / `d_r` 要直接加到 s_tok / r_tok 上，
+        所以输出宽度必须等于**链的真实宽度**，不能再用 `dim//2` / `dim*0.75`。
+
+        原来的写法与 `sakiko.py` 里 sds_s_dim / sds_r_dim 的计算
+        （`int(dim*ratio)` 后再 64 对齐取整、下限 64）只在 dim 为 128 的倍数
+        且 ≥256 时才碰巧相等。dim<256 时必然 shape mismatch：
+            dim=64  -> to_s 出 32，链宽 64   ❌
+            dim=96  -> to_s 出 48，链宽 64   ❌
+            dim=128 -> to_r 出 96，链宽 64   ❌
+        主配置 dim=3072 恰好对齐，所以这个 bug 从未在正式训练里暴露，
+        但所有小 dim 消融/单测都会直接崩。
+
+        为保持旧 ckpt 可加载：s_dim/r_dim 为 None 时**回退到原公式**
+        （dim//2 / int(dim*0.75)），权重形状与旧版逐值一致。
+        """
         super().__init__()
         self.dim = int(dim)
         self.sem = int(sem)
         self.n_slots = int(n_slots)
+        self.s_dim = int(s_dim) if s_dim is not None else int(dim // 2)
+        self.r_dim = int(r_dim) if r_dim is not None else int(dim * 0.75)
         self.groups = dict(groups or DEFAULT_GROUPS)
         if sum(self.groups.values()) != self.n_slots:
             raise ValueError("GSP-X groups 总数必须等于 n_slots")
         self.group_names = list(self.groups)
         self.group_sizes = [int(v) for v in self.groups.values()]
         self.group_index = self._make_group_index()
+
+        # 严格等价改写：把原先每次 forward 的 (idx==gi).nonzero() 预计算为
+        # 一条扁平索引 + 每组 [start,end)。persistent=False -> 不进 state_dict，
+        # 老 ckpt 的 key 集合与逐值加载完全不变；.to(device) 随模块迁移。
+        spans = {}
+        picked = []
+        cur = 0
+        for name, n in zip(self.group_names, self.group_sizes):
+            spans[name] = (cur, cur + n)
+            picked.extend(range(cur, cur + n))
+            cur += n
+        self._g4_spans = spans
+        self.register_buffer(
+            "_g4_picks",
+            torch.tensor(picked, dtype=torch.long),
+            persistent=False,
+        )
 
         self.cond_proj = nn.Linear(dim, sem)
         self.slot_emb = nn.Parameter(torch.randn(n_slots, sem) * 0.02)
@@ -85,8 +140,10 @@ class GSPXController(nn.Module):
         for p in self.state_encoder.parameters():
             p.requires_grad_(False)
 
-        self.to_s = nn.Sequential(nn.Linear(sem, rank, bias=False), nn.SiLU(), nn.Linear(rank, dim // 2, bias=False))
-        self.to_r = nn.Sequential(nn.Linear(sem, rank, bias=False), nn.SiLU(), nn.Linear(rank, int(dim * 0.75), bias=False))
+        # 2026-12-06 GSPX-DIM 修复：输出宽度用链的真实宽度 self.s_dim / self.r_dim，
+        # 不再写死 dim//2 / dim*0.75。to_cond 仍为完整 dim（条件注入用）。
+        self.to_s = nn.Sequential(nn.Linear(sem, rank, bias=False), nn.SiLU(), nn.Linear(rank, self.s_dim, bias=False))
+        self.to_r = nn.Sequential(nn.Linear(sem, rank, bias=False), nn.SiLU(), nn.Linear(rank, self.r_dim, bias=False))
         self.to_cond = nn.Sequential(nn.Linear(sem, rank, bias=False), nn.SiLU(), nn.Linear(rank, dim, bias=False))
         # 输出层正常初始化，gate 非零，避免“零投影 + 零 gate”双死锁。
         for seq in (self.to_s, self.to_r, self.to_cond):
@@ -103,12 +160,22 @@ class GSPXController(nn.Module):
         return torch.tensor(idx, dtype=torch.long)
 
     def _mean_groups(self, plan: torch.Tensor, names) -> torch.Tensor:
-        idx = self.group_index.to(plan.device)
-        picks = []
-        for name in names:
-            gi = self.group_names.index(name)
-            picks.append((idx == gi).nonzero(as_tuple=True)[0])
-        return plan.index_select(1, torch.cat(picks)).mean(dim=1)
+        # 与原始实现同样的索引顺序（names 顺序、组内升序），逐值严格等价；
+        # 区别仅在于索引已预计算，不再做 nonzero() 设备同步。
+        picks = self._g4_picks.to(plan.device)
+        sel = torch.cat([picks[self._g4_spans[name][0]:self._g4_spans[name][1]]
+                         for name in names])
+        return plan.index_select(1, sel).mean(dim=1)
+
+    def _relation_attn(self, q: torch.Tensor, k: torch.Tensor) -> torch.Tensor:
+        scores = torch.matmul(q, k.transpose(-1, -2)) / (self.sem ** 0.5)
+        if self._g4_sparse_rel:
+            # OPT-IN：只允许同组与相邻组互相关注（scene->object->relation->motion）。
+            # 默认关时这段不执行，scores / softmax 与原版逐位一致。
+            gidx = self.group_index.to(q.device)
+            dist = (gidx[:, None] - gidx[None, :]).abs()
+            scores = scores.masked_fill(dist > 1, float("-inf"))
+        return torch.softmax(scores, dim=-1)
 
     def forward(self, cond: torch.Tensor, sigma: Optional[torch.Tensor] = None,
                 targets: Optional[torch.Tensor] = None) -> Dict[str, torch.Tensor]:
@@ -121,7 +188,7 @@ class GSPXController(nn.Module):
         k = self.relation_k(plan)
         v = self.relation_v(plan)
         # 仅做槽级关系交互，不构造视频 token 的 N×N 注意力。
-        attn = torch.softmax(torch.matmul(q, k.transpose(-1, -2)) / (self.sem ** 0.5), dim=-1)
+        attn = self._relation_attn(q, k)
         plan = self.norm(plan + torch.matmul(attn, v))
         plan = plan + self.ffn(plan)
 

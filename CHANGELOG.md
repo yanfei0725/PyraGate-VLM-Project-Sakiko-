@@ -2,6 +2,29 @@
 
 All notable changes to PyraGate-VLM are documented here.
 
+## [3.4] - 2026-12-11
+
+Code and documentation sync from the production tree. **No weights published; visual quality still below target.** Parameter count is now **2,615,125,364 (2.615B)** measured from a real checkpoint (the v3.0 snapshot was 3.653B).
+
+### Added / wired
+- **SXPL low-rank FFN replacement** in all 16 encoder/decoder blocks: 75.553M → 6.425M params per FFN slot, with four additive backfills: SwiGLU low-rank (+18.87M/block), ParallelMultiCore (every 4 blocks), R2 joint J15/18/19/23 (every 4 blocks), and PL-X four components (every 8 blocks, default-on).
+- **PL-X zero-init gate**: `out_gate=zeros(1)`, forward `delta=tanh(out_gate)·damping·z`. Measured step-0 `|PLX(x)|max = 0.0`; `PYRAGATE_PLX_ZEROSTART=0` restores the old non-identity behavior. The original non-gated PL-X perturbed the backbone by `||PLX(x)-x||/||x|| = 1.0` and would have broken the step-50 checkpoint.
+- **HELIOS-X packages**: core residual bypasses C1/C2/C4 (C2 rank 512 with G/M conditioning), GCF2, PAE (B timeline + C video_cond), functional projection, UEIR, world state. PAE and projection are **wired but frozen** (zero delta, identity; HX7 calibration produced plan/pins only, no stage switch or A/B).
+- **ComfyUI compatibility stub** for missing `comfy_aimdo` / `comfy_kitchen` compiled extensions; rollback `PYRAGATE_COMFY_STUB=0`.
+- **Frontier objectives**: NSPH-V (σ-bucket target-only EMA scale + Pseudo-Huber + bounded SNR weight) and focal log-frequency loss, plus three measured comparison figures under `assets/`.
+- `reference/`-style production snapshots are documented in the SXPL companion repo; this repo now carries the active production sources under `model/` including `helios_x/`, `isara/`, `sdsx/`, `plx.py`, `multi_core.py`.
+
+### Changed
+- **Frequency claim corrected**: the generation backbone uses **DCT / WPT / LWT, no FFT**. J19 was switched from `torch.fft.rfft` to 1-D DCT-II (`PYRAGATE_J19_SIGNAL=fft` rolls back). The only FFT is a per-frame 2-D FFT inside the optional **training** loss `f_loss`. DCT was not measured faster or more memory-efficient; the benefit is semantic consistency and no complex backward.
+- README / MODEL_CARD / English overview / CITATION updated for the v3.4 FFN slot, frequency scope and frontier objectives; citation version 3.4, parameter count 2.615B.
+- Machine-specific VAE / teacher / text-encoder / ComfyUI / trace-log paths replaced with `PYRAGATE_*` environment variables; desensitization scan reports zero hits.
+
+### Measured / honest boundary
+- Strict 20-step single-variable A/B for NSPH-V + f-loss: gnorm 8.556 vs 10.196 (**-16.1%**); cos 0.7112 vs 0.7131, step time 11.06 vs 11.15 s, peak memory 16.5 GB unchanged. Loss values are **not comparable across groups**; no quality claim.
+- PL-X adds ~21% step time on the parent stack (optimizer/group scanning, not the 1.64 ms/block operator); no end-to-end 20-step A/B yet.
+- Three activation-memory rewrites (J19 gate/detail FUSE, J19 local checkpoint, SDF coupling `addcmul_`) gave zero peak-memory benefit in measured probes.
+- Latest HELIOS-X ckpt is step54: video can be produced but is still colorful mosaic. Link correctness ≠ learned capability. Default b=2/a=1 still OOMs; step50 used micro-batch=1 / accum=2.
+
 ## [3.3] - 2026-12-08
 
 Layer-2 token conditioning, structured-field slots, dead-module removal, and NaN-write guards. **No weights published; visual quality still below target.**

@@ -29,7 +29,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "tools")))
 
-TEACHER_DEFAULT = os.environ.get("PYRAGATE_TEACHER", "")
+TEACHER_DEFAULT = os.environ.get(
+    "PYRAGATE_TEACHER", "Wan5B_fastwan_m85.safetensors")
 CFG_DEFAULT = 6.0
 STEPS_DEFAULT = 20   # 保留参数位，直推理不再按采样步数走（单点 σ 前向）
 
@@ -78,7 +79,9 @@ def main():
     ap.add_argument("--latent-dir", default=os.path.join(HERE, "latents_new"))
     ap.add_argument("--prompts", default=os.path.join(HERE, "teacher_prompts.json"))
     ap.add_argument("--teacher-weight", default=TEACHER_DEFAULT)
-    ap.add_argument("--text-encoder", default=os.environ.get("PYRAGATE_TEXT_ENCODER", ""))
+    ap.add_argument("--text-encoder",
+                    default=os.environ.get("PYRAGATE_TEXT_ENCODER",
+                                           "umt5_xxl_int8.safetensors"))
     ap.add_argument("--comfy-url", default="", help="已废弃，仅兼容旧脚本；不会再访问")
     ap.add_argument("--steps", type=int, default=STEPS_DEFAULT, help="保留参数位，直推理不用")
     ap.add_argument("--cfg", type=float, default=CFG_DEFAULT)

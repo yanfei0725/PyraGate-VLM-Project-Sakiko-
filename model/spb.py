@@ -10,7 +10,10 @@
 4. 目标可以来自冻结/EMA 视频编码器（`targets=` 传入），本模块不假设
    latent slot 与真实对象一一对应。
 
-默认零门控：`out_gate` 初始 0，`tanh(0)=0`，接入后 step0 严格不影响主干。
+非零小门控：`out_gate` 初值 0.15，tanh 后 ≈0.15，保留小尺度接入；
+旧版初值 0 会让 tokens_out 恒零、summary 恒零，上游 weight 梯度整路断开
+（双零死锁）。to_s/to_r 出口仍零初始化，step0 注入 delta 严格为 0，
+不会把随机投影灌进主干；权重在主干损失回传后从零起步获得梯度。
 无 target 时前向只出 token，不算 loss（推理路径）。
 
 用法::
@@ -22,6 +25,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
@@ -49,12 +53,13 @@ class SemanticPlanningBottleneck(nn.Module):
         sem: 每个语义槽的宽度（默认 256；3072 宽主干可调到 512）。
         n_slots: 槽数（默认 16，与方案 §3 的"16 语义槽"一致）。
         align_weight: λ_align，默认 0.05（可解释的小权重起步）。
-        gate_init: 输出门初值，0 表示接入后严格恒等。
+        gate_init: 输出门初值。0.15 为非零小值（tanh 后 ≈0.15），避免门控把
+            特征整路压成零、掐断上游梯度；0 可退回旧的严格恒等行为。
         use_tokens: 是否吃逐 token 序列（False 时只用池化向量）。
     """
 
     def __init__(self, dim: int = 768, sem: int = 256, n_slots: int = 16,
-                 align_weight: float = 0.05, gate_init: float = 0.0,
+                 align_weight: float = 0.05, gate_init: float = 0.15,
                  use_tokens: bool = True, hidden: Optional[int] = None,
                  s_dim: int = 0, r_dim: int = 0) -> None:
         super().__init__()
@@ -86,6 +91,10 @@ class SemanticPlanningBottleneck(nn.Module):
             for head in (self.to_s, self.to_r):
                 nn.init.zeros_(head.weight)
                 nn.init.zeros_(head.bias)
+        # G9：共享 conf 加权 summary，并把 to_s/to_r 合并为单次投影；
+        # G9_SPB_FUSE=0 回滚。参数名/key 不变。
+        self._fuse = str(os.environ.get("G9_SPB_FUSE", "1")).strip().lower() \
+            not in ("0", "false", "no", "off")
         self._last_diag: Dict[str, Any] = {}
 
     def forward(self, pooled: torch.Tensor, *, tokens: Optional[torch.Tensor] = None,
@@ -124,14 +133,26 @@ class SemanticPlanningBottleneck(nn.Module):
         loss: Optional[torch.Tensor] = None
         diag: Dict[str, Any] = {"gate": float(gate.detach()), "n_slots": self.n_slots}
         chain_deltas = None
-        if self.to_s is not None and self.to_r is not None:
+        # G9：conf 加权 summary 在链增量与对齐损失间共享，只算一次。
+        need_summary = ((self.to_s is not None and self.to_r is not None)
+                        or (targets is not None and self.training))
+        summary = None
+        if need_summary:
             w = conf / conf.sum(dim=1, keepdim=True).clamp(min=1e-6)
             summary = (tokens_out * w.unsqueeze(-1)).sum(dim=1)
-            chain_deltas = (self.to_s(summary), self.to_r(summary))
+        if self.to_s is not None and self.to_r is not None:
+            if self._fuse:
+                ww = torch.cat([self.to_s.weight, self.to_r.weight], dim=0)
+                bb = torch.cat([self.to_s.bias, self.to_r.bias], dim=0)
+                d = F.linear(summary, ww, bb)
+                ns = self.to_s.out_features
+                chain_deltas = (d[..., :ns], d[..., ns:])
+            else:
+                chain_deltas = (self.to_s(summary), self.to_r(summary))
             diag["d_s_norm"] = float(chain_deltas[0].detach().float().norm(dim=-1).mean())
             diag["d_r_norm"] = float(chain_deltas[1].detach().float().norm(dim=-1).mean())
         if targets is not None and self.training:
-            loss, ldiag = self._align_loss(tokens_out, conf, targets)
+            loss, ldiag = self._align_loss(tokens_out, conf, targets, summary=summary)
             diag.update(ldiag)
         if self.training:
             with torch.no_grad():
@@ -142,7 +163,7 @@ class SemanticPlanningBottleneck(nn.Module):
 
     # ---- 对齐损失（唯一启用的监督项） ----
     def _align_loss(self, tokens_out: torch.Tensor, conf: torch.Tensor,
-                    targets: torch.Tensor):
+                    targets: torch.Tensor, summary: Optional[torch.Tensor] = None):
         if targets.dim() == 3:
             # [B,T,D] -> 置信度加权池化，避免把 padding 当语义
             tgt = targets.mean(dim=1)
@@ -154,8 +175,9 @@ class SemanticPlanningBottleneck(nn.Module):
             raise ValueError(
                 f"target dim {tgt.shape[-1]} != sem {self.sem}; "
                 "SPB 输出必须与目标同宽，否则对齐是在比较不同空间")
-        w = conf / conf.sum(dim=1, keepdim=True).clamp(min=1e-6)
-        summary = (tokens_out * w.unsqueeze(-1)).sum(dim=1)          # [B,sem]
+        if summary is None:
+            w = conf / conf.sum(dim=1, keepdim=True).clamp(min=1e-6)
+            summary = (tokens_out * w.unsqueeze(-1)).sum(dim=1)      # [B,sem]
         cos = F.cosine_similarity(summary, tgt.detach(), dim=-1)
         l_align = (1.0 - cos).mean()
         return self.align_weight * l_align, {

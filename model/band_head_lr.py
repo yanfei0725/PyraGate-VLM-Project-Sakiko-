@@ -44,10 +44,26 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+# 2026-12-07 torch.compile 修复：本模块 split_bands/forward 用 torch.fft.rfft2/irfft2，
+# 产生复数中间张量，Inductor 无法 codegen（"complex operators"），ROCm 上会卡死编译。
+# 圈成图外不透明调用：FFT 部分 eager 跑，其余照常编译。
+try:
+    from torch.compiler import disable as _compile_disable
+except Exception:  # torch < 2.3
+    try:
+        from torch._dynamo import disable as _compile_disable
+    except Exception:
+        def _compile_disable(fn):
+            return fn
+
 # 2026-11-29: DCT 实数后端替代 FFT 分频（能量路由不需相位）。
 from wavelet_loss import dct2, idct2, dct_band_masks
 
 _SPECTRUM_BACKEND = os.environ.get("SAKIKO_SPECTRUM_BACKEND", "wpt").lower()
+# G3/OP_008：严格等价执行层优化。置 0 一键回滚到逐带原始写法；默认 1。
+#   (a) 三次 idct2/irfft2 频带重建合为一次批调用；
+#   (b) 三个低秩子头 u/v 用 grouped conv 融合成两次 conv（共享投影读取/低秩合成）。
+_G3_FUSED = os.environ.get("G3_BANDLR_FUSED", "1") != "0"
 
 try:  # 包内导入 / 平铺导入两种部署方式都兼容
     from .x0_fourier_band_loss import _band_masks
@@ -164,6 +180,7 @@ class MultiBandLowRankHead(nn.Module):
 
     # ------------------------------------------------------------- frequency
     @torch.no_grad()
+    @_compile_disable
     def split_bands(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """把 4D [N,C,H,W] 特征在频谱上拆成 low/mid/high 三个空间分量。
 
@@ -175,9 +192,19 @@ class MultiBandLowRankHead(nn.Module):
         masks = self._get_masks(h, w, x.device, torch.float32)
         if self.backend != 'fft':
             f = dct2(x.float())
+            fH, fW = f.shape[-2], f.shape[-1]
+            if _G3_FUSED:
+                mb = torch.stack(masks, dim=0).view(3, 1, 1, fH, fW)
+                b3 = idct2(f.unsqueeze(0) * mb)            # [3,N,C,H,W]
+                return b3[0], b3[1], b3[2]
             bands = tuple(idct2(f * m) for m in masks)
         else:
             f = torch.fft.rfft2(x.float(), dim=(-2, -1), norm="ortho")
+            fH, fW = f.shape[-2], f.shape[-1]
+            if _G3_FUSED:
+                mb = torch.stack(masks, dim=0).view(3, 1, 1, fH, fW)
+                b3 = torch.fft.irfft2(f.unsqueeze(0) * mb, s=(h, w), dim=(-2, -1), norm="ortho")
+                return b3[0], b3[1], b3[2]
             bands = tuple(
                 torch.fft.irfft2(f * m, s=(h, w), dim=(-2, -1), norm="ortho")
                 for m in masks
@@ -202,6 +229,7 @@ class MultiBandLowRankHead(nn.Module):
         return torch.sqrt(gx.pow(2) + gy.pow(2) + eps).mean()
 
     # ----------------------------------------------------------------- forward
+    @_compile_disable
     def forward(self, x: torch.Tensor) -> Dict[str, torch.Tensor]:
         """前向。
 
@@ -227,25 +255,53 @@ class MultiBandLowRankHead(nn.Module):
         shared = self.shared_up(self.shared_down(x))
 
         # 2) 频谱分频。统一在 fp32 上做（bf16 在这类变换上不稳）。
+        # G3(a)：三次 idct2/irfft2 合为一次批调用（频带作 batch 维）。
         masks = self._get_masks(h, w, x.device, torch.float32)
         if self.backend != 'fft':
             f = dct2(shared.float())
-            b_l = idct2(f * masks[0]).to(dtype=x.dtype)
-            b_m = idct2(f * masks[1]).to(dtype=x.dtype)
-            b_h = idct2(f * masks[2]).to(dtype=x.dtype)
+            fH, fW = f.shape[-2], f.shape[-1]
+            if _G3_FUSED:
+                mb = torch.stack(masks, dim=0).view(3, 1, 1, fH, fW)
+                b3 = idct2(f.unsqueeze(0) * mb).to(dtype=x.dtype)  # [3,N,C,H,W]
+                b_l, b_m, b_h = b3[0], b3[1], b3[2]
+            else:
+                b_l = idct2(f * masks[0]).to(dtype=x.dtype)
+                b_m = idct2(f * masks[1]).to(dtype=x.dtype)
+                b_h = idct2(f * masks[2]).to(dtype=x.dtype)
         else:
             f = torch.fft.rfft2(shared.float(), dim=(-2, -1), norm="ortho")
-            b_l = torch.fft.irfft2(f * masks[0], s=(h, w), dim=(-2, -1),
-                                   norm="ortho").to(dtype=x.dtype)
-            b_m = torch.fft.irfft2(f * masks[1], s=(h, w), dim=(-2, -1),
-                                   norm="ortho").to(dtype=x.dtype)
-            b_h = torch.fft.irfft2(f * masks[2], s=(h, w), dim=(-2, -1),
-                                   norm="ortho").to(dtype=x.dtype)
+            fH, fW = f.shape[-2], f.shape[-1]
+            if _G3_FUSED:
+                mb = torch.stack(masks, dim=0).view(3, 1, 1, fH, fW)
+                b3 = torch.fft.irfft2(f.unsqueeze(0) * mb, s=(h, w), dim=(-2, -1),
+                                      norm="ortho").to(dtype=x.dtype)
+                b_l, b_m, b_h = b3[0], b3[1], b3[2]
+            else:
+                b_l = torch.fft.irfft2(f * masks[0], s=(h, w), dim=(-2, -1),
+                                       norm="ortho").to(dtype=x.dtype)
+                b_m = torch.fft.irfft2(f * masks[1], s=(h, w), dim=(-2, -1),
+                                       norm="ortho").to(dtype=x.dtype)
+                b_h = torch.fft.irfft2(f * masks[2], s=(h, w), dim=(-2, -1),
+                                       norm="ortho").to(dtype=x.dtype)
 
         # 3) 每带低秩子头。
-        o_l = self.v_l(self.u_l(b_l)).to(dtype=x.dtype)
-        o_m = self.v_m(self.u_m(b_m)).to(dtype=x.dtype)
-        o_h_raw = self.v_h(self.u_h(b_h))
+        # G3(b)：三带沿通道拼接 + grouped conv，把 6 次 1x1 conv 融合成 2 次。
+        # 逐带输出通道与各自权重、偏置一一对应，数学与单独 conv 逐元素一致。
+        if _G3_FUSED:
+            uf = torch.cat((self.u_l.weight, self.u_m.weight, self.u_h.weight), dim=0)
+            vf = torch.cat((self.v_l.weight, self.v_m.weight, self.v_h.weight), dim=0)
+            bf = torch.cat((self.v_l.bias, self.v_m.bias, self.v_h.bias), dim=0)
+            bcat = torch.cat((b_l, b_m, b_h), dim=1)
+            uout = F.conv2d(bcat, uf, groups=3)
+            oout = F.conv2d(uout, vf, bias=bf, groups=3)
+            od = self.out_dim
+            o_l = oout[:, :od].to(dtype=x.dtype)
+            o_m = oout[:, od:2 * od].to(dtype=x.dtype)
+            o_h_raw = oout[:, 2 * od:]
+        else:
+            o_l = self.v_l(self.u_l(b_l)).to(dtype=x.dtype)
+            o_m = self.v_m(self.u_m(b_m)).to(dtype=x.dtype)
+            o_h_raw = self.v_h(self.u_h(b_h))
 
         # 4) 高频在原始频谱上再乘冻结 high 掩膜（不做 latent 空间硬限制）。
         if self.high_mask_enabled:
@@ -359,3 +415,19 @@ class MultiBandLowRankHead(nn.Module):
         if only_trainable:
             return sum(p.numel() for p in self.parameters() if p.requires_grad)
         return sum(p.numel() for p in self.parameters())
+
+
+# ----------------------------------------------------------------------
+# OPT-IN 功能增强（默认关闭，生产不实例化）：可学习频率基。
+# 在冻结 DCT/FFT 掩膜上叠加可学习逐带增益；仅显式构造本类时新增
+# ``g3_band_bias`` state_dict key，默认 MultiBandLowRankHead 完全不受影响。
+# ----------------------------------------------------------------------
+class MultiBandLowRankHeadLearnableBasis(MultiBandLowRankHead):
+    def __init__(self, *args, basis_init: float = 0.0, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.g3_band_bias = nn.Parameter(torch.full((3,), float(basis_init)))
+
+    def _get_masks(self, h, w, device, dtype):
+        base = super()._get_masks(h, w, device, dtype)
+        gains = torch.sigmoid(self.g3_band_bias).to(dtype)
+        return tuple(m * g for m, g in zip(base, gains))

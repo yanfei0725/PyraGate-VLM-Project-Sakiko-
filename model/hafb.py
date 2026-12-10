@@ -29,18 +29,38 @@
      其前置层才解除零梯度。这一点由 verify_hafb 的梯度探针守护。
 """
 
+import os
 from typing import Optional, Tuple
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+# J-05：GRN 归约统一走 fused_norm 的 helper（可配置归约轴）。
+# 两种导入上下文（顶层模块 / 包内相对）都兼容；拿不到时退回逐值相同的本地实现。
+try:
+    from .fused_norm import _grn_reduce as _grn_reduce_shared
+except Exception:  # pragma: no cover - 顶层 import 场景
+    try:
+        from fused_norm import _grn_reduce as _grn_reduce_shared
+    except Exception:  # pragma: no cover - 独立文件加载场景
+        _grn_reduce_shared = None
+
+# OPT-IN 功能增强（默认全关，数学/state_dict/签名不变）：
+#   G4_HAFB_SHARED_DW=1  同一 depthwise 核共享到三路分支（改数学）
+#   G4_HAFB_HIGH_ORDER=1 多一级递归门控张量交互（改数学）
+_G4_SHARED_DW = os.environ.get("G4_HAFB_SHARED_DW", "0") == "1"
+_G4_HIGH_ORDER = os.environ.get("G4_HAFB_HIGH_ORDER", "0") == "1"
+
 
 class GRN(nn.Module):
     """Global Response Normalization（channels-last，输入 [..., C]）。
 
     gamma/beta 零初始化 -> 起步严格恒等；训练后获得通道竞争能力。
+    归约轴类属性默认为 (1,2)（H,W），与原始实现一致，可 opt-in 覆盖。
     """
+
+    _grn_reduce_dims = (1, 2)
 
     def __init__(self, dim: int, eps: float = 1e-6):
         super().__init__()
@@ -49,7 +69,10 @@ class GRN(nn.Module):
         self.eps = float(eps)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: [N, H, W, C]；按 (H, W) 求 L2 范数得到逐通道能量
+        if _grn_reduce_shared is not None:
+            return _grn_reduce_shared(x, self.gamma, self.beta,
+                                      self.eps, self._grn_reduce_dims)
+        # 兜底：与原实现逐运算相同
         gx = torch.norm(x, p=2, dim=(1, 2), keepdim=True)
         nx = gx / (gx.mean(dim=-1, keepdim=True) + self.eps)
         return x + self.gamma * (x * nx) + self.beta
@@ -76,10 +99,25 @@ def _as_sigma_bt(sigma, batch: int, frames: int, device, dtype) -> torch.Tensor:
     if s.dim() == 2:
         if s.shape == (batch, frames):
             return s.reshape(-1)
+        # 2026-12-07 micro-batch 修复：sigma 常以 [B,1] 传入（train_staged 的
+        # t.float().view(-1,1)）。旧代码只判 shape[0]==1，B=1 时恰好被展开成 [T]，
+        # B=2 时掉进 fallback 只返回 2 个元素，下游 cat 在 dim0 撞 8 直接崩。
+        # 这里显式识别 [B,1] 并按帧展开。
+        if s.shape[0] == batch and s.shape[1] == 1:
+            return s.expand(batch, frames).reshape(-1)
         if s.shape[0] == 1:
             return s.expand(batch, frames).reshape(-1)
-        return s.reshape(-1)[: batch * frames]
-    return s.reshape(-1)[: batch * frames]
+        if s.shape[0] == batch * frames:
+            return s.reshape(-1)
+        _flat = s.reshape(-1)
+        if _flat.numel() >= batch * frames:
+            return _flat[: batch * frames]
+        # 元素不足：广播首值，绝不返回短张量（短张量会让下游 cat 形状崩）
+        return _flat[:1].expand(batch * frames)
+    _flat = s.reshape(-1)
+    if _flat.numel() >= batch * frames:
+        return _flat[: batch * frames]
+    return _flat[:1].expand(batch * frames)
 
 
 class HAFB_HG(nn.Module):
@@ -98,6 +136,10 @@ class HAFB_HG(nn.Module):
     """
 
     needs_grid = True   # 与 HGConvGLU 一致：需要 (T,H,W) 才能还原网格
+
+    # OPT-IN 类级开关（构造签名不变）
+    _g4_shared_dw = _G4_SHARED_DW
+    _g4_high_order = _G4_HIGH_ORDER
 
     def __init__(self, dim: int, cond_dim: int = 0,
                  channel_divisor: int = 4, rank_divisor: int = 4,
@@ -126,7 +168,8 @@ class HAFB_HG(nn.Module):
 
         self.norm = nn.RMSNorm(a, eps=float(eps))
 
-        # 低秩：只在 1/4 通道上做投影
+        # 低秩：只在 1/4 通道上做投影。三路 a/b/c 已经合并为一次 GEMM
+        # （in_proj: a -> 3r），无需再拆三个 Linear；这里 split 只是视图。
         self.in_proj = nn.Linear(a, 3 * r, bias=False)
         # 空间混合只在压缩后的 hidden 维上做
         self.dwconv = nn.Conv2d(r, r, kernel_size=3, padding=1,
@@ -219,19 +262,29 @@ class HAFB_HG(nn.Module):
         active = self.norm(active_raw)
 
         # ---- 低秩投影 -> 网格 -> 递归门控空间混合 ----
+        # 三路投影已由 in_proj(a->3r) 合并为单次 GEMM（无新参数/新 key）。
+        # 注意：曾尝试用 channels-last split 省掉整块 contiguous 拷贝，但 b/c
+        # 分支的 stride 与 a 不一致，CPU fp32 实测 0.84x 回退，已撤回。
         u = self.in_proj(active)                                  # [BT,H,W,3r]
         u = u.permute(0, 3, 1, 2).contiguous()                    # [BT,3r,H,W]
         a_, b_, c_ = u.chunk(3, dim=1)                            # [BT,r,H,W]
-        a_ = self.dwconv(a_)                                      # 邻域混合
+        a_ = self.dwconv(a_)                                      # 邻域混合（共享核）
         a_ = a_.permute(0, 2, 3, 1)                               # [BT,H,W,r]
         b_ = b_.permute(0, 2, 3, 1)
         c_ = c_.permute(0, 2, 3, 1)
+        if self._g4_shared_dw:
+            # OPT-IN：同一 depthwise 核作用于 b/c 两路（改变数学，默认关）
+            b_ = self.dwconv(b_.permute(0, 3, 1, 2).contiguous()).permute(0, 2, 3, 1)
+            c_ = self.dwconv(c_.permute(0, 3, 1, 2).contiguous()).permute(0, 2, 3, 1)
         # 两级递归门控（gnConv 思路）
         b_ = b_ * torch.sigmoid(a_)
         c_ = c_ * torch.sigmoid(b_)
         h = a_ + b_ + c_
+        if self._g4_high_order:
+            # OPT-IN：第三级高阶张量交互（改变数学，默认关）
+            h = h + c_ * torch.sigmoid(a_ + b_)
 
-        # ---- GRN 通道校准 ----
+        # ---- GRN 通道校准（统一 helper，归约轴可配置） ----
         h = self.grn(h)
 
         # ---- 噪声条件调制 ----
@@ -241,7 +294,7 @@ class HAFB_HG(nn.Module):
         # ---- 回到原通道，散射回写 ----
         delta = self.out_proj(h)                                   # [BT,H,W,a]
         updated = active_raw + delta                               # 严格恒等（delta=0）
-        y = torch.index_copy(x_bt, -1, self.active_idx, updated)    # [BT,H,W,C]
+        y = torch.index_copy(x_bt, -1, self.active_idx, updated)   # [BT,H,W,C]
         return y.reshape(B, T, H, W, C)
 
 

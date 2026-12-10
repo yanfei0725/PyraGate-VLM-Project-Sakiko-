@@ -174,12 +174,13 @@ class SemanticRepresentationFeedback(nn.Module):
         d_r = (a_tex * self.p_texture(tex)).unsqueeze(1)                 # [B,1,R]
 
         with torch.no_grad():
+            # 诊断遥测留 GPU 标量：原先每 forward 6 次 GPU→CPU 同步。
             self._last_stats = {
-                "alpha_scene": float(a_scene.mean()),
-                "alpha_object": float(a_obj.mean()),
-                "alpha_texture": float(a_tex.mean()),
-                "d_cond_norm": float(d_cond.float().norm()),
-                "d_s_norm": float(d_s.float().norm()),
-                "d_r_norm": float(d_r.float().norm()),
+                "alpha_scene": a_scene.float().mean(),
+                "alpha_object": a_obj.float().mean(),
+                "alpha_texture": a_tex.float().mean(),
+                "d_cond_norm": d_cond.float().norm(),
+                "d_s_norm": d_s.float().norm(),
+                "d_r_norm": d_r.float().norm(),
             }
         return d_s, d_r, d_cond, self._last_stats

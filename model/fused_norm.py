@@ -21,11 +21,53 @@ GRN 的作用与安全边界：
   ``<prefix>.grn.gamma`` / ``.grn.beta``   新增 -> 必须归 FRESH
 """
 
-from typing import Optional
+import os
+from typing import Optional, Union
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+
+# --------------------------------------------------------------------------- #
+# J-05: 统一 GRN 归约 helper
+#
+# GRNChannel(本文件，reduce=-2)、GRN(hafb.py，reduce=(1,2)) 原先各自手写
+# "L2 归约 -> 通道均值 -> 残差校准"。这里提取为唯一实现，归约轴由参数配置；
+# 通道维固定为最后一维。默认公式与两个原始实现逐运算一致（严格等价）。
+#
+# 回滚开关：G4_GRN_FUSED_STAGED=0（默认）走原始逐运算；
+#           =1 走 addcmul 分阶段单内核写回（opt-in，非逐位等价，见下）。
+# --------------------------------------------------------------------------- #
+_G4_GRN_STAGED = os.environ.get("G4_GRN_FUSED_STAGED", "0") == "1"
+
+ReduceAxes = Union[int, tuple]
+
+
+def _grn_reduce(x: torch.Tensor, gamma: torch.Tensor, beta: torch.Tensor,
+                eps: float, reduce_dims: ReduceAxes) -> torch.Tensor:
+    """按 ``reduce_dims`` 做 L2 归约的 GRN（最后一维永远是通道维）。
+
+    严格等价路径与原始实现逐运算一致：
+        gx = ||x||_2 over reduce_dims (keepdim)
+        nx = gx / (mean_C(gx) + eps)
+        y  = x + gamma * (x * nx) + beta
+
+    ``reduce_dims`` 可为 int 或 tuple，因此 [..., L, C] 的 GRNChannel
+    (reduce=-2) 与 [N,H,W,C] 的 GRN (reduce=(1,2)) 共用同一实现。
+    """
+    if isinstance(reduce_dims, int):
+        dims: tuple = (reduce_dims,)
+    else:
+        dims = tuple(reduce_dims)
+    gx = torch.norm(x, p=2, dim=dims, keepdim=True)            # [..., 1, C]
+    nx = gx / (gx.mean(dim=-1, keepdim=True) + eps)
+    if _G4_GRN_STAGED:
+        # OPT-IN 分阶段归约：addcmul 把 "逐元素残差写回" 合成一个内核，
+        # 少一次 x*nx 临时。实测 fp32 最大差 ~2.4e-7（非逐位等价），
+        # 因此默认关闭；打开仅用于性能探针，不改变 state_dict / 签名。
+        return torch.addcmul(x, gamma * nx, x) + beta
+    return x + gamma * (x * nx) + beta
 
 
 class GRNChannel(nn.Module):
@@ -33,7 +75,12 @@ class GRNChannel(nn.Module):
 
     ``gx = ||x||_2``（沿 L），``nx = gx / mean_C(gx)``，
     ``y = x + gamma * (x * nx) + beta``。gamma/beta 零初始化 -> 恒等。
+
+    ``_grn_reduce_dims`` 为类级可配置归约轴（默认 -2，与原实现一致）；
+    构造签名/参数名/state_dict key 完全不变，改轴需显式赋值 -> opt-in。
     """
+
+    _grn_reduce_dims: ReduceAxes = -2
 
     def __init__(self, dim: int, eps: float = 1e-6):
         super().__init__()
@@ -49,9 +96,7 @@ class GRNChannel(nn.Module):
         # 不做"gamma 全零就短路"的优化：判断零值需要一次 host 同步，
         # 每层每步几十次同步比省下的这次归约昂贵得多。零初始化时
         # 数学上已经严格恒等，直接算即可。
-        gx = torch.norm(x, p=2, dim=-2, keepdim=True)          # [..., 1, C]
-        nx = gx / (gx.mean(dim=-1, keepdim=True) + self.eps)
-        return x + g * (x * nx) + b
+        return _grn_reduce(x, g, b, self.eps, self._grn_reduce_dims)
 
     def extra_repr(self) -> str:
         return f"dim={self.gamma.numel()} eps={self.eps}"
@@ -75,6 +120,8 @@ class FusedLNGRN(nn.Module):
         self.grn: Optional[GRNChannel] = GRNChannel(dim) if grn else None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # 单次 F.layer_norm 融合读取；GRN 的归约走统一 helper（分阶段可切）。
+        # 默认逐运算与原版一致：weight/bias 各 cast 一次后不再产生中间副本。
         y = F.layer_norm(x, (self.weight.numel(),),
                          self.weight.to(x.dtype), self.bias.to(x.dtype),
                          self.eps)

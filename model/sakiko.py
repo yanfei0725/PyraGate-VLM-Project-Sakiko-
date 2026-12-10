@@ -60,6 +60,47 @@ from typing import Optional, Tuple, List, Dict, Any
 
 import torch
 import torch.nn as nn
+
+# 2026-12-09 统一显存管理策略层（SAC / TapeSAC / SXPL-aware）。
+# 默认开、各自独立回滚；不静默跳过 SXPL 梯度路径。
+try:
+    from activation_policy import (
+        get_policy as _get_act_policy, outer_ckpt as _outer_ckpt,
+        sxpl_nested_suppressed as _sxpl_nested_suppressed,
+    )
+except ImportError:
+    try:
+        from .activation_policy import (
+            get_policy as _get_act_policy, outer_ckpt as _outer_ckpt,
+            sxpl_nested_suppressed as _sxpl_nested_suppressed,
+        )
+    except ImportError:
+        _get_act_policy = _outer_ckpt = _sxpl_nested_suppressed = None
+
+# 2026-12-10 主干可逆残差（默认关；PYRAGATE_MAIN_REVERSIBLE=1 显式开启）。
+# 端到端实测：可逆 ON 比 OFF 慢 23%（bwd 8.38s vs 4.78s）且多吃 250MB，
+# 详见 reversible_main.main_reversible_enabled() 的 A/B 表。
+# 不改动外部接口，skip/tap/gidx/head 全部保持原样。
+try:
+    from reversible_main import (
+        ReversibleResidual as _ReversibleResidual,
+        main_reversible_enabled as _main_reversible_enabled,
+        custom_backward_enabled as _custom_bwd_enabled,
+        reversible_mode as _rev_mode,
+    )
+except ImportError:
+    try:
+        from .reversible_main import (
+            ReversibleResidual as _ReversibleResidual,
+            main_reversible_enabled as _main_reversible_enabled,
+            custom_backward_enabled as _custom_bwd_enabled,
+            reversible_mode as _rev_mode,
+        )
+    except ImportError:
+        _ReversibleResidual = None
+        _main_reversible_enabled = lambda: False
+        _custom_bwd_enabled = lambda: False
+        _rev_mode = lambda: "midpoint"
 import torch.nn.functional as F
 import torch.utils.checkpoint as _ckpt      # 梯度检查点（V2-23）
 
@@ -137,6 +178,103 @@ except ImportError:
         from .hg_convglu import HGConvGLU as _HGConvGLU
     except ImportError:
         _HGConvGLU = None
+
+# 2026-12-09：SXPL 作为主干 FFN 的低秩替换（用户拍板：旁挂学不进主干，
+# 改为直接替换 FFN，省参数 + 让 SXPL 真正进主干前向）。缺文件时降级 None。
+try:
+    from dpl import DPLCore as _DPLCore, DPLConfig as _DPLConfig
+except ImportError:
+    try:
+        from .dpl import DPLCore as _DPLCore, DPLConfig as _DPLConfig
+    except ImportError:
+        _DPLCore = None
+        _DPLConfig = None
+
+# 2026-12-10 多核并行单元（论文口径，用户指定）：
+# H' = H + W_o[ αA(H) + βB(H) + γC(H) ]，A=张量交互 / B=谱算子 / C=几何关系。
+# 用于 FFN 容量回填；缺文件时降级为原来的门控 SwiGLU 旁路。
+try:
+    from multi_core import ParallelMultiCore as _ParallelMultiCore
+except ImportError:
+    try:
+        from .multi_core import ParallelMultiCore as _ParallelMultiCore
+    except ImportError:
+        _ParallelMultiCore = None
+
+# 2026-12-10 PL-X 四组件（多速率状态/跨深度记忆/自适应阻尼/选择性容量）：
+# 无状态设计，与 checkpoint 重算兼容；每 N 块注入一个，默认关密度由 env 控制。
+try:
+    from plx import PLXBlock as _PLXBlock
+except ImportError:
+    try:
+        from .plx import PLXBlock as _PLXBlock
+    except ImportError:
+        _PLXBlock = None
+
+# 2026-12-10 HELIOS-X HX3 核心接入（C1/C2/C4 残差旁路）：
+# 只接能进视频前向的核心；ueir/world/pae/gcf2/projection 不是同构张量模块，
+# 不硬接。默认开，回滚 PYRAGATE_HELIOS_X=0 / EVERY=0。
+try:
+    from helios_x_bridge import (
+        HeliosXCoreResidual as _HeliosXCoreResidual,
+        helios_x_enabled as _helios_x_enabled,
+        helios_x_every as _helios_x_every,
+        helios_x_c2_rank as _helios_x_c2_rank,
+        helios_x_cond_enabled as _helios_x_cond_enabled,
+        parse_cores as _helios_x_parse_cores,
+    )
+except ImportError:
+    try:
+        from .helios_x_bridge import (
+            HeliosXCoreResidual as _HeliosXCoreResidual,
+            helios_x_enabled as _helios_x_enabled,
+            helios_x_every as _helios_x_every,
+            helios_x_c2_rank as _helios_x_c2_rank,
+            helios_x_cond_enabled as _helios_x_cond_enabled,
+            parse_cores as _helios_x_parse_cores,
+        )
+    except ImportError:
+        _HeliosXCoreResidual = None
+        _helios_x_enabled = lambda: False
+        _helios_x_every = lambda: 0
+        _helios_x_c2_rank = lambda: 512
+        _helios_x_cond_enabled = lambda: False
+        _helios_x_parse_cores = lambda: ()
+
+# 2026-12-11 HELIOS-X 扩展子系统（HX1 UEIR / HX5 GCF2 / HX7 Projection 冻结）。
+# HX2 WorldState 在 helios_x_bridge 里接 C2 的 M；HX4 PAE 接采样输出侧。
+try:
+    from helios_x_ext_bridge import (
+        HeliosXExtBridge as _HeliosXExtBridge,
+        helios_x_ext_enabled as _helios_x_ext_enabled,
+    )
+except ImportError:
+    try:
+        from .helios_x_ext_bridge import (
+            HeliosXExtBridge as _HeliosXExtBridge,
+            helios_x_ext_enabled as _helios_x_ext_enabled,
+        )
+    except ImportError:
+        _HeliosXExtBridge = None
+        _helios_x_ext_enabled = lambda: False
+
+# 2026-12-10 随机量化激活压缩（ActNN 思路，ROCm torch2.x 自研）：
+# checkpoint 保存的块输入 z 改为 int8 + per-group scale，前向逐位等价、
+# 反向无偏重建。实测双重负收益（慢5.4% + 峰值反增0.30GB + b=4 多占678MB），
+# 故默认关；PYRAGATE_SQACT=1 实验开启。实现与自测保留作实验资产。
+try:
+    from stochastic_act import (quant_checkpoint as _quant_checkpoint,
+                                sqact_enabled as _sqact_enabled,
+                                SQActStats as _SQActStats)
+except ImportError:
+    try:
+        from .stochastic_act import (quant_checkpoint as _quant_checkpoint,
+                                     sqact_enabled as _sqact_enabled,
+                                     SQActStats as _SQActStats)
+    except ImportError:
+        _quant_checkpoint = None
+        _sqact_enabled = None
+        _SQActStats = None
 
 # 2026-12-02 HOM-3：HGM 混合分支的 FFN 构造器。
 # 注意用 build_hgm_fused（**构造时**解析基类）而不是直接绑一个类：
@@ -231,7 +369,7 @@ except Exception:                                    # 算子包缺失/版本不
 
 # 小门控/零起步参数：训练时必须 fp32 + 独立优化器，否则会被 bf16 参数舍入
 # 和 Adafactor 的 eps2 尺度下限一起冻死（5044 步 local_conv.gate 卡在 1/512）。
-_GATE_NAME_SUFFIXES = ("scale_shift_table", "out_gate", ".gate")
+_GATE_NAME_SUFFIXES = ("scale_shift_table", "out_gate", ".gate", ".pool_gate")
 
 
 def is_gate_param(name: str) -> bool:
@@ -469,6 +607,127 @@ class _PseudoPlan:
 
 
 # ---------------------------------------------------------------------------
+# G7 (OP_094–122) 执行层等价优化 helpers（2026-12-10）
+# ---------------------------------------------------------------------------
+# 约束：只做执行层等价改写；不改构造/forward 签名、参数名、初始化语义、
+# state_dict key、默认配置。缓存全部是模块级普通容器，不进 state_dict。
+# 权重缓存按 (data_ptr, _version, shape, dtype, device) 失效：optimizer
+# 原地更新会递增 _version，.to()/重新赋值会换 data_ptr，因此不会用到陈旧权重。
+
+_G7_W_CACHE: dict = {}
+_G7_W_CACHE_MAX = 16
+
+
+def _g7_wkey(tensors) -> tuple:
+    return tuple(
+        (t.data_ptr(), getattr(t, "_version", 0), tuple(t.shape),
+         str(t.dtype), str(t.device))
+        for t in tensors
+    )
+
+
+def _g7_cache_put(key, value):
+    if len(_G7_W_CACHE) >= _G7_W_CACHE_MAX:
+        # 只保留最近一条；版本键保证旧条目本来也已失效。
+        _G7_W_CACHE.clear()
+    _G7_W_CACHE[key] = value
+
+
+def _g7_can_fuse(x: torch.Tensor, weights) -> bool:
+    """混合精度/autocast 下回退 eager，避免改变 cast 时点。"""
+    if torch.is_autocast_enabled() or torch.is_autocast_cpu_enabled():
+        return False
+    w0 = weights[0]
+    return (x.device == w0.device and x.dtype == w0.dtype
+            and all(w.device == w0.device and w.dtype == w0.dtype
+                    and w.ndim == 2 for w in weights))
+
+
+def _g7_make_composed_fn(slices, composed):
+    """工厂：闭包携带切片计划与合成权重，apply 只收张量参数。"""
+    slices = tuple(slices)
+
+    class _G7ComposedLinear(torch.autograd.Function):
+        """单次 GEMM：out = x @ composed.T，梯度按 slices 散射回各参数。"""
+
+        @staticmethod
+        def forward(ctx, x, *tensors):
+            ctx.save_for_backward(x, composed)
+            return F.linear(x, composed)
+
+        @staticmethod
+        def backward(ctx, grad_out):
+            x, w = ctx.saved_tensors
+            grad_x = grad_out.matmul(w)
+            go = grad_out.reshape(-1, grad_out.shape[-1])
+            xi = x.reshape(-1, x.shape[-1])
+            grad_w = go.transpose(0, 1).matmul(xi)
+            return (grad_x,) + tuple(grad_w[so, si] for so, si in slices)
+
+    return _G7ComposedLinear
+
+
+def _g7_composed_linear(x, tensors, slices, key):
+    """按 key 缓存合成权重与 Function 类型，单次 GEMM 代替多次 Linear。"""
+    cached = _G7_W_CACHE.get(key)
+    if cached is None:
+        with torch.no_grad():
+            out_dim = sum(int(t.shape[0]) for t in tensors)
+            # 块对角：in 维是各组切片之和；cat：每组切片是 full slice。
+            in_dim = max(int(s[1].stop) if s[1].stop is not None
+                         else int(tensors[0].shape[1]) for s in slices)
+            composed = x.new_zeros(out_dim, in_dim)   # 非对角块必须为零
+            for t, (so, si) in zip(tensors, slices):
+                composed[so, si].copy_(t.detach())
+        cached = (composed, _g7_make_composed_fn(slices, composed))
+        _g7_cache_put(key, cached)
+    composed, fn = cached
+    return fn.apply(x, *tensors)
+
+
+def _g7_cat_linear(x, weights, key):
+    """同输入多个 Linear -> 一次 GEMM（权重沿 out 维 cat）。"""
+    full = slice(None)
+    slices = [(slice(i * int(w.shape[0]), (i + 1) * int(w.shape[0])), full)
+              for i, w in enumerate(weights)]
+    return _g7_composed_linear(x, weights, slices, key)
+
+
+def _g7_rms_norm(x, weight, eps: float, dim: int) -> torch.Tensor:
+    """共享归约入口：F.rms_norm 内部 fp32 累加，weight 需与 x 同 dtype。"""
+    return F.rms_norm(x, (dim,), weight, eps=eps)
+
+
+def _g7_attn_backend(name: str) -> str:
+    """默认 math/等价；显式指定的 flash/AITER/新后端原样透传（已是 opt-in）。
+
+    只把默认 "auto" 钉到 math：消除后端选择的不确定性（ROCm 上 flash/
+    efficient 内核无效），不改变显式后端请求的语义。
+    """
+    if str(name).lower() == "auto" and str(
+            os.environ.get("SAKIKO_G7_ATTN_OPTIN", "")).lower() not in (
+            "1", "true", "yes"):
+        return "math"
+    return name
+
+
+@lru_cache(maxsize=128)
+def _g7_token_plan(B: int, T: int, H: int, W: int, C: int):
+    """纯 Python token reshape 计划缓存（不缓存张量，不进 state_dict）。"""
+    N = T * H * W
+    return {
+        "n": N,
+        "spatial_in": (B, T, H * W, C),
+        "spatial_out": (B, T, H * W, C),
+        "temporal_in": (B, T, H, W, C),
+        "temporal_perm": (0, 2, 3, 1, 4),
+        "temporal_out": (B, H, W, T, C),
+        "temporal_perm_back": (0, 3, 1, 2, 4),
+        "out_perm": (0, 7, 1, 4, 2, 5, 3, 6),
+    }
+
+
+# ---------------------------------------------------------------------------
 # 基础构件
 # ---------------------------------------------------------------------------
 
@@ -482,9 +741,8 @@ class RMSNorm(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         # L0: F.rms_norm 单融合核替手写 .float() 往返（fp32 diff=0 已验证）。
-        # F.rms_norm(x, normalized_shape, weight, eps) 内部 fp32 累加。
-        # 注意：weight 需与 x 同 dtype（F.rms_norm 不做隐式提升）。
-        return F.rms_norm(x, (self.dim,), self.weight, eps=self.eps)
+        # G7: 统一走共享归约 helper（与 QwenRMSNorm 风格同入口），语义不变。
+        return _g7_rms_norm(x, self.weight, self.eps, self.dim)
 
 
 def modulate(x: torch.Tensor, shift: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
@@ -584,10 +842,291 @@ class SwiGLU(nn.Module):
         t = self.log_threshold.exp()
         if t_cond is not None:                       # 阶段2：逐 token 阈值（VLM Slot）
             t = t + t_cond
+        # G7: |z| 复用一次；分段逐元素融合，少一个临时张量，数值与旧式一致。
+        az = z.abs()
         lo = F.silu(z)
-        hi = F.silu(t) + (z.abs() - t) * self.compress_slope * torch.sign(z)
-        act = torch.where(z.abs() < t, lo, hi)
+        hi = F.silu(t) + (az - t) * self.compress_slope * torch.sign(z)
+        act = torch.where(az < t, lo, hi)
         return self.w3(act * v)
+
+
+class _SXPLFFN(nn.Module):
+    """SXPL(DPLCore) 作为主干 FFN 的低秩替换层（2026-12-09 用户拍板）。
+
+    动机：SXPL shadow 旁挂不进主干，学了不生效；改为主干 FFN 直接替换，
+    ①省参数（41M vs HGConvGLU 75.5M，每块省 34.5M）
+    ②SXPL 真正进主干前向。
+    step0 恒等（out 零初始化 + alpha≈0）→ FFN 输出为 0 → 主干残差 x+0，
+    旧 ckpt 权重可安全丢弃，训练逐步学开（实测 it1 起全部参数有梯度）。
+
+    接口与 SwiGLU/HGConvGLU 对齐：needs_grid=True, forward(x, t_cond=None, grid=None)。
+    回滚：ffn_type != "sxpl" 即走原路径（默认 hg/swiglu 完全不变）。
+    """
+    needs_grid = True
+
+    def __init__(self, dim: int, hidden_dim: Optional[int] = None,
+                 groups: int = 8, rank: int = 256, depth: int = 1,
+                 expand: bool = False, multi_core_on: bool = False,
+                 plx_on: bool = False, r2_joint_on: bool = False,
+                 helios_x_on: bool = False, **kwargs):
+        super().__init__()
+        if _DPLCore is None or _DPLConfig is None:
+            raise RuntimeError("SXPL FFN 需要 model/dpl.py（DPLCore/DPLConfig）")
+        self.dim = int(dim)
+        self.groups = int(groups)
+        self.rank = int(rank)
+        self.depth = int(depth)
+        cfg = _DPLConfig.from_env(dim=int(dim), groups=int(groups))
+        # 尊重 sem_reread 的 rank 旋钮（同源），默认 256。
+        try:
+            _r = int(os.environ.get("PYRAGATE_SXPL_FFN_RANK", str(int(rank))))
+            if _r > 0:
+                cfg.coupling_rank = min(cfg.coupling_rank, _r)
+        except Exception:
+            pass
+        self.core = _DPLCore(cfg)
+        # 2026-12-09 显存优化：DPLCore 的四个 [D,D] 全尺寸投影
+        # （spatial.out / functional.out / coupling.s_from_f / f_from_s）
+        # 每个 9.4M 参数、在 5376 token 上产生大激活。替换为低秩 D->r->D，
+        # 第二层零初始化保持 step0 恒等（tanh(0)=0 调制门仍为 1）。
+        # 只作用于 FFN 替换路径，不影响 DPL shadow。回滚 PYRAGATE_SXPL_FFN_LR_OUT=0。
+        self.lr_out = str(os.environ.get("PYRAGATE_SXPL_FFN_LR_OUT", "1")).strip().lower() \
+            not in ("0", "false", "no", "off")
+        if self.lr_out:
+            _r = int(os.environ.get("PYRAGATE_SXPL_FFN_OUT_RANK", "128"))
+            self._out_rank = max(1, min(_r, int(dim) - 1))
+            self._make_lowrank_out(self.core.spatial, "out")
+            self._make_lowrank_out(self.core.functional, "out")
+            self._make_lowrank_out(self.core.coupling, "s_from_f")
+            self._make_lowrank_out(self.core.coupling, "f_from_s")
+        # ── 2026-12-10 FFN 容量回填（用户亲订："主干的压的太狠了，恢复一点敏感层"）──
+        # 证据：model/dpl.py:153 DPLConfig.summary() 明文 "no_ffn_expansion": True，
+        # DPL/SXPL 的设计前提就是「同维传播、不做 FFN 扩张」。拿它顶替 4x 扩张
+        # FFN 后，单块 FFN 从 75.553M 掉到 6.425M，块内 FFN:attn 由 2:1 反转成
+        # 1:6（实测：attn 37.749M 占 83.2%，ffn 6.425M 占 14.2%），每 token 的
+        # 前馈容量被结构性抽掉。这里补一条**门控低秩扩张旁路**（SwiGLU 形状），
+        # 只加在主干 16 个块上（scope=main），sds_core / helios 的 FFN 不动。
+        # 默认 h = hidden_dim * 0.25（dim=3072 时 h=2048，每块 +18.87M）。
+        # 回滚：PYRAGATE_SXPL_FFN_EXPAND=0，或 expand=False（scope!=main）。
+        self.expand = bool(expand) and str(
+            os.environ.get("PYRAGATE_SXPL_FFN_EXPAND", "1")).strip().lower() \
+            not in ("0", "false", "no", "off")
+        self.expand_h = 0
+        self.exp_down = self.exp_gate = self.exp_up = None
+        self.multi_core = None
+        # 2026-12-10 用户亲订：回填不能用单一 SwiGLU 顶替，要走论文的多核并行单元。
+        # 默认 core=multi（H' = H + W_o[αA(H)+βB(H)+γC(H)]）；
+        # PYRAGATE_SXPL_FFN_CORE=swiglu 回滚到门控低秩旁路。
+        self.expand_core = str(
+            os.environ.get("PYRAGATE_SXPL_FFN_CORE", "multi")).strip().lower()
+        # ① FFN 容量回填（SwiGLU 门控低秩旁路）：expand=True 的全部 16 块都建。
+        # ② 论文三核并行单元：独立旁挂，只按 multi_core_on（每 N 块）建，
+        #    两者叠加而非二选一——既补 FFN 容量，又让新计算核真正进前向。
+        if self.expand:
+            try:
+                _ratio = float(os.environ.get("PYRAGATE_SXPL_FFN_EXPAND_RATIO", "0.25"))
+            except ValueError:
+                _ratio = 0.25
+            _full = int(hidden_dim) if hidden_dim else int(dim) * 4
+            _h = int(round(max(64.0, _full * max(0.0, _ratio)) / 64.0) * 64)
+            self.expand_h = int(_h)
+            self.exp_down = nn.Linear(self.dim, _h, bias=False)
+            self.exp_gate = nn.Linear(self.dim, _h, bias=False)
+            self.exp_up = nn.Linear(_h, self.dim, bias=False)
+            # up 不能零初始化：否则 dL/d(down)=up^T·g≡0，down/gate 成死分支。
+            nn.init.normal_(self.exp_down.weight, std=0.02)
+            nn.init.normal_(self.exp_gate.weight, std=0.02)
+            nn.init.normal_(self.exp_up.weight,
+                            std=0.02 / max(1.0, (2.0 * _h / self.dim) ** 0.5))
+
+        self.multi_core_on = bool(multi_core_on) and self.expand_core == "multi" \
+            and _ParallelMultiCore is not None
+        if self.multi_core_on:
+            try:
+                _rank = int(os.environ.get("PYRAGATE_MULTICORE_RANK", "1024"))
+            except ValueError:
+                _rank = 1024
+            try:
+                _orank = int(os.environ.get("PYRAGATE_MULTICORE_OUT_RANK", "768"))
+            except ValueError:
+                _orank = 768
+            try:
+                _grp = int(os.environ.get("PYRAGATE_MULTICORE_GROUPS", "32"))
+            except ValueError:
+                _grp = 32
+            try:
+                _bnd = int(os.environ.get("PYRAGATE_MULTICORE_BANDS", "8"))
+            except ValueError:
+                _bnd = 8
+            self.multi_core = _ParallelMultiCore(
+                self.dim, rank=_rank, out_rank=_orank, groups=_grp, bands=_bnd)
+
+        # PL-X 四组件旁挂（实验开关，默认 every=0 关闭）。两种挂法实测都慢
+        # ~21%（FFN 内 14.59s / block 出口 14.39s vs 基线 11.86s，独占实测）。
+        # ★ 2026-12-10 分离实验纠正根因：PYRAGATE_PLX_FORWARD=0（只构造参数、
+        # 完全不接前向）仍 14.08s —— 开销不在 autograd 节点/嵌套抑制
+        # （deny_nested 默认 False，抑制本就没启用），也不在 PL-X 算子
+        # （full 仅 1.64ms/块），而在多出的 4.34M 参数进入 optimizer+分组扫描。
+        # 保留为可研究资产，默认不接进前向。
+        self.plx = None
+        if plx_on and _PLXBlock is not None and str(
+                os.environ.get("PYRAGATE_PLX", "1")).strip().lower() \
+                not in ("0", "false", "no", "off"):
+            try:
+                _pr = int(os.environ.get("PYRAGATE_PLX_RANK", "128"))
+            except ValueError:
+                _pr = 128
+            self.plx = _PLXBlock(self.dim, rank=_pr)
+            # 诊断开关：冻结 PL-X 参数（不进 optimizer），验证开销是否来自优化器分组。
+            if str(os.environ.get("PYRAGATE_PLX_FREEZE", "0")).strip().lower() \
+                    in ("1", "true", "yes", "on"):
+                for _pp in self.plx.parameters():
+                    _pp.requires_grad_(False)
+
+        # ── 2026-12-10 R2 联合算子接线（用户亲订"把线接了，J13/J25 不开"）────
+        # 接进 SXPL FFN 的残差旁路：J15/18/19/23 全部零初始化起步恒等，
+        # 老 ckpt strict=False 可加载；每个类自己的 __init__ 读 PYRAGATE_Jxx。
+        # 不接 J14(返回三元组)/J16(block替换)/J17+J20(图像空间算子,签名不符)，
+        # 不接 J13(BF16重建误差0.31)/J25(VLM条件分叉)。
+        # 总开关 PYRAGATE_R2_JOINT=0 整体回滚；单个 PYRAGATE_Jxx=0 逐个回滚。
+        self.r2_joint = None
+        _r2_off = ("0", "false", "no", "off")
+        _r2_on = (r2_joint_on and
+                  str(os.environ.get("PYRAGATE_R2_JOINT", "1")).strip().lower()
+                  not in _r2_off)
+        if _r2_on:
+            _joints = {}
+            # J18 的 reshape bug 已修（原 permute(0,3,1,2) 搅乱维度，恒等初始化失效），
+            # 修复后 motion=None 也严格恒等（实测 on_change=0），可安全接线。
+            for _tag, _cls in (
+                ("15", J15UnifiedSpatiotemporalAttention),
+                ("18", J18MotionConditionedLocalSpatiotemporal),
+                ("19", J19FrequencyAwareDetailReconstruction),
+                ("23", J23CoarseToFine),
+            ):
+                # 默认开：单个 PYRAGATE_Jxx=0 才排除；显式 enabled=True 覆盖类自身的默认关。
+                _one = str(os.environ.get(f"PYRAGATE_J{_tag}", "1")).strip().lower()
+                if _one not in _r2_off:
+                    _joints[_tag] = _cls(self.dim, enabled=True)
+            if _joints:
+                self.r2_joint = nn.ModuleDict(_joints)
+                print(f"[r2-joint] enabled={list(_joints.keys())} "
+                      f"(残差旁路 J15/18/19/23；回滚 PYRAGATE_R2_JOINT=0 或单个 PYRAGATE_Jxx=0)",
+                      flush=True)
+
+        # ── 2026-12-10 HELIOS-X HX3 核心残差旁路 ────────────────────────────
+        # 只接 C1/C2/C4（结构接口 / 高阶 / 多尺度）；C3/C5/C6 默认不接：
+        # C3 与主干时空注意力重叠，C5 需要 cond（FFN 内没有），C6 是读出层。
+        # 权重零初始化 → step0 恒等；标量 gate=0.01 → 权重第一步就有梯度。
+        # 回滚 PYRAGATE_HELIOS_X=0 整体不构造；EVERY=0 不挂载。
+        self.helios_x = None
+        _hx_on = (helios_x_on and _HeliosXCoreResidual is not None
+                  and _helios_x_enabled())
+        if _hx_on:
+            try:
+                _hx_rank = int(os.environ.get("PYRAGATE_HELIOS_X_RANK", "4"))
+            except ValueError:
+                _hx_rank = 4
+            try:
+                _hx_gate = float(os.environ.get("PYRAGATE_HELIOS_X_GATE", "0.01"))
+            except ValueError:
+                _hx_gate = 0.01
+            _hx_cores = _helios_x_parse_cores()
+            if _hx_cores:
+                # C2 投影降秩（默认 512；=0 回滚成 HX3 原样全维 dim×dim）。
+                _hx_c2 = _helios_x_c2_rank()
+                self.helios_x = _HeliosXCoreResidual(
+                    self.dim, cores=_hx_cores, rank=_hx_rank,
+                    gate_init=_hx_gate, c2_rank=_hx_c2)
+                print(f"[helios-x] cores={list(_hx_cores)} rank={_hx_rank} "
+                      f"c2_rank={_hx_c2} "
+                      f"cond={'ON(G/M)' if getattr(self.helios_x, 'cond', None) is not None else 'OFF'} "
+                      f"gate={_hx_gate} "
+                      f"(HX3 残差旁路；回滚 PYRAGATE_HELIOS_X=0)", flush=True)
+        elif helios_x_on:
+            print("[helios-x] skipped: bridge unavailable or disabled by env "
+                  "(PYRAGATE_HELIOS_X=0)", flush=True)
+
+    def _make_lowrank_out(self, module, attr: str):
+        """把 module.<attr>: Linear(D,D,zero) 就地换成低秩 Sequential(D->r->D,末层零)。"""
+        old = getattr(module, attr, None)
+        if not isinstance(old, nn.Linear):
+            return
+        d = old.in_features
+        seq = nn.Sequential(nn.Linear(d, self._out_rank, bias=False),
+                            nn.Linear(self._out_rank, d, bias=False))
+        nn.init.zeros_(seq[1].weight)  # step0 恒等
+        setattr(module, attr, seq)
+
+    def _run(self, x: torch.Tensor, grid) -> torch.Tensor:
+        """SXPL 传播 + FFN 容量回填(SwiGLU) + 可选论文三核并行单元。"""
+        y = self.core(x, grid=grid)
+        if self.exp_up is not None:
+            gate_w, down_w = self.exp_gate.weight, self.exp_down.weight
+            if _g7_can_fuse(x, (gate_w, down_w)):
+                # G7: gate/down 两次 GEMM 合一次；初始化与参数名不变。
+                key = ("sxpl", id(self)) + _g7_wkey((gate_w, down_w))
+                gz, dv = _g7_cat_linear(x, (gate_w, down_w), key).chunk(2, dim=-1)
+            else:
+                gz, dv = self.exp_gate(x), self.exp_down(x)
+            y = y + self.exp_up(F.silu(gz) * dv)
+        if self.multi_core is not None:
+            y = y + self.multi_core(x, grid=grid)
+        # PYRAGATE_PLX_FORWARD=0：只构造参数/进 optimizer，不接前向（诊断开关）。
+        # 用于分离「参数进优化器的开销」vs「前向 autograd 图的开销」。
+        if (self.plx is not None and str(
+                os.environ.get("PYRAGATE_PLX_FORWARD", "1")).strip().lower()
+                not in ("0", "false", "no", "off")):
+            y = y + self.plx(x)
+        # R2 联合算子残差旁路（J15/18/19/23，零初始化起步恒等）。grid 必须来自主干。
+        if self.r2_joint is not None and grid is not None:
+            for _tag, _op in self.r2_joint.items():
+                try:
+                    if _tag == "18":
+                        y = y + _op(x, grid=grid, motion=None)
+                    else:
+                        y = y + _op(x, grid=grid)
+                except torch.cuda.OutOfMemoryError as _e:
+                    # ★ 2026-12-11：OOM 绝不能当"边界错误"跳过。前向跳过、重算不跳过
+                    # 会让 checkpoint 保存张量数不一致（实测 198 vs 177），报出误导性
+                    # 的 CheckpointError。显存不足必须显式失败，便于定位真正算子。
+                    raise RuntimeError(
+                        f"[r2-joint] J{_tag} OOM（不要用边界跳过掩盖；"
+                        f"可先降 PYRAGATE_J19_FFT_CHUNK 或检查 micro_batch）"
+                    ) from _e
+                except (ValueError, RuntimeError) as _e:
+                    # grid 与 N 不符（如 H/W 奇数）等边界：跳过该算子，不让整训崩。
+                    if not getattr(self, "_r2_joint_warned", False):
+                        print(f"[r2-joint] J{_tag} skipped: {str(_e)[:80]} grid={grid} n={x.shape[1]}", flush=True)
+                        self._r2_joint_warned = True
+        # HELIOS-X HX3 核心残差旁路（C1/C2/C4，零权重恒等 + gate 非零保梯度）。
+        # grid 必须传下去：C2 的结构关系门控 G 是在 (H,W) 上做 3×3 卷积得到的。
+        if self.helios_x is not None:
+            y = y + self.helios_x(x, grid=grid)
+        return y
+
+    def forward(self, x: torch.Tensor, t_cond: Optional[torch.Tensor] = None,
+                grid: Optional[Tuple[int, int, int]] = None) -> torch.Tensor:
+        if grid is None:
+            # flat token 无 grid 时按正方形退化（主干总传 grid，此处仅兜底）
+            n = x.shape[1]
+            h = int(max(1, round(n ** 0.5)))
+            grid = (1, h, max(1, n // h))
+        # 2026-12-09：SXPL 的 3D 空间涟漪 + functional ripple 在 5376 token 上
+        # 激活约 2.5GB（实测 baseline 16.4GB→18.9GB OOM）。step0 恒等，
+        # 用梯度检查点重算激活（只保留输入/输出），数值不变、显存大降。
+        # 回滚：PYRAGATE_SXPL_FFN_CKPT=0。
+        _sxpl_ckpt_on = (self.training and torch.is_grad_enabled()
+                and str(os.environ.get("PYRAGATE_SXPL_FFN_CKPT", "1")).strip().lower()
+                not in ("0", "false", "no", "off"))
+        # 2026-12-09 统一策略层：SXPL 传播状态 PROTECTED（强制重算保梯度路径），
+        # 但外层 block 已在 checkpoint 中时跳过自身嵌套重算（纯提速，数值等价）。
+        # 回滚 PYRAGATE_SXPL_DENY_NESTED=0 恢复旧的双重 checkpoint 行为。
+        if _get_act_policy is not None and _sxpl_nested_suppressed("sxpl_ffn"):
+            return self._run(x, grid=grid)
+        if _sxpl_ckpt_on:
+            return _ckpt.checkpoint(self._run, x, grid=grid, use_reentrant=False)
+        return self._run(x, grid=grid)
 
 
 class GlobalConditionalMoE(nn.Module):
@@ -640,8 +1179,12 @@ class GlobalConditionalMoE(nn.Module):
         hard = F.one_hot(top1, self.num_experts).to(cond.dtype)       # [B,E]
         soft = torch.softmax(logits.float(), dim=-1).to(cond.dtype)
         w = hard - soft.detach() + soft                               # STE：前向 top1，梯度走 soft
-        outs = torch.stack([torch.tanh(expert(cond)) for expert in self.experts], 0)  # [E,B,dim]
-        c = torch.einsum("be,ebd->bd", w, outs)                       # [B,dim] 只取选中专家
+        # G7: 不再先 stack [E,B,dim] 再 einsum；按 e 顺序累加，省一个 E×B×dim
+        # 临时张量，STE 梯度（soft）与前向（top1）语义完全不变。
+        c = None
+        for e, expert in enumerate(self.experts):
+            term = w[:, e:e + 1] * torch.tanh(expert(cond))
+            c = term if c is None else c + term
         self.last_route = top1.detach()
         return self.alpha.to(cond.dtype) * c                                         # α=0 → 严格 0 向量
 
@@ -675,6 +1218,15 @@ class BlockDiagLinear(nn.Module):
         ])
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        weights = [b.weight for b in self.blocks]
+        if _g7_can_fuse(x, weights):
+            # G7: 预合成块对角权重（仅非对角块为零），一次 GEMM；grad 散射
+            # 回各 block.weight。参数名/初始化/state_dict key 均不变。
+            ig, og, G = self.in_features // self.groups, self.out_features // self.groups, self.groups
+            slices = [(slice(g * og, (g + 1) * og), slice(g * ig, (g + 1) * ig))
+                      for g in range(G)]
+            key = ("bdiag", id(self), self.in_features, self.out_features, G) + _g7_wkey(weights)
+            return _g7_composed_linear(x, weights, slices, key)
         chunks = x.chunk(self.groups, dim=-1)
         return torch.cat([blk(ch) for blk, ch in zip(self.blocks, chunks)],
                          dim=-1)
@@ -690,6 +1242,20 @@ class GroupedQKVLinear(nn.Module):
         self.v_proj = BlockDiagLinear(dim, dim, groups)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        projs = (self.q_proj, self.k_proj, self.v_proj)
+        weights = [b.weight for p in projs for b in p.blocks]
+        if _g7_can_fuse(x, weights):
+            # G7: Q/K/V 三组块对角拼成一次 GEMM，输出顺序仍 [Q,K,V]。
+            dim = self.q_proj.in_features
+            G = self.q_proj.groups
+            ig = og = dim // G
+            slices = []
+            for pi, p in enumerate(projs):
+                for g in range(G):
+                    slices.append((slice(pi * dim + g * og, pi * dim + (g + 1) * og),
+                                   slice(g * ig, (g + 1) * ig)))
+            key = ("gqkv", id(self), dim, G) + _g7_wkey(weights)
+            return _g7_composed_linear(x, weights, slices, key)
         return torch.cat((self.q_proj(x), self.k_proj(x), self.v_proj(x),),
                          dim=-1)
 
@@ -710,6 +1276,14 @@ class SplitQKVLinear(nn.Module):
         self.v_proj = _make(int(v_rank))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        projs = (self.q_proj, self.k_proj, self.v_proj)
+        if all(isinstance(p, nn.Linear) and p.bias is None for p in projs):
+            weights = [p.weight for p in projs]
+            if _g7_can_fuse(x, weights):
+                # G7: 三路 dense 投影合成一次 GEMM；LowRankLinear/opt-in 分支
+                # 保持原样（其前向不是单 GEMM，不强行合并）。
+                key = ("sqkv", id(self)) + _g7_wkey(weights)
+                return _g7_cat_linear(x, weights, key)
         return torch.cat((self.q_proj(x), self.k_proj(x), self.v_proj(x),),
                          dim=-1)
 
@@ -905,7 +1479,7 @@ class SelfAttention(nn.Module):
             try:
                 y, _bsa_info = dispatch_attention(
                     q, k, v, is_causal=self.causal,
-                    backend=self.attn_backend,
+                    backend=_g7_attn_backend(self.attn_backend),
                     bsa_enabled=True, rope_grid=rope_grid,
                     with_info=True, attn_bias=_add_bias)
                 # 首次命中打印一次即可：每步 4 层 × 2 micro × 3 次，全打会刷屏。
@@ -913,13 +1487,18 @@ class SelfAttention(nn.Module):
                 # 所以保留一条「已接管」的证据行。
                 if not globals().get("_BSA_HIT_LOGGED"):
                     globals()["_BSA_HIT_LOGGED"] = True
-                    print(f"[bsa-hit] 稀疏路径已接管，info={_bsa_info} "
+                    _actual = str(_bsa_info.get("actual", "unknown"))
+                    _label = ("真稀疏跳过QK/AV" if _actual == "bsa_sparse"
+                              else ("稠密+软mask未跳算" if _actual in ("bsa", "vsa2")
+                                    else _actual))
+                    print(f"[bsa-hit] 后端已接管({_label}) actual={_actual} "
+                          f"info={_bsa_info} "
                           f"bias={'有' if _add_bias is not None else '无'}", flush=True)
             except TypeError:
                 # 旧版 attn_backend 没有 attn_bias 参数：退回不带 bias 的调用，
                 # 但至少让稀疏路径真正跑起来（bias 缺失会改变数值，故打警告）。
                 y = dispatch_attention(q, k, v, is_causal=self.causal,
-                                       backend=self.attn_backend,
+                                       backend=_g7_attn_backend(self.attn_backend),
                                        bsa_enabled=True, rope_grid=rope_grid)
                 if _add_bias is not None:
                     print("[bsa][warn] attn_bias 无法折入稀疏路径，数值与稠密基线不等价",
@@ -954,7 +1533,7 @@ class SelfAttention(nn.Module):
         elif router_bias is not None:
             # 路由 bias：接入统一后端链，不再裸调 SDPA 绕过刚修好的 flash 选择。
             y = dispatch_attention(q, k, v, is_causal=False,
-                                    backend=self.attn_backend,
+                                    backend=_g7_attn_backend(self.attn_backend),
                                     softmax_scale=self.head_dim ** -0.5,
                                     attn_bias=router_bias)
         elif cross_kv is not None and self.attn_mode == "vsa":
@@ -984,7 +1563,7 @@ class SelfAttention(nn.Module):
                 attn_mask = F.pad(attn_mask, (0, cross_len, 0, 0), value=0.0)
                 attn_mask = attn_mask.view(1, 1, N, N + cross_len)
             y = dispatch_attention(
-                q, k, v, is_causal=False, backend=self.attn_backend,
+                q, k, v, is_causal=False, backend=_g7_attn_backend(self.attn_backend),
                 softmax_scale=self.head_dim ** -0.5, attn_bias=attn_mask)
         elif self.attn_mode == "vsa":
             # VSA 块稀疏注意力：q/k/v 已是 [B,nh,N,hd]；用 RoPE 网格做 3D tile 切分。
@@ -1002,7 +1581,7 @@ class SelfAttention(nn.Module):
             y = self.hybrid(q, k, v, use_softmax=(self.attn_mode == "hybrid"))
         else:
             y = dispatch_attention(q, k, v, is_causal=self.causal,
-                                   backend=self.attn_backend,
+                                   backend=_g7_attn_backend(self.attn_backend),
                                    bsa_enabled=bool(getattr(self, "bsa_enabled", False)),
                                    rope_grid=rope_grid)
         y = y.transpose(1, 2).reshape(B, N, C)
@@ -1026,6 +1605,7 @@ class SpatialAttention(nn.Module):
         B, N, C = x.shape
         T, H, W = grid
         assert N == T * H * W, f"token 数 {N} 与 grid {grid} 不符"
+        plan = _g7_token_plan(B, T, H, W, C)   # G7: reshape 计划缓存
         if cross_kv is not None:
             ck, cv = cross_kv
             M = ck.shape[1]
@@ -1033,10 +1613,10 @@ class SpatialAttention(nn.Module):
             ck = ck.unsqueeze(1).expand(B, T, M, C).reshape(B * T, M, C)
             cv = cv.unsqueeze(1).expand(B, T, M, C).reshape(B * T, M, C)
             cross_kv = (ck, cv)
-        y = x.view(B, T, H * W, C).reshape(B * T, H * W, C)
+        y = x.view(plan["spatial_in"]).reshape(B * T, H * W, C)
         # 空间域：每帧内 (1,H,W)；RoPE 的 T 维取 1（帧内只用 h/w 分频）
         y = self.attn(y, rope_grid=(1, H, W), sigma=sigma, cross_kv=cross_kv)
-        return y.view(B, T, H * W, C).reshape(B, N, C)
+        return y.view(plan["spatial_in"]).reshape(B, plan["n"], C)
 
 
 class TemporalAttention(nn.Module):
@@ -1058,6 +1638,7 @@ class TemporalAttention(nn.Module):
         B, N, C = x.shape
         T, H, W = grid
         assert N == T * H * W
+        plan = _g7_token_plan(B, T, H, W, C)   # G7: reshape 计划缓存
         if cross_kv is not None:
             ck, cv = cross_kv
             M = ck.shape[1]
@@ -1066,10 +1647,12 @@ class TemporalAttention(nn.Module):
             cv = cv.unsqueeze(1).expand(B, H * W, M, C).reshape(B * H * W, M, C)
             cross_kv = (ck, cv)
         # [B, T*H*W, C] -> [B, T, H, W, C] -> [B, H, W, T, C] -> [B*H*W, T, C]
-        y = x.view(B, T, H, W, C).permute(0, 2, 3, 1, 4).reshape(B * H * W, T, C)
+        y = x.view(plan["temporal_in"]).permute(plan["temporal_perm"]).reshape(
+            B * H * W, T, C)
         # 时序域：每个空间位置 (T,1,1)；RoPE 只用 t 分频
         y = self.attn(y, rope_grid=(T, 1, 1), sigma=sigma, cross_kv=cross_kv)
-        return y.view(B, H, W, T, C).permute(0, 3, 1, 2, 4).reshape(B, N, C)
+        return y.view(plan["temporal_out"]).permute(
+            plan["temporal_perm_back"]).reshape(B, plan["n"], C)
 
 
 class JointAttention(nn.Module):
@@ -1198,7 +1781,14 @@ class UViTBlock(nn.Module):
 
         self.norm1 = RMSNorm(dim)
         self.norm2 = RMSNorm(dim)
-
+        # 2026-12-10 异构四区标记（策略层查询用，不是孤儿：_blk_call 读它决定
+        # checkpoint 粒度）。B 区=保留激活(SAVE)，D 区=精确锚点(RECOMPUTE)。
+        # A/C 因实测负收益默认降级为 D/B（PYRAGATE_HETERO_AC=1 实验开启）。
+        try:
+            from hetero_reversible import zone_of as _zone_of
+            self.hetero_zone = _zone_of(int(ffn_layer_idx))
+        except ImportError:
+            self.hetero_zone = "D_anchor"
         if attn_mode == "spatial":
             self.attn = SpatialAttention(dim, num_heads, qk_norm,
                                          attn_backend=attn_backend, **_hk)
@@ -1219,7 +1809,69 @@ class UViTBlock(nn.Module):
         # HELIOS-X（2026-11-30）：ffn_type∈{swiglu,hg,st,adapter} 可选替换，
         # 默认 swiglu → 旧行为完全不变；hg/st/adapter 走新 HG-ConvGLU，需新训练。
         self.ffn_type = str(ffn_type).lower()
-        if self.ffn_type in ("hg", "st", "adapter", "hgs", "hgconvglu") and _HGConvGLU is not None:
+        if self.ffn_type == "sxpl":
+            # 2026-12-09：SXPL 低秩替换 FFN（默认开；回滚 ffn_type=hg/swiglu）。
+            # step0 恒等 → 主干残差不变，旧 ckpt FFN 权重可安全丢弃。
+            _sxg = int(os.environ.get("PYRAGATE_SXPL_FFN_GROUPS", "8"))
+            _sxr = int(os.environ.get("PYRAGATE_SXPL_FFN_RANK", "256"))
+            _sxd = int(os.environ.get("PYRAGATE_SXPL_FFN_DEPTH", "1"))
+            # 论文三核并行单元默认只在 1/every 的块上挂（每 4 块 1 个），
+            # 控制速度/显存：实测单块 fwd+bwd≈19ms(x5376 token)，16 块全开会
+            # 额外 ~2s/step。every=1 全开，0=关。回滚 PYRAGATE_MULTICORE_EVERY=0。
+            try:
+                _mc_every = int(os.environ.get("PYRAGATE_MULTICORE_EVERY", "4"))
+            except ValueError:
+                _mc_every = 4
+            _mc_on = bool(_mc_every > 0 and ffn_layer_idx % _mc_every == 0)
+            if ffn_layer_idx == 0:
+                print(f"[multi-core] every={_mc_every} core={self.expand_core if hasattr(self, 'expand_core') else os.environ.get('PYRAGATE_SXPL_FFN_CORE','multi')} "
+                      f"first_block_on={_mc_on} "
+                      "(回滚 PYRAGATE_MULTICORE_EVERY=0 / PYRAGATE_SXPL_FFN_CORE=swiglu)",
+                      flush=True)
+            # PL-X 四组件：2026-12-11 用户亲订接入。
+            # 默认 every=8（每 8 块 1 个，16 块共 2 个）——与 plx.py docstring
+            # "默认开 + EVERY 默认 8" 声明对齐（此前 sakiko 默认 0 与之矛盾，
+            # 导致模块建了却从未挂载）。实测慢 21%（4.34M 参数/块进 optimizer
+            # + 分组扫描，非算子本身 1.64ms/块），这是接入的已知代价。
+            # 回滚：PYRAGATE_PLX_EVERY=0（不挂载）或 PYRAGATE_PLX=0（总关）。
+            try:
+                _plx_every = int(os.environ.get("PYRAGATE_PLX_EVERY", "8"))
+            except ValueError:
+                _plx_every = 8
+            _plx_on = bool(_plx_every > 0 and ffn_layer_idx % _plx_every == 0)
+            if ffn_layer_idx == 0:
+                _plx_zs = str(os.environ.get("PYRAGATE_PLX_ZEROSTART", "1")).strip().lower() \
+                    not in ("0", "false", "no", "off")
+                print(f"[plx] every={_plx_every} first_block_on={_plx_on} "
+                      f"zerostart={_plx_zs} "
+                      "(默认开 every=8 零起步恒等；慢21%是已知代价；"
+                      "回滚 PYRAGATE_PLX_EVERY=0 / PYRAGATE_PLX=0)", flush=True)
+            # R2 联合算子接线：与 multi_core 同款 every 稀疏，默认每 4 块接一次
+            # （16 块全接实测 step1 OOM——J15 注意力在 5376 token 上激活暴涨）。
+            # 回滚 PYRAGATE_R2_JOINT_EVERY=0；=1 全开（显存不够）。
+            try:
+                _r2e = int(os.environ.get("PYRAGATE_R2_JOINT_EVERY", "4"))
+            except ValueError:
+                _r2e = 4
+            _r2_on = bool(_r2e > 0 and ffn_layer_idx % _r2e == 0)
+            if ffn_layer_idx == 0:
+                print(f"[r2-joint] every={_r2e} first_block_on={_r2_on} "
+                      "(J15/18/19/23 稀疏接线；回滚 PYRAGATE_R2_JOINT_EVERY=0)", flush=True)
+            # HELIOS-X HX3：与 multi_core/R2 同款 every 稀疏，默认每 4 块接一次。
+            # 回滚 PYRAGATE_HELIOS_X=0（整体）或 PYRAGATE_HELIOS_X_EVERY=0（不挂载）。
+            _hxe = _helios_x_every()
+            _hx_on = bool(_helios_x_enabled() and _hxe > 0
+                          and ffn_layer_idx % _hxe == 0)
+            if ffn_layer_idx == 0:
+                print(f"[helios-x] every={_hxe} first_block_on={_hx_on} "
+                      f"cores={list(_helios_x_parse_cores())} "
+                      "(HX3 C1/C2/C4 稀疏接线；回滚 PYRAGATE_HELIOS_X=0 / EVERY=0)",
+                      flush=True)
+            self.ffn = _SXPLFFN(dim, hidden_dim=hidden, groups=_sxg,
+                                rank=_sxr, depth=_sxd, expand=True,
+                                multi_core_on=_mc_on, plx_on=_plx_on,
+                                r2_joint_on=_r2_on, helios_x_on=_hx_on)
+        elif self.ffn_type in ("hg", "st", "adapter", "hgs", "hgconvglu") and _HGConvGLU is not None:
             _temporal = self.ffn_type in ("st", "adapter")
             self.ffn = _HGConvGLU(dim, hidden_dim=hidden,
                                   spatial=True, temporal=_temporal,
@@ -1231,7 +1883,7 @@ class UViTBlock(nn.Module):
                                   total_layers=ffn_total_layers, dual_act=dual_act)
         else:
             if self.ffn_type not in ("swiglu", "native"):
-                print(f"[warn] ffn_type={ffn_type} 未识别或 _HGConvGLU 缺失，回退 SwiGLU", flush=True)
+                print(f"[warn] ffn_type={ffn_type} 未识别或依赖缺失，回退 SwiGLU", flush=True)
             self.ffn = SwiGLU(dim, hidden_dim=hidden, dual_act=dual_act)
 
         # L1 教师式 AdaLN：每块只放 (1,6,dim) 小表（18K），共享 embedder 在
@@ -1259,6 +1911,13 @@ class UViTBlock(nn.Module):
                 nn.init.zeros_(self.scale_mlp.weight); nn.init.zeros_(self.scale_mlp.bias)
                 nn.init.zeros_(self.shift_mlp.weight); nn.init.zeros_(self.shift_mlp.bias)
 
+        # 2026-12-10 主干可逆耦合：默认关、PYRAGATE_MAIN_REVERSIBLE=1 开启。
+        # dim 为奇数/无可逆依赖时 self.rev=None -> 逐位等价旧残差路径。
+        self.rev = None
+        if (_ReversibleResidual is not None and _main_reversible_enabled()
+                and dim % 2 == 0):
+            self.rev = _ReversibleResidual(dim, mode=_rev_mode())
+
     def forward(self, x: torch.Tensor, cond: torch.Tensor,
                 grid: Tuple[int, int, int],
                 t_cond: Optional[torch.Tensor] = None,
@@ -1279,6 +1938,11 @@ class UViTBlock(nn.Module):
         ffn_modulation: a2_v2 语义层下发的 FFN 调制 [B,1,C] 或 [B,N,C]；None 恒等
         tier_mod: PAU 金字塔层级 AdaLN 增量 [B,C]；None 恒等（零初始化起步）
         """
+        # 2026-12-10 可逆耦合：外部接口/形状完全不变；self.rev=None 时走原路径。
+        if self.rev is not None:
+            return self._rev_forward(x, cond, grid, t_cond, style_logits,
+                                     sigma, ffn_modulation, tier_mod,
+                                     cross_kv, text_tokens, text_mask, text_valid)
         if tier_mod is not None:
             tm = tier_mod.to(cond.dtype)
             cond = cond + (tm.unsqueeze(1) if cond.dim() == 3 else tm)
@@ -1357,6 +2021,86 @@ class UViTBlock(nn.Module):
         if _sa is not None:
             x = _sa(x, sigma=sigma)
         return x
+
+    def _rev_forward(self, x: torch.Tensor, cond: torch.Tensor,
+                     grid: Tuple[int, int, int],
+                     t_cond=None, style_logits=None,
+                     sigma=None, ffn_modulation=None, tier_mod=None,
+                     cross_kv=None, text_tokens=None,
+                     text_mask=None, text_valid=None) -> torch.Tensor:
+        """可逆耦合路径：外部形状与残差语义与标准 forward 对齐。
+
+        F = attention 子层（含 text_cross / text_adaln / bottleneck_global_mlp）
+        G = FFN 子层（含 ffn_modulation / sigma_adapter）
+        低秩投影在 ReversibleResidual 内部完成，出口零初始化 -> step0 恒等。
+        注意：F/G 输出的是"更新后的全维张量"，被当作耦合增量；
+        这是合法的可逆耦合（任意 F/G 均可），但不是普通残差的逐位等价实现。
+        """
+        if tier_mod is not None:
+            tm = tier_mod.to(cond.dtype)
+            cond = cond + (tm.unsqueeze(1) if cond.dim() == 3 else tm)
+            _tier_scale = 1.0 + torch.tanh(
+                tier_mod.float().mean(dim=-1, keepdim=True)).to(x.dtype)
+        else:
+            _tier_scale = None
+        mods = self.scale_shift_table + (cond.unsqueeze(1) if cond.dim() == 2 else cond)
+        if self.dual_branch_adaln:
+            _c = cond if cond.dim() == 2 else cond.mean(dim=1)
+            _sa = self.scale_mlp(_c).to(x.dtype)
+            _sh = self.shift_mlp(_c).to(x.dtype)
+            _z = torch.zeros_like(_sa)
+            mods = mods + torch.stack([_sh, _sa, _z, _sh, _sa, _z], dim=1)
+        mods = mods.to(x.dtype)
+        shift1, scale1, gate1, shift2, scale2, gate2 = mods.unbind(dim=1)
+
+        def f_branch(xf):
+            h = _fused_rmsnorm_modulate(
+                xf, self.norm1.weight, shift1, scale1, self.norm1.eps)
+            if self.attn_mode == "gsa":
+                y = self.attn(h, grid, cond=cond, cross_kv=cross_kv)
+            else:
+                y = self.attn(h, grid, sigma=sigma, cross_kv=cross_kv)
+            xf = _fused_residual_gate(xf, y, gate1)
+            _tc = getattr(self, "text_cross", None)
+            if _tc is not None and text_tokens is not None:
+                xf = _tc(xf, text_tokens, text_mask=text_mask, sigma=sigma,
+                         text_valid=text_valid)
+            _ta = getattr(self, "text_adaln", None)
+            if _ta is not None and text_tokens is not None:
+                xf = _ta(xf, text_tokens, text_mask=text_mask, sigma=sigma,
+                         tier_scale=_tier_scale, text_valid=text_valid)
+            _gm = getattr(self, "bottleneck_global_mlp", None)
+            if _gm is not None:
+                xf = _gm(xf)
+            return xf
+
+        def g_branch(xg):
+            z2 = _fused_rmsnorm_modulate(
+                xg, self.norm2.weight, shift2, scale2, self.norm2.eps)
+            _ffn_needs_grid = bool(getattr(self.ffn, "needs_grid", False))
+            if _ffn_needs_grid:
+                y = self.ffn(z2, t_cond=t_cond, grid=grid)
+            elif self.dual_act:
+                y = self.ffn(z2, t_cond=t_cond)
+            else:
+                y = self.ffn(z2)
+            if ffn_modulation is not None:
+                m = ffn_modulation.to(xg.dtype)
+                if m.dim() == 2:
+                    m = m.unsqueeze(1)
+                y = y * (1.0 + m)
+            xg = _fused_residual_gate(xg, y, gate2)
+            _sa = getattr(self, "sigma_adapter", None)
+            if _sa is not None:
+                xg = _sa(xg, sigma=sigma)
+            return xg
+
+        # custom backward 需要知道 F/G 内部、不属于 rev 的可训参数
+        # （attn / norm / ffn / text_* 等）。每次前向刷新，避免后挂模块遗漏。
+        _rev_ids = {id(p) for p in self.rev.parameters()}
+        self.rev.extra_params = tuple(
+            p for p in self.parameters() if id(p) not in _rev_ids)
+        return self.rev(x, f_branch, g_branch)
 
 
 class SpecializedBlock(nn.Module):
@@ -1440,11 +2184,14 @@ class GatedSkip(nn.Module):
     def _lowpass(self, z: torch.Tensor, grid) -> torch.Tensor:
         B, N, C = z.shape
         T, H, W = grid
-        zz = z.view(B, T, H, W, C).permute(0, 4, 1, 2, 3).contiguous()
-        # 可分离高斯：先 H 后 W；groups=C，逐通道、不跨通道混色。
-        zz = F.conv3d(zz, self._lp_h.to(zz.dtype), None, stride=1, padding=(0, 1, 0), groups=C)
-        zz = F.conv3d(zz, self._lp_w.to(zz.dtype), None, stride=1, padding=(0, 0, 1), groups=C)
-        return zz.permute(0, 2, 3, 4, 1).reshape(B, N, C)
+        # G7: 去掉无用的 T=1 维度，改用 2D depthwise stencil；H/W 两次可分离
+        # 卷积的顺序、padding、dtype 与旧 conv3d 完全一致（逐位等价）。
+        zz = z.view(B, T, H, W, C).permute(0, 1, 4, 2, 3).reshape(B * T, C, H, W)
+        kh = self._lp_h[:, :, 0, :, 0].unsqueeze(-1)   # [C,1,3,1] 沿 H
+        kw = self._lp_w[:, :, 0, 0, :].unsqueeze(1)     # [C,1,1,3] 沿 W
+        zz = F.conv2d(zz, kh.to(zz.dtype), None, stride=1, padding=(1, 0), groups=C)
+        zz = F.conv2d(zz, kw.to(zz.dtype), None, stride=1, padding=(0, 1), groups=C)
+        return zz.view(B, T, C, H, W).permute(0, 1, 3, 4, 2).reshape(B, N, C)
 
     def forward(self, x_deep: torch.Tensor, skip_feat: torch.Tensor, grid=None) -> torch.Tensor:
         branch = self.proj(self.norm(skip_feat))
@@ -1465,6 +2212,20 @@ class GatedSkip(nn.Module):
 # ---------------------------------------------------------------------------
 
 _PYRAMID_WARNED: set = set()
+
+
+@lru_cache(maxsize=128)
+def _g7_merge_plan(s: int, t: int, T: int, H: int, W: int, C: int, B: int):
+    """G7: 纯 Python reshape/permute 计划缓存（不缓存张量）。"""
+    return ((B, T // t, t, H // s, s, W // s, s, C),
+            (0, 1, 3, 5, 2, 4, 6, 7),
+            (T // t) * (H // s) * (W // s), C * t * s * s)
+
+
+@lru_cache(maxsize=128)
+def _g7_unmerge_plan(s: int, t: int, T: int, H: int, W: int, C: int, B: int):
+    return ((B, T, H, W, t, s, s, C),
+            (0, 1, 4, 2, 5, 3, 6, 7), (T * t) * (H * s) * (W * s))
 
 
 def _pyramid_warn_once(stage: str, grid, s: int, t: int) -> None:
@@ -1499,10 +2260,12 @@ class PatchMerge3D(nn.Module):
             # 默认 cfg.pyramid=False，此路径默认不进图，行为不变。
             _pyramid_warn_once("merge", grid, self.s, self.t)
             return x, grid
-        x = x.view(B, T // self.t, self.t, H // self.s, self.s, W // self.s, self.s, C)
+        shape, perm, n_out, c_out = _g7_merge_plan(
+            self.s, self.t, T, H, W, C, B)
+        x = x.view(shape)
         # 重排使 t,s,s 三个维度进入通道
-        x = x.permute(0, 1, 3, 5, 2, 4, 6, 7).contiguous()
-        x = x.view(B, (T // self.t) * (H // self.s) * (W // self.s), C * self.t * self.s * self.s)
+        x = x.permute(perm).contiguous()
+        x = x.view(B, n_out, c_out)
         x = self.proj(x)
         return x, (T // self.t, H // self.s, W // self.s)
 
@@ -1522,15 +2285,23 @@ class PatchUnmerge3D(nn.Module):
             _pyramid_warn_once("unmerge", grid, self.s, self.t)
             return x, grid
         x = self.proj(x)
-        x = x.view(B, T, H, W, self.t, self.s, self.s, C)
-        x = x.permute(0, 1, 4, 2, 5, 3, 6, 7).contiguous()
-        x = x.view(B, (T * self.t) * (H * self.s) * (W * self.s), C)
+        shape, perm, n_out = _g7_unmerge_plan(self.s, self.t, T, H, W, C, B)
+        x = x.view(shape)
+        x = x.permute(perm).contiguous()
+        x = x.view(B, n_out, C)
         return x, (T * self.t, H * self.s, W * self.s)
 
 
 # ---------------------------------------------------------------------------
 # 新增轻量算子（2026-11-22 用户拍板全上）：时序低通 / 运动头 / 频域分支 / 局部卷积
 # ---------------------------------------------------------------------------
+
+@lru_cache(maxsize=128)
+def _g7_tlp_plan(B: int, T: int, H: int, W: int, C: int):
+    """G7: 时序 depthwise 低通的 reshape/permute 计划缓存。"""
+    return ((B, T, H * W, C), (0, 2, 3, 1), (B * H * W, C, T),
+            (B, H * W, C, T), (0, 3, 1, 2))
+
 
 class TemporalLowPass(nn.Module):
     """教师 flicker 0.0244 的关键算子：depthwise 时序低通卷积（每通道独立 3 帧滑均）。
@@ -1551,8 +2322,9 @@ class TemporalLowPass(nn.Module):
         B, N, C = z.shape
         T, H, W = grid
         # [B,T,H*W,C] -> [B*H*W, C, T]：H*W 当 batch，C 当 channel（depthwise groups=C），T 当长度
-        y = z.view(B, T, H * W, C).permute(0, 2, 3, 1).reshape(B * H * W, C, T)
-        y = self.conv(y).view(B, H * W, C, T).permute(0, 3, 1, 2).reshape(B, N, C)
+        shape, perm, cshape, oshape, perm_back = _g7_tlp_plan(B, T, H, W, C)
+        y = z.view(shape).permute(perm).reshape(cshape)
+        y = self.conv(y).view(oshape).permute(perm_back).reshape(B, N, C)
         # W5 注释修正：默认 init_identity=False，Conv1d 走常规初始化（3-tap 上界
         # 约 0.58），并非"严格恒等起步"；残差形式只保证量级温和。需要严格恒等
         # 时显式传 init_identity=True。
@@ -1595,6 +2367,13 @@ class FreqBranch(nn.Module):
         return z + torch.tanh(self.gate).to(z.dtype) * self.net(spec).unsqueeze(1)
 
 
+@lru_cache(maxsize=128)
+def _g7_conv2d_plan(B: int, T: int, H: int, W: int, C: int):
+    """G7: token<->[B*T,C,H,W] 的 reshape/permute 计划缓存。"""
+    return ((B, T, H, W, C), (0, 1, 4, 2, 3), (B * T, C, H, W),
+            (B, T, C, H, W), (0, 1, 3, 4, 2))
+
+
 class LocalConvFFN(nn.Module):
     """depthwise spatial conv 局部增强（ConvNeXt/HunyuanVideo 验证）：
     在 FFN 前对 token 的 (H,W) 做 3x3 depthwise conv，补 Transformer 缺失的
@@ -1617,8 +2396,9 @@ class LocalConvFFN(nn.Module):
     def forward(self, z: torch.Tensor, grid: Tuple[int, int, int]) -> torch.Tensor:
         B, N, C = z.shape
         T, H, W = grid
-        y = z.view(B, T, H, W, C).permute(0, 1, 4, 2, 3).reshape(B * T, C, H, W)
-        y = self.dw(y).view(B, T, C, H, W).permute(0, 1, 3, 4, 2).reshape(B, N, C)
+        shape, perm, cshape, oshape, perm_back = _g7_conv2d_plan(B, T, H, W, C)
+        y = z.view(shape).permute(perm).reshape(cshape)
+        y = self.dw(y).view(oshape).permute(perm_back).reshape(B, N, C)
         return z + torch.tanh(self.gate).to(z.dtype) * y
 
     def smooth(self, z: torch.Tensor, grid: Tuple[int, int, int],
@@ -1630,8 +2410,9 @@ class LocalConvFFN(nn.Module):
         """
         B, N, C = z.shape
         T, H, W = grid
-        y = z.view(B, T, H, W, C).permute(0, 1, 4, 2, 3).reshape(B * T, C, H, W)
-        y = self.dw(y).view(B, T, C, H, W).permute(0, 1, 3, 4, 2).reshape(B, N, C)
+        shape, perm, cshape, oshape, perm_back = _g7_conv2d_plan(B, T, H, W, C)
+        y = z.view(shape).permute(perm).reshape(cshape)
+        y = self.dw(y).view(oshape).permute(perm_back).reshape(B, N, C)
         return z + float(strength) * (y.to(z.dtype) - z)
 
 
@@ -1746,12 +2527,13 @@ class OutputHead(nn.Module):
         # 通道轴与 patch 内空间轴交叉错位 —— view 不报错，所以自检（只查形状）全绿。
         # 与教师 einsum('bfhwpqrc->bcfphqwr') 逐元素对齐的正确顺序：
         pt, ph, pw = self.patch_size
+        plan = _g7_token_plan(B, T, H, W, C)   # G7: permute 计划缓存
         v = v.view(B, T, H, W, pt, ph, pw, self.out_channels)
-        v = v.permute(0, 7, 1, 4, 2, 5, 3, 6).contiguous()
+        v = v.permute(plan["out_perm"]).contiguous()
         v = v.reshape(B, self.out_channels, T * pt, H * ph, W * pw)
         if 'dv_raw' in locals():
             dv_raw = dv_raw.view(B, T, H, W, pt, ph, pw, self.out_channels)
-            dv_raw = dv_raw.permute(0, 7, 1, 4, 2, 5, 3, 6).contiguous()
+            dv_raw = dv_raw.permute(plan["out_perm"]).contiguous()
             self._last_detail_v = dv_raw.reshape(
                 B, self.out_channels, T * pt, H * ph, W * pw)
         aux = self.aux_head(h).view(B, T, H, W).squeeze(-1) if self.aux_head else None
@@ -1941,7 +2723,8 @@ class UViT3DConfig:
     moe_inject_end: int = 12       # 注入结束 block（含），共 6 块
     moe_style_dim: int = 0         # VLM 风格头维度（0=用内部 router；>0=预留外接风格 logits）
     # VAE：用 AMD 蜂鸟本地轻量版（TurboVAED 同源，14×/4×），保持 fp16 不量化
-    vae_path: str = "K:/ai/cache/Hummingbird-Wan2.2-VAE_bf16.safetensors"
+    vae_path: str = _os.environ.get(
+        "PYRAGATE_VAE_PATH", "Hummingbird-Wan2.2-VAE_bf16.safetensors")
     # skip
     skip_alpha_init: float = 0.0   # 从零训练：严格恒等起步（0.1 会往 decoder 混 10% 随机 skip）
     skip_spectral: bool = True
@@ -2409,8 +3192,8 @@ class UViT3DConfig:
         cfg.text_cross_text_dim = 3072
         cfg.text_cross_scale_alpha = 0.0
         cfg.text_cross_freeze_kv = True
-        cfg.text_cross_init_wan = (
-            "K:/ai/LoomVideo/checkpoints/Wan2.2-TI2V-5B-Diffusers")
+        cfg.text_cross_init_wan = _os.environ.get(
+            "PYRAGATE_WAN_DIFFUSERS", "")
         cfg.text_cross_encoder_layers = 6
         cfg.text_cross_encoder_rank = 256
         cfg.adaln_text_all = True
@@ -2572,6 +3355,16 @@ class AntiAliasPatchFilter(nn.Module):
         return (1.0 - g) * x + g * lp
 
 
+@lru_cache(maxsize=128)
+def _g7_subpixel_plan(B: int, C: int, T: int, H: int, W: int,
+                      ph: int, pw: int):
+    """G7: 子像素 reshape 计划缓存（纯 Python）。"""
+    return ((B * T, C, H, W),
+            (B * T, C, H // ph, ph, W // pw, pw),
+            (0, 1, 3, 5, 2, 4),
+            (B * T, C * ph * pw, H // ph, W // pw))
+
+
 class PatchSubpixelResidual(nn.Module):
     """B：patchify 旁的 2×2 子像素残差，保留 patch 内变化。
 
@@ -2604,10 +3397,12 @@ class PatchSubpixelResidual(nn.Module):
         if H % self.ph != 0 or W % self.pw != 0:
             raise RuntimeError(
                 f"patch_subpixel 要求 H/W 被 {self.ph}/{self.pw} 整除，收到 {H}x{W}")
-        xf = x.permute(0, 2, 1, 3, 4).reshape(B * T, C, H, W)
-        sub = xf.reshape(B * T, C, H // self.ph, self.ph, W // self.pw, self.pw)
-        sub = sub.permute(0, 1, 3, 5, 2, 4).contiguous()
-        sub = sub.reshape(B * T, C * self.ph * self.pw, H // self.ph, W // self.pw)
+        fshape, sshape, sperm, oshape = _g7_subpixel_plan(
+            B, C, T, H, W, self.ph, self.pw)
+        xf = x.permute(0, 2, 1, 3, 4).reshape(fshape)
+        sub = xf.reshape(sshape)
+        sub = sub.permute(sperm).contiguous()
+        sub = sub.reshape(oshape)
         out = self.proj(sub)
         return out.reshape(B, T, self.dim, H // self.ph, W // self.pw).permute(0, 2, 1, 3, 4)
 
@@ -2650,6 +3445,12 @@ class UViT3D(nn.Module):
         # 梯度检查点开关（训练期可 enable/disable；默认跟 cfg）
         self.grad_checkpointing: bool = bool(cfg.grad_checkpoint)
         self.ckpt_scope: str = getattr(cfg, "ckpt_scope", "block")
+        # 2026-12-09 SXPL FFN 替换范围：full=所有块；sds=仅 SDS 核心双链
+        # （enc/dec 单链块保留 HG，显存更低）。默认 full；回滚 env=sds 或部分块。
+        _sxpl_scope = str(os.environ.get("PYRAGATE_SXPL_FFN_SCOPE", "full")).strip().lower()
+        self._ffn_type_encdec = ("hg" if (getattr(cfg, "ffn_type", "") == "sxpl"
+                                          and _sxpl_scope in ("sds", "core"))
+                                 else getattr(cfg, "ffn_type", "swiglu"))
         pt, ph, pw = cfg.patch_size
         self.patchify = nn.Conv3d(cfg.in_channels, cfg.dim,
                                   kernel_size=cfg.patch_size,
@@ -2795,7 +3596,7 @@ class UViT3D(nn.Module):
                                              hybrid_layers=cfg.hybrid_layers,
                                              hybrid_chunk=cfg.hybrid_chunk,
                                              hybrid_fmap=cfg.hybrid_fmap,
-                                             ffn_type=getattr(cfg, "ffn_type", "swiglu"),
+                                             ffn_type=self._ffn_type_encdec,
                                              ffn_layer_idx=i,
                                              ffn_total_layers=cfg.enc_depth + cfg.bottleneck_depth + cfg.dec_depth))
 
@@ -2811,7 +3612,7 @@ class UViT3D(nn.Module):
                                              hybrid_layers=cfg.hybrid_layers,
                                              hybrid_chunk=cfg.hybrid_chunk,
                                              hybrid_fmap=cfg.hybrid_fmap,
-                                             ffn_type=getattr(cfg, "ffn_type", "swiglu"),
+                                             ffn_type=self._ffn_type_encdec,
                                              ffn_layer_idx=cfg.enc_depth + i,
                                              ffn_total_layers=cfg.enc_depth + cfg.bottleneck_depth + cfg.dec_depth))
 
@@ -2947,7 +3748,7 @@ class UViT3D(nn.Module):
                                              hybrid_layers=cfg.hybrid_layers,
                                              hybrid_chunk=cfg.hybrid_chunk,
                                              hybrid_fmap=cfg.hybrid_fmap,
-                                             ffn_type=getattr(cfg, "ffn_type", "swiglu"),
+                                             ffn_type=self._ffn_type_encdec,
                                              ffn_layer_idx=cfg.enc_depth + cfg.bottleneck_depth + i,
                                              ffn_total_layers=cfg.enc_depth + cfg.bottleneck_depth + cfg.dec_depth))
             # 2026-11-30 审计 P1：SDS 分支不走 skip_feats/unmerges，构造 GatedSkip
@@ -3214,6 +4015,25 @@ class UViT3D(nn.Module):
                 _blk.ffn = _FFNCheckpoint(_blk.ffn)
                 _blk.ffn.enabled = self.grad_checkpointing
 
+        # 2026-12-09 统一显存策略层：构造即打印启用状态（训练路径不走
+        # enable_gradient_checkpointing()，必须在此处可见，杜绝静默不启用）。
+        if _get_act_policy is not None:
+            try:
+                print(_get_act_policy().summary(), flush=True)
+            except Exception as _ape:
+                print(f"[activation-policy][warn] 摘要失败 {_ape}", flush=True)
+
+        # 2026-12-10 可逆主干：构造期打印真实启用状态（杜绝静默不启用）。
+        try:
+            _rev_on = bool(_main_reversible_enabled() and _ReversibleResidual is not None)
+            _n_rev = sum(1 for _m in self.modules()
+                         if type(_m).__name__ == "ReversibleResidual")
+            print(f"[main-reversible] enabled={_rev_on} blocks={_n_rev} "
+                  f"mode={_rev_mode()} custom_bwd={bool(_custom_bwd_enabled())} "
+                  f"rollback=PYRAGATE_MAIN_REVERSIBLE=0", flush=True)
+        except Exception as _re:
+            print(f"[main-reversible][warn] 状态摘要失败 {_re}", flush=True)
+
         # VLM 多尺度分层注入（北大桥 4096->3072 + 全局/cross-attn 双路径）
         self.vlm_injector = None
         if cfg.use_vlm:
@@ -3315,7 +4135,11 @@ class UViT3D(nn.Module):
                                           hybrid_chunk=cfg.hybrid_chunk,
                                           hybrid_fmap=cfg.hybrid_fmap)
                 hidden = int(cfg.dim * cfg.ffn_ratio * 2 / 3)
-                if getattr(cfg, "ffn_type", "swiglu") in ("hg", "st", "hg_a") and _HGConvGLU is not None:
+                if getattr(cfg, "ffn_type", "swiglu") == "sxpl" and _DPLCore is not None:
+                    r_ffn = _SXPLFFN(cfg.dim, hidden_dim=hidden,
+                                     groups=int(os.environ.get("PYRAGATE_SXPL_FFN_GROUPS", "8")),
+                                     rank=int(os.environ.get("PYRAGATE_SXPL_FFN_RANK", "256")))
+                elif getattr(cfg, "ffn_type", "swiglu") in ("hg", "st", "hg_a") and _HGConvGLU is not None:
                     r_ffn = _HGConvGLU(cfg.dim, hidden_dim=hidden, spatial=True,
                                        temporal=(cfg.ffn_type == "st"), dual_act=cfg.dual_act)
                 else:
@@ -3412,7 +4236,16 @@ class UViT3D(nn.Module):
                                            hybrid_fmap=cfg.hybrid_fmap)
                 _sh = int(self.sds_s_dim * cfg.ffn_ratio * 2 / 3)
                 _rh = int(self.sds_r_dim * cfg.ffn_ratio * 2 / 3)
-                if _HGConvGLU is not None:
+                if getattr(cfg, "ffn_type", "swiglu") == "sxpl" and _DPLCore is not None:
+                    # 2026-12-09：SXPL 低秩 FFN 替换 SDS 双链核心 FFN（默认开）。
+                    # step0 恒等 -> 旧 HG/HGM FFN 权重可安全丢弃。
+                    _sxr = int(os.environ.get("PYRAGATE_SXPL_FFN_RANK", "256"))
+                    _sxg = int(os.environ.get("PYRAGATE_SXPL_FFN_GROUPS", "8"))
+                    _s_ffn = _SXPLFFN(self.sds_s_dim, hidden_dim=_sh,
+                                      groups=_sxg, rank=_sxr)
+                    _r_ffn = _SXPLFFN(self.sds_r_dim, hidden_dim=_rh,
+                                      groups=_sxg, rank=_sxr)
+                elif _HGConvGLU is not None:
                     # 2026-12-02 HOM-3：FFN 结构映射替换热启动。
                     # build_hgm_fused 在构造时解析当前 hg_convglu.HGConvGLU
                     # （可能是被 wired 替换后的 HGConvGLUWithCausalCond），
@@ -3504,6 +4337,21 @@ class UViT3D(nn.Module):
                   f"tail={int(getattr(cfg,'sds_tail_layers',8))} "
                   f"S_dim={self.sds_s_dim} R_dim={self.sds_r_dim} "
                   f"comm_rank={self.sds_comm_rank} s_grid={self.sds_s_grid}", flush=True)
+
+        # 2026-12-11 HELIOS-X 扩展子系统：UEIR 条件 / GCF2 Delta_v / HX7 冻结接口。
+        # 默认开，PYRAGATE_HELIOS_X_EXT=0 整体回滚；零初始化保证 step0 逐值不变。
+        self.hx_ext = None
+        if _HeliosXExtBridge is not None and _helios_x_ext_enabled():
+            try:
+                self.hx_ext = _HeliosXExtBridge(
+                    int(cfg.dim), int(getattr(cfg, "out_channels", 16)))
+                print("[helios-x-ext] ueir=ON gcf2=ON projection=FROZEN "
+                      f"(dim={cfg.dim}, v_channels={getattr(cfg, 'out_channels', 16)}; "
+                      "rollback PYRAGATE_HELIOS_X_EXT=0)", flush=True)
+            except Exception as _e:  # 不因扩展桥失败打断主干构造
+                self.hx_ext = None
+                print(f"[helios-x-ext] skipped: {type(_e).__name__}: {str(_e)[:120]}",
+                      flush=True)
 
         # 2026-11-30 HSTA-R B 接线：AST 编译产物 + 子系统挂载（默认全关，零门控热启动）。
         # ① CompiledScene object slots -> 主干条件（零门控投影，恒等起步）
@@ -3894,6 +4742,43 @@ class UViT3D(nn.Module):
                   f"gate={float(self.semantic_token_injector.gate.detach()):.3f} "
                   f"gate_floor={_floor} wakeup={_wakeup}", flush=True)
 
+        # 2026-12-09 多层语义 token 重读（用户亲订：借鉴 BiVidGen 多层条件注入，
+        # 不引入 MLLM 规划器）。默认开；PYRAGATE_SEM_REREAD=0 完全不构造/不进图。
+        # 必须用原始 token：refiner 已实测过平滑（token 间 cos 0.9999），
+        # 拿它的输出在四个深度重读等于重复注入同一个常量。
+        self.sem_reread = None
+        if (bool(getattr(cfg, "semantic_token_enabled", True))
+                and bool(getattr(cfg, "semantic_reread", True))):
+            try:
+                from multilayer_semantic_reread import (
+                    MultiLayerSemanticReRead, sem_reread_enabled)
+            except ImportError:  # pragma: no cover
+                from .multilayer_semantic_reread import (
+                    MultiLayerSemanticReRead, sem_reread_enabled)
+            if sem_reread_enabled():
+                self.sem_reread = MultiLayerSemanticReRead(
+                    dim=cfg.dim,
+                    token_dim=int(getattr(cfg, "semantic_token_dim", 512)),
+                    rank=int(getattr(cfg, "semantic_token_rank", 256)),
+                )
+            else:
+                print("[sem-reread] DISABLED by PYRAGATE_SEM_REREAD=0 (旧路径)", flush=True)
+
+    def _sem_reread(self, z: torch.Tensor,
+                    semantic_tokens: Optional[torch.Tensor],
+                    semantic_token_mask: Optional[torch.Tensor],
+                    depth: str,
+                    sigma: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """多层语义重读：模块未构造 / token 缺失时严格恒等（旧路径）。"""
+        if self.sem_reread is None or semantic_tokens is None:
+            return z
+        # 2 深度模式（默认）：bn_in/bn_out 不在启用列表里，静默跳过（恒等）。
+        # 可回滚到 4 深度：PYRAGATE_SEM_REREAD_4DEPTH=1。
+        if depth not in self.sem_reread.depths:
+            return z
+        return self.sem_reread(z, semantic_tokens, semantic_token_mask,
+                               depth, sigma=sigma)
+
     def _apply_band_lr(self) -> None:
         """Replace dense qkv/o/w12/w3 with token-space low-rank factors.
 
@@ -4064,6 +4949,12 @@ class UViT3D(nn.Module):
         if self.ckpt_scope == "ffn_only":
             self._set_ffn_ckpt(True)
         self.head.detail_ckpt = True       # V2-31：细节头同步纳入
+        # 2026-12-09 统一显存策略层：启动日志可见启用状态（杜绝静默不启用）。
+        if _get_act_policy is not None:
+            try:
+                print(_get_act_policy().summary(), flush=True)
+            except Exception as _e:
+                print(f"[activation-policy][warn] 摘要打印失败 {_e}", flush=True)
         return self
 
     def disable_gradient_checkpointing(self) -> "UViT3D":
@@ -4073,7 +4964,7 @@ class UViT3D(nn.Module):
         return self
 
     def _blk_call(self, blk: nn.Module, z: torch.Tensor,
-                  cond: torch.Tensor, grid: Tuple[int, int, int],
+                 cond: torch.Tensor, grid: Tuple[int, int, int],
                   sigma: Optional[torch.Tensor] = None,
                   ffn_modulation: Optional[torch.Tensor] = None,
                   tier_mod: Optional[torch.Tensor] = None,
@@ -4094,6 +4985,45 @@ class UViT3D(nn.Module):
         if cross_kv is not None and cross_strength is not None:
             _ck, _cv = cross_kv
             cross_kv = (_ck, _cv * cross_strength.to(dtype=_cv.dtype))
+        # 异构四区：读取块区标记。默认只统计（不强制 SAVE，避免激活暴增 OOM）；
+        # PYRAGATE_HETERO_FORCE=1 时 B 区跳过 checkpoint（真·保留激活）。
+        # A/C 区默认已降级为 D/B（见 hetero_reversible.zone_of）。
+        _hz = str(getattr(blk, "hetero_zone", "D_anchor"))
+        if str(os.environ.get("PYRAGATE_HETERO_FORCE", "0")).strip().lower() \
+                not in ("0", "false", "no", "off") and _hz == "B_save_act":
+            return blk(z, cond, grid, sigma=sigma, ffn_modulation=ffn_modulation,
+                       tier_mod=tier_mod, cross_kv=cross_kv, text_tokens=text_tokens,
+                       text_mask=text_mask, text_valid=text_valid)
+        # 2026-12-10 可逆块必须跳过外层 block checkpoint：
+        # 可逆 custom backward 已只存输出 + 逆推输入，再套 checkpoint 会二次重算。
+        # 实测 20 步稳态（dim768×4块）：rev+ckpt 31.1ms / rev 无 ckpt 22.2ms /
+        # standard+ckpt 28.3ms；显存 104.13 / 104.13 / 102.70 MiB。
+        # 即 rev+无ckpt 比 standard+ckpt 快 21%，显存仅 +1.4MiB。
+        # SXPL 梯度不被跳过：custom backward 用 autograd.grad 覆盖所有可训参数。
+        if (getattr(blk, "rev", None) is not None and torch.is_grad_enabled()
+                and _custom_bwd_enabled()):
+            return blk(z, cond, grid, sigma=sigma,
+                       ffn_modulation=ffn_modulation, tier_mod=tier_mod,
+                       cross_kv=cross_kv, text_tokens=text_tokens,
+                       text_mask=text_mask, text_valid=text_valid)
+        # 2026-12-09 统一策略层：SAC/TapeSAC/SXPL-aware 参与 checkpoint 决策。
+        # 默认(topk=0)全部 RECOMPUTE(=现状逐位等价)；SXPL 语义块 PROTECTED 强制保梯度路径。
+        # name 用类名（含 SXPL/Semantic 等关键字即受保护）+ id 保证唯一且稳定。
+        _policy_skip = False
+        if (_get_act_policy is not None and self.grad_checkpointing
+                and torch.is_grad_enabled()):
+            try:
+                _pn = f"{type(blk).__name__}_{id(blk) % 100000}"
+                _pn += "_sxpl" if getattr(blk, "ffn_type", "") == "sxpl" else ""
+                _policy_skip = not _get_act_policy().want_checkpoint(
+                    _pn, blk, seq_len=int(z.shape[1]))
+            except Exception as _pe:
+                print(f"[activation-policy][warn] 决策失败走旧路径 {_pe}", flush=True)
+        if _policy_skip:
+            return blk(z, cond, grid, sigma=sigma,
+                       ffn_modulation=ffn_modulation, tier_mod=tier_mod,
+                       cross_kv=cross_kv, text_tokens=text_tokens,
+                       text_mask=text_mask, text_valid=text_valid)
         if not ((self.grad_checkpointing
                  and getattr(blk, "_ckpt_allowed", True))
                 and torch.is_grad_enabled()):
@@ -4107,7 +5037,47 @@ class UViT3D(nn.Module):
                        cross_kv=cross_kv, text_tokens=text_tokens,
                        text_mask=text_mask, text_valid=text_valid)
 
+        # 2026-12-10 随机量化激活压缩（ActNN 思路）：把 checkpoint 保存的
+        # 块输入 z 换成 int8+scale（省 ~50% 激活），前向逐位等价、反向无偏重建。
+        # 与 torch.utils.checkpoint 一样在重算时恢复 RNG；闭包参数梯度用
+        # autograd.backward 累加，不破坏 SXPL 梯度路径。
+        # 回滚 PYRAGATE_SQACT=0（走下面原 ckpt 路径）。
+        if (_quant_checkpoint is not None and _sqact_enabled is not None
+                and _sqact_enabled()):
+            if not getattr(self, "_sqact_logged", False):
+                self._sqact_logged = True
+                print("[sqact] checkpoint 激活随机量化: ON bits="
+                      f"{os.environ.get('PYRAGATE_SQACT_BITS', '8')} "
+                      "group=" f"{os.environ.get('PYRAGATE_SQACT_GROUP', '256')} "
+                      "(回滚 PYRAGATE_SQACT=0)", flush=True)
+            _ck, _cv = cross_kv if cross_kv is not None else (None, None)
+            _ts = (cond, sigma, ffn_modulation, tier_mod, _ck, _cv,
+                   text_tokens, text_mask, text_valid)
+            _nt = {"grid": grid, "outer_ckpt": _outer_ckpt}
+
+            def _sq_blk_fn(_z, ts, nt):
+                _c, _s, _f, _t, _k, _v, _tt, _tm, _tv = ts
+                _x = (_k, _v) if _k is not None else None
+                _oc = nt.get("outer_ckpt")
+                if _oc is not None:
+                    with _oc():
+                        return blk(_z, _c, nt["grid"], sigma=_s,
+                                   ffn_modulation=_f, tier_mod=_t, cross_kv=_x,
+                                   text_tokens=_tt, text_mask=_tm, text_valid=_tv)
+                return blk(_z, _c, nt["grid"], sigma=_s,
+                           ffn_modulation=_f, tier_mod=_t, cross_kv=_x,
+                           text_tokens=_tt, text_mask=_tm, text_valid=_tv)
+
+            return _quant_checkpoint(_sq_blk_fn, z, _ts, _nt)
+
         def _blk_fn(_z, _c, _g, _s, _f, _t, _x, _tt, _tm, _tv):
+            # 2026-12-09：标记外层已在 checkpoint 重算中，内层 SXPL FFN 据此
+            # 跳过自身嵌套 checkpoint（避免传播状态被重复重算两次）。
+            if _outer_ckpt is not None:
+                with _outer_ckpt():
+                    return blk(_z, _c, _g, sigma=_s, ffn_modulation=_f, tier_mod=_t,
+                               cross_kv=_x, text_tokens=_tt, text_mask=_tm,
+                               text_valid=_tv)
             return blk(_z, _c, _g, sigma=_s, ffn_modulation=_f, tier_mod=_t,
                        cross_kv=_x, text_tokens=_tt, text_mask=_tm,
                        text_valid=_tv)
@@ -4160,6 +5130,12 @@ class UViT3D(nn.Module):
         def _core_fn(_s, _r, _sig, _ffn, _tier, _cond, _ss, _sr, _cs, _cr):
             # control_plan 是控制平面 dataclass（非张量），作为闭包常量捕获，
             # 不传给 checkpoint 的参数表。
+            if _outer_ckpt is not None:
+                with _outer_ckpt():
+                    return blk(_s, _r, grid_s, grid, sigma=_sig,
+                               ffn_modulation=_ffn, tier_mod=_tier,
+                               hafb_aux_cond=_cond, sigma_s=_ss, sigma_r=_sr,
+                               cond_s=_cs, cond_r=_cr, control_plan=control_plan)
             return blk(_s, _r, grid_s, grid, sigma=_sig,
                        ffn_modulation=_ffn, tier_mod=_tier,
                        hafb_aux_cond=_cond, sigma_s=_ss, sigma_r=_sr,
@@ -4665,6 +5641,10 @@ class UViT3D(nn.Module):
             # compiled_scene=None 或模块未启用时整段不进图；gate=0 时严格恒等。
             if self.ast_scene_inject is not None and compiled_scene is not None:
                 e = self.ast_scene_inject(compiled_scene, e)
+
+            # HELIOS-X HX1：UEIR 帧实体编译产物 -> 零门控条件增量（step0 逐值恒等）。
+            if self.hx_ext is not None:
+                e = self.hx_ext.apply_to_condition(e, grid)
 
             # PAU-DiT 语法平面：默认不实例化 → 全零信号 → 逐值等价主线。
             # _vlm_intent 这里是 NorthBridge 的 pooled 输出（宽 dim=3072），
@@ -5177,6 +6157,9 @@ class UViT3D(nn.Module):
                     gidx += 1
                     if self.merges is not None and i < len(self.merges):
                         z, grid = self.merges[i](z, grid)
+                # 2026-12-09 多层语义重读①：encoder 末端重读原始 token。
+                z = self._sem_reread(z, semantic_tokens, semantic_token_mask,
+                                     "enc_end", sigma=sigma)
                 # 多 σ 一致性 tap：encoder 末端、进入 bottleneck 前的 token 特征。
                 self._last_enc_feature = z
                 if feature_pool is not None:
@@ -5242,6 +6225,9 @@ class UViT3D(nn.Module):
                 # HELIOS-X：用 Structure 旁路的 (ck,cv) 作为 cross_kv 注入，
                 # 让结构规划经 cross-attention 约束 Rendering 主链。未开启时沿用外部 cross_kv。
                 _bn_cross_kv = _helios_kv if _helios_kv is not None else cross_kv
+                # 2026-12-09 多层语义重读②：bottleneck 入口重读原始 token。
+                z = self._sem_reread(z, semantic_tokens, semantic_token_mask,
+                                     "bn_in", sigma=sigma)
                 for blk in self.bottleneck:
                     if gidx not in _skip:
                         z = self._blk_call(blk, z, self._moe_block_cond(e, snr_gates, gidx, c_expert),
@@ -5253,6 +6239,9 @@ class UViT3D(nn.Module):
                                            text_mask=text_mask,
                                            text_valid=text_valid)
                     gidx += 1
+                # 2026-12-09 多层语义重读③：bottleneck 出口重读原始 token。
+                z = self._sem_reread(z, semantic_tokens, semantic_token_mask,
+                                     "bn_out", sigma=sigma)
                 if feature_pool is not None:
                     feature_pool.append(z.mean(dim=1))
 
@@ -5297,6 +6286,9 @@ class UViT3D(nn.Module):
                         # 解决「只在 patchify 入口做一次 2% 平滑、30 个 block 后早已失效」。
                         z = self.local_conv(z, grid)
                     gidx += 1
+                # 2026-12-09 多层语义重读④：decoder 末端重读原始 token。
+                z = self._sem_reread(z, semantic_tokens, semantic_token_mask,
+                                     "dec_end", sigma=sigma)
                 if feature_pool is not None:
                     feature_pool.append(z.mean(dim=1))
 
@@ -5480,6 +6472,9 @@ class UViT3D(nn.Module):
         if self.dual_sem_head is not None:
             _ctx = e.mean(dim=1) if e.dim() == 3 else e
             v = self.dual_sem_head(v, z, _ctx, grid)
+        # HELIOS-X HX5 Delta_v（零起步）+ HX7 冻结恒等调用。
+        if self.hx_ext is not None:
+            v = self.hx_ext.apply_to_v(v, e)
         # 运动头：帧级运动向量（辅助监督用，附在 return_aux 里一并返回，不进主速度场）
         if return_aux:
             if self.motion_head is not None:
@@ -5576,3 +6571,558 @@ def freeze_spectral_power_iteration(model: nn.Module):
             except (AttributeError, IndexError):
                 pass
     return n
+
+
+# ===========================================================================
+# R2-G4 联合算子（J-14/15/16/17/18/19/20/23）—— opt-in，默认关
+# ---------------------------------------------------------------------------
+# 设计契约（务必先读）：
+#  1. 以下全部是**新增独立类**，不接入 UViT3D / 任何既有 block 的默认路径。
+#     既有类的构造签名、forward 签名、参数名、state_dict key 一律未改。
+#  2. 默认：所有类 `enabled=False`，forward 为严格恒等旁路（返回输入原样）；
+#     环境变量 `PYRAGATE_J14`..`PYRAGATE_J23` 未设或为 0/false 时同样关闭。
+#  3. 开启：构造 `enabled=True`，或设 `PYRAGATE_Jxx=1`。回滚：改回
+#     `enabled=False` 或 `PYRAGATE_Jxx=0`，即刻回到默认路径（零风险）。
+#  4. OP_105 注意力约定：ROCm RX 7900 XT 上**不默认启用** Flash/自定义核。
+#     J-15 的注意力用显式 matmul + softmax（math 等价），无自定义算子。
+#  5. 新参数均为零/恒等初始化，老 ckpt 可 strict=False 热启动；不污染旧 key。
+# ===========================================================================
+
+_R2G4_ENV_ON = ("1", "true", "yes", "on")
+
+
+def _r2g4_env_on(tag: str) -> bool:
+    """读取 R2-G4 opt-in 环境开关（默认关）。"""
+    return str(os.environ.get(tag, "0")).strip().lower() in _R2G4_ENV_ON
+
+
+def r2g4_joint_switches() -> Dict[str, bool]:
+    """返回全部 R2-G4 联合算子开关状态（全默认关）。"""
+    return {f"PYRAGATE_J{j}": _r2g4_env_on(f"PYRAGATE_J{j}")
+            for j in (14, 15, 16, 17, 18, 19, 20, 23)}
+
+
+class J14SharedLowRankQKV(nn.Module):
+    """J-14 共享低秩 QKV：W_Q=W0+ΔQ, W_K=W0+ΔK, W_V=W0+ΔV。
+
+    W0=A0@B0 是 Q/K/V **共享基底**（只存一份），ΔQ/ΔK/ΔV 是各分支专属
+    低秩残差。不是把三个 nn.Linear 简单合并：参数量 2·d·(r_base+3·r_branch)
+    远小于 3·d²，且共享部分被显式约束为同一因子。
+
+    enabled=False（默认）：forward 返回 (x, x, x) 原样旁路，零风险。
+    回滚：enabled=False 或 PYRAGATE_J14=0。
+    """
+
+    def __init__(self, dim: int, base_rank: int = 8, branch_rank: int = 8,
+                 enabled: bool = False):
+        super().__init__()
+        self.dim = int(dim)
+        self.base_rank = int(base_rank)
+        self.branch_rank = int(branch_rank)
+        self.enabled = bool(enabled) or _r2g4_env_on("PYRAGATE_J14")
+        d, rb, rs = self.dim, self.base_rank, self.branch_rank
+        # 共享基底 + 各分支专属残差；两因子都小值初始化，保证第一步梯度可达
+        # （若把第二因子置零，Q/K/V 全 0 会让所有参数梯度死掉）。
+        self.base_a = nn.Parameter(torch.empty(d, rb))
+        self.base_b = nn.Parameter(torch.empty(rb, d))
+        nn.init.normal_(self.base_a, std=0.02)
+        nn.init.normal_(self.base_b, std=0.02 / max(1.0, rb ** 0.5))
+        for name in ("q", "k", "v"):
+            u = nn.Parameter(torch.empty(d, rs))
+            v = nn.Parameter(torch.empty(rs, d))
+            nn.init.normal_(u, std=0.02)
+            nn.init.normal_(v, std=0.02 / max(1.0, rs ** 0.5))
+            self.register_parameter(f"res_{name}_a", u)
+            self.register_parameter(f"res_{name}_b", v)
+
+    def effective_weights(self):
+        """返回 (W_Q, W_K, W_V)，每个形状 [dim, dim] 且 = W0 + Δbranch。"""
+        w0 = self.base_a @ self.base_b
+        out = []
+        for name in ("q", "k", "v"):
+            w = w0 + getattr(self, f"res_{name}_a") @ getattr(self, f"res_{name}_b")
+            out.append(w)
+        return tuple(out)
+
+    def forward(self, x: torch.Tensor):
+        if not self.enabled:
+            return x, x, x
+        wq, wk, wv = self.effective_weights()
+        return x @ wq.transpose(-1, -2), x @ wk.transpose(-1, -2), x @ wv.transpose(-1, -2)
+
+
+class J15UnifiedSpatiotemporalAttention(nn.Module):
+    """J-15 统一时空注意力：Y = X + Phi_s + Phi_t + Phi_st(Phi_s, Phi_t)。
+
+    Phi_s：每帧内 H*W 个 token 的空间注意力；
+    Phi_t：每个空间位置跨 T 帧的时间注意力；
+    Phi_st：跨轴项，仅当 cross_axis=True 且 Phi_s/Phi_t 均显著时才建（运行时
+            门控，避免无意义地建跨轴关系）。
+    全程显式 matmul + softmax（math 等价），ROCm 上不默认启用 Flash/自定义核。
+    三个投影均零初始化 -> 起步严格恒等 X。
+
+    enabled=False（默认）：forward 直接返回 X。回滚：PYRAGATE_J15=0。
+    """
+
+    def __init__(self, dim: int, num_heads: int = 4, cross_axis: bool = True,
+                 gate_eps: float = 1e-3, enabled: bool = False):
+        super().__init__()
+        assert dim % num_heads == 0, "dim 必须能被 num_heads 整除"
+        self.dim, self.heads, self.cross_axis = int(dim), int(num_heads), bool(cross_axis)
+        self.gate_eps = float(gate_eps)
+        self.enabled = bool(enabled) or _r2g4_env_on("PYRAGATE_J15")
+        self.qkv_s = nn.Linear(dim, 3 * dim, bias=False)
+        self.qkv_t = nn.Linear(dim, 3 * dim, bias=False)
+        self.proj_s = nn.Linear(dim, dim, bias=False)
+        self.proj_t = nn.Linear(dim, dim, bias=False)
+        nn.init.zeros_(self.proj_s.weight)
+        nn.init.zeros_(self.proj_t.weight)
+        self.cross_built = False
+        if self.cross_axis:
+            self.phi_st = nn.Sequential(
+                nn.Linear(2 * dim, dim), nn.SiLU(), nn.Linear(dim, dim))
+            nn.init.zeros_(self.phi_st[-1].weight)
+            nn.init.zeros_(self.phi_st[-1].bias)
+            self.cross_built = True
+
+    @staticmethod
+    def _math_attn(q, k, v):
+        d = q.shape[-1]
+        sc = torch.matmul(q, k.transpose(-1, -2)) / math.sqrt(float(d))
+        w = torch.softmax(sc.float(), dim=-1).to(q.dtype)
+        return torch.matmul(w, v)
+
+    def _mha(self, qkv, proj, y):
+        b, n, c = y.shape
+        h = self.heads
+        q, k, v = qkv(y).chunk(3, dim=-1)
+        vf = lambda t: t.view(b, n, h, c // h).transpose(1, 2)
+        o = self._math_attn(vf(q), vf(k), vf(v))
+        return proj(o.transpose(1, 2).reshape(b, n, c))
+
+    def forward(self, x: torch.Tensor, grid: Tuple[int, int, int]):
+        if not self.enabled:
+            return x
+        b, n, c = x.shape
+        t, hh, ww = grid
+        if n != t * hh * ww:
+            raise ValueError(f"J15: N={n} 与 grid={grid} 不一致")
+        # Phi_s：每帧空间注意力
+        phi_s = self._mha(self.qkv_s, self.proj_s,
+                          x.reshape(b * t, hh * ww, c)).reshape(b, n, c)
+        # Phi_t：每个空间位置时间注意力
+        xt = x.view(b, t, hh * ww, c).permute(0, 2, 1, 3).reshape(b * hh * ww, t, c)
+        pt = self._mha(self.qkv_t, self.proj_t, xt)
+        phi_t = pt.view(b, hh * ww, t, c).permute(0, 2, 1, 3).reshape(b, n, c)
+        # Phi_st：仅当两轴都显著时才建跨轴关系（必要才建）
+        need = False
+        if self.cross_built:
+            ns = float(phi_s.detach().float().pow(2).mean().sqrt())
+            nt = float(phi_t.detach().float().pow(2).mean().sqrt())
+            need = ns > self.gate_eps and nt > self.gate_eps
+        phi_st = self.phi_st(torch.cat([phi_s, phi_t], dim=-1)) if need else torch.zeros_like(x)
+        self.last_cross_used = need
+        return x + phi_s + phi_t + phi_st
+
+
+# J-16 防嵌套重算：模块级深度计数，外层已 checkpoint 时内层跳过。
+_J16_CKPT_DEPTH = 0
+
+
+class J16UnifiedTransformerBlock(nn.Module):
+    """J-16 统一 Transformer Block：Attention/FFN/Checkpoint/Skip 统一图。
+
+    外层已进入 checkpoint 时，内层块自动跳过自身 checkpoint（防嵌套重算）。
+    `self.nested_skipped` 记录跳过的次数，供测试断言。
+
+    enabled=False（默认）：forward 直接返回 X（不改任何既有 block）。
+    回滚：enabled=False 或 PYRAGATE_J16=0。
+    """
+
+    def __init__(self, attn: nn.Module, ffn: nn.Module, dim: int,
+                 use_checkpoint: bool = False, enabled: bool = False):
+        super().__init__()
+        self.attn, self.ffn = attn, ffn
+        self.dim = int(dim)
+        self.use_checkpoint = bool(use_checkpoint)
+        self.enabled = bool(enabled) or _r2g4_env_on("PYRAGATE_J16")
+        self.norm1 = RMSNorm(dim)
+        self.norm2 = RMSNorm(dim)
+        self.skip_gate = nn.Parameter(torch.full((1,), 0.1))
+        self.nested_skipped = 0
+
+    def _step(self, x, *args, **kwargs):
+        h = self.attn(self.norm1(x), *args, **kwargs)
+        h = self.ffn(self.norm2(x + h), *args, **kwargs)
+        return x + torch.tanh(self.skip_gate).to(x.dtype) * h
+
+    def forward(self, x, *args, **kwargs):
+        if not self.enabled:
+            return x
+        global _J16_CKPT_DEPTH
+        if self.use_checkpoint and self.training and torch.is_grad_enabled():
+            if _J16_CKPT_DEPTH > 0:
+                self.nested_skipped += 1
+                return self._step(x, *args, **kwargs)
+            _J16_CKPT_DEPTH += 1
+            try:
+                return _ckpt.checkpoint(self._step, x, *args,
+                                        use_reentrant=False, **kwargs)
+            finally:
+                _J16_CKPT_DEPTH -= 1
+        return self._step(x, *args, **kwargs)
+
+
+class J17LiftingWavelet(nn.Module):
+    """J-17 提升小波 Patch Merge/Unmerge：LL/LH/HL/HH 分解 + 完美重建。
+
+    用可逆 lifting（predict/update）实现：对任意 predict 系数 p，正向
+    `l=a+p·b, h=b-p·l` 的逆为 `b=h+p·l, a=l-p·b`，数学上严格可逆。
+    H/W 为偶数时满足完美重建条件（fp32 逐位、bf16 有限误差）。
+
+    ⚠ 与 PatchMerge3D 的 `nn.Linear(dim*s*s*t, dim)` **不等价**——普通线性
+    投影一般不可逆，不能称为可逆变换；只有这里的 lifting 分解具备完美重建。
+
+    enabled=False（默认）：forward 原样返回 x。回滚：PYRAGATE_J17=0。
+    """
+
+    def __init__(self, channels: int, levels: int = 1, enabled: bool = False):
+        super().__init__()
+        self.channels = int(channels)
+        self.levels = int(levels)
+        self.enabled = bool(enabled) or _r2g4_env_on("PYRAGATE_J17")
+        # lifting 系数，初值 Haar 风格；可学习，正反共用（保证可逆）
+        self.predict = nn.Parameter(torch.tensor(0.5))
+
+    @staticmethod
+    def _split2(x):
+        return (x[..., 0::2, 0::2], x[..., 0::2, 1::2],
+                x[..., 1::2, 0::2], x[..., 1::2, 1::2])
+
+    @staticmethod
+    def _merge2(a, b, c, d):
+        bsz, ch, h, w = a.shape[0], a.shape[1], a.shape[2] * 2, a.shape[3] * 2
+        out = torch.empty((bsz, ch, h, w), dtype=a.dtype, device=a.device)
+        out[..., 0::2, 0::2] = a
+        out[..., 0::2, 1::2] = b
+        out[..., 1::2, 0::2] = c
+        out[..., 1::2, 1::2] = d
+        return out
+
+    def _lvl_decompose(self, x):
+        if x.shape[-1] % 2 or x.shape[-2] % 2:
+            raise ValueError("J17: H/W 必须为偶数才能做 lifting 分解")
+        a, b, c, d = self._split2(x)
+        p = self.predict.to(x.dtype)
+        l0, h0 = a + p * b, b - p * (a + p * b)
+        l1, h1 = c + p * d, d - p * (c + p * d)
+        ll, lh = l0 + p * l1, l1 - p * (l0 + p * l1)
+        hl, hh = h0 + p * h1, h1 - p * (h0 + p * h1)
+        return ll, lh, hl, hh
+
+    def _lvl_reconstruct(self, ll, lh, hl, hh):
+        p = self.predict.to(ll.dtype)
+        # 垂直 lifting 的逆：先由 (ll,lh) 复原 l1，再复原 l0；(hl,hh) 同理
+        l1 = lh + p * ll
+        l0 = ll - p * l1
+        h1 = hh + p * hl
+        h0 = hl - p * h1
+        # 水平 lifting 的逆：先由 (l0,h0) 复原 b，再复原 a
+        b = h0 + p * l0
+        a = l0 - p * b
+        d = h1 + p * l1
+        c = l1 - p * d
+        return self._merge2(a, b, c, d)
+
+    def decompose(self, x: torch.Tensor):
+        """x: [B,C,H,W] -> (LL, LH, HL, HH)，可多级；细节缓存在 self。"""
+        cur = x
+        details = []
+        for _ in range(self.levels):
+            parts = self._lvl_decompose(cur)
+            details.append(parts[1:])
+            cur = parts[0]
+        self._last_details = details
+        return parts
+
+    def reconstruct(self, ll, lh, hl, hh) -> torch.Tensor:
+        """(最末级 LL/LH/HL/HH) -> x，严格逆（多级细节取 decompose 缓存）。"""
+        cur = self._lvl_reconstruct(ll, lh, hl, hh)
+        for lh_i, hl_i, hh_i in reversed(getattr(self, "_last_details", [])[:-1]):
+            cur = self._lvl_reconstruct(cur, lh_i, hl_i, hh_i)
+        return cur
+
+    def forward(self, x: torch.Tensor):
+        if not self.enabled:
+            return x
+        return self.decompose(x)
+
+
+class J18MotionConditionedLocalSpatiotemporal(nn.Module):
+    """J-18 运动条件局部时空：Y = X + Phi(X, Δt, ∇xyX, M)。
+
+    运动量 M（每帧标量/3 维）与 Δt 经小 MLP 得到逐 token 时间滤波强度，
+    强度越大时间低通越强；∇xyX 提供局部结构幅度，防止大运动抹掉纹理。
+    时间滤波用 depthwise Conv1d（纯 torch，ROCm 无自定义核），恒等初始化。
+
+    enabled=False（默认）：forward 直接返回 X。回滚：PYRAGATE_J18=0。
+    """
+
+    def __init__(self, dim: int, kernel: int = 3, enabled: bool = False):
+        super().__init__()
+        self.dim, self.k = int(dim), int(kernel)
+        self.enabled = bool(enabled) or _r2g4_env_on("PYRAGATE_J18")
+        self.conv = nn.Conv1d(dim, dim, kernel_size=kernel,
+                              padding=kernel // 2, groups=dim, bias=False)
+        with torch.no_grad():
+            self.conv.weight.zero_()
+            self.conv.weight[:, :, kernel // 2] = 1.0
+        self.gate = nn.Sequential(nn.Linear(3, dim), nn.SiLU(), nn.Linear(dim, 1))
+        nn.init.zeros_(self.gate[-1].weight)
+        nn.init.zeros_(self.gate[-1].bias)
+        self.dt = nn.Parameter(torch.ones(1))
+
+    def forward(self, x: torch.Tensor, grid: Tuple[int, int, int],
+                motion: Optional[torch.Tensor] = None):
+        if not self.enabled:
+            return x
+        b, n, c = x.shape
+        t, hh, ww = grid
+        if n != t * hh * ww:
+            raise ValueError("J18: N 与 grid 不一致")
+        x4 = x.view(b, t, hh, ww, c)
+        gx = (x4[:, :, :, 1:, :] - x4[:, :, :, :-1, :]).abs().mean(dim=-1)
+        gy = (x4[:, :, 1:, :, :] - x4[:, :, :-1, :, :]).abs().mean(dim=-1)
+        gx = F.pad(gx, (0, 1))
+        gy = F.pad(gy, (0, 0, 0, 1))
+        gmag = (gx + gy).sqrt().reshape(b, t, hh * ww)
+        if motion is None:
+            m = torch.zeros(b, t, device=x.device, dtype=x.dtype)
+        else:
+            m = motion.reshape(b, t, -1).float().norm(dim=-1).to(x.dtype)
+        mt = m.unsqueeze(-1).expand(b, t, hh * ww)
+        dt = self.dt.to(x.dtype).expand(b, t, hh * ww)
+        cond = torch.stack([gmag, dt, mt], dim=-1)
+        strength = torch.sigmoid(self.gate(cond)).reshape(b, n, 1).to(x.dtype)
+        # 2026-12-10 修复对方交付的 reshape bug：原 permute(0,3,1,2) 把 c/t/S
+        # 维度搅乱，恒等初始化的 conv 输出 ≠ x，导致 motion=None 时开启即变化 2.72。
+        # 正确：x(b,t,S,c) -> (b,S,c,t) -> (b*S,c,t) 做时间轴 depthwise conv，逆回来。
+        # 实测 roundtrip maxdiff=0（恒等），修复后 J18 可安全启用。
+        yt = x.view(b, t, hh * ww, c).permute(0, 2, 3, 1).reshape(b * hh * ww, c, t)
+        lp = self.conv(yt).view(b, hh * ww, c, t).permute(0, 3, 1, 2).reshape(b, n, c)
+        return x + strength * (lp - x)
+
+
+class J19FrequencyAwareDetailReconstruction(nn.Module):
+    """J-19 频率感知细节重建：D = H(X, Spec(X))。
+
+    频谱门控**同时**考虑 ①幅值 ②空间分布 ③边缘一致性 ④时间连续性，
+    四路信号各自投影后拼接经 MLP 得门控，防止把噪声当细节放大。
+    门控/detail 均零初始化 -> 起步严格恒等 X。
+
+    enabled=False（默认）：forward 直接返回 X。回滚：PYRAGATE_J19=0。
+
+    ★ 2026-12-11 频率信号四路径（用户亲订 FFT→DCT，默认 DCT；原 FFT 保留回滚）：
+      频谱信号 ①amp 由 PYRAGATE_J19_SIGNAL 切换，输出恒为 [B,C]：
+        dct  (默认)：1D DCT-II 实数频谱 dct1_seq(x).abs().mean(dim=1)，
+                     与项目 SAKIKO_SPECTRUM_BACKEND=wpt 默认 DCT 口径一致，
+                     纯实数、无复数 backward。（用户要求把原 FFT 换成 DCT）
+        fft  (回滚)：原 rfft(x,dim=1).abs().mean(dim=1)，展平 token 轴复数频谱。
+                     PYRAGATE_J19_SIGNAL=fft 一键回退旧数学。
+        axis (方案A)：沿真实 T/H/W 轴分别做 rfft，取低频/高频能量比（评审）。
+        band (方案B)：均值+相邻差分的频带能量描述符，不用复数 FFT（评审）。
+      四路径只替换 ①amp 一项；②③④ 与 spec_proj/gate/detail 完全不变 ⇒
+      step0 严格恒等（gate/detail 零初始化）四路都成立。
+      实测 A/B（2026-12-11）：换频率算法不降 OOM（峰值大头在 [B,N,dim] 投影），
+      DCT 与 FFT 同为 1D 频域描述符、数值口径等价；默认 DCT 是用户明确要求。
+      回滚：PYRAGATE_J19_SIGNAL=fft。
+    """
+
+    # 默认 dct（用户亲订 FFT→DCT）；fft 为回滚基线；axis/band 为评审实验方案
+    _SIGNAL_PATHS = ("dct", "fft", "axis", "band")
+
+    def __init__(self, dim: int, hidden: int = 64, enabled: bool = False):
+        super().__init__()
+        self.dim, self.hidden = int(dim), int(hidden)
+        self.enabled = bool(enabled) or _r2g4_env_on("PYRAGATE_J19")
+        _sp = str(os.environ.get("PYRAGATE_J19_SIGNAL", "dct")).strip().lower()
+        self.signal_path = _sp if _sp in self._SIGNAL_PATHS else "dct"
+        self.spec_proj = nn.Linear(dim, hidden)
+        self.gate = nn.Sequential(
+            nn.Linear(4 * hidden, hidden), nn.SiLU(), nn.Linear(hidden, dim))
+        self.detail = nn.Linear(dim, dim, bias=False)
+        nn.init.zeros_(self.gate[-1].weight)
+        nn.init.zeros_(self.gate[-1].bias)
+        nn.init.zeros_(self.detail.weight)
+
+    def _amp_signal(self, xf, x4, grid):
+        """①频谱信号 -> [B,C]；三路径同形状，只换算法。
+
+        xf = x.float() 的 [B,N,C] fp32 副本（由 _signals 只算一次传入，避免
+       评审指出的"重复写回"）；x4 = xf 的 [B,T,H,W,C] view。
+        """
+        b, n, c = xf.shape
+        t, hh, ww = grid
+        if self.signal_path == "dct":
+            # 默认（用户亲订 FFT→DCT）：1D DCT-II 实数频谱，复用项目现成实现，
+            # 与 FreqBranch / SAKIKO_SPECTRUM_BACKEND=wpt 的默认 DCT 口径一致。
+            # 沿同一 token 维 dim=1，输出 [B,C]，无复数 backward。
+            try:
+                from wavelet_loss import dct1_seq
+            except ImportError:
+                from .wavelet_loss import dct1_seq
+            return dct1_seq(xf).abs().mean(dim=1)
+        if self.signal_path == "fft":
+            # 回滚基线：原沿展平 token 轴 rfft（复数），PYRAGATE_J19_SIGNAL=fft
+            return torch.fft.rfft(xf, dim=1).abs().mean(dim=1)
+        if self.signal_path == "axis":
+            # 方案A：沿真实 T/H/W 轴分轴频谱，取低频/高频能量比，避免 token 顺序混淆。
+            # x4 [B,T,H,W,C]；每轴 rfft 后 abs，低频取前 1/4 频点均值，高频取后 1/2。
+            def band_ratio(ax):
+                s = torch.fft.rfft(x4, dim=ax).abs()          # [B,T,H,W,C]（ax 变频率维）
+                f = s.shape[ax]
+                lo = s.narrow(ax, 0, max(1, f // 4)).mean(dim=ax)          # 去掉频率维
+                hi = s.narrow(ax, f // 2, max(1, f - f // 2)).mean(dim=ax)
+                # 对除 batch(0) 和 channel(末) 外的所有轴求均值 -> [B,C]
+                rest = tuple(d for d in range(1, lo.ndim - 1))
+                return lo.mean(dim=rest), hi.mean(dim=rest)
+            tlo, thi = band_ratio(1) if t > 1 else (x4.mean(dim=(1, 2, 3)),) * 2
+            hlo, hhi = band_ratio(2) if hh > 1 else (x4.mean(dim=(1, 2, 3)),) * 2
+            wlo, whi = band_ratio(3) if ww > 1 else (x4.mean(dim=(1, 2, 3)),) * 2
+            lo = (tlo + hlo + wlo) / 3.0
+            hi = (thi + hhi + whi) / 3.0
+            return lo + hi / lo.clamp_min(1e-6)             # [B,C]
+        # band（方案B）：均值=低频能量代理，相邻差分=高频能量，纯实数无复数 FFT
+        low = x4.mean(dim=(1, 2, 3))
+        high = (x4[:, 1:] - x4[:, :-1]).abs().mean(dim=(1, 2, 3)) if t > 1 else low * 0
+        high = high + ((x4[:, :, :, 1:] - x4[:, :, :, :-1]).abs().mean(dim=(1, 2, 3))
+                       if ww > 1 else 0)
+        return low + high
+
+    def _signals(self, x, grid):
+        b, n, c = x.shape
+        t, hh, ww = grid
+        xf = x.float()                              # 唯一一次 fp32 拷贝（原 3 次，评审"减少中间写回"）
+        x4 = xf.view(b, t, hh, ww, c)
+        amp = self._amp_signal(xf, x4, grid)                               # ①幅值/频带
+        spatial = xf.abs().var(dim=1)                                      # ②空间分布
+        zedge = torch.zeros(b, c, device=x.device, dtype=torch.float32)
+        ex = ((x4[:, :, :, 1:, :] - x4[:, :, :, :-1, :]).abs().mean(dim=(2, 3)).mean(dim=1)
+              if ww > 1 else zedge)
+        ey = ((x4[:, :, 1:, :, :] - x4[:, :, :-1, :, :]).abs().mean(dim=(2, 3)).mean(dim=1)
+              if hh > 1 else zedge)
+        edge = (ex + ey) * 0.5                                             # ③边缘一致性
+        temp = ((x4[:, 1:] - x4[:, :-1]).abs().mean(dim=(2, 3)).mean(dim=1)
+                if t > 1 else zedge)                                       # ④时间连续
+        return [amp, spatial, edge, temp]
+
+    def forward(self, x: torch.Tensor, grid: Tuple[int, int, int]):
+        if not self.enabled:
+            return x
+        sigs = [self.spec_proj(s.to(x.dtype)) for s in self._signals(x, grid)]
+        g = torch.sigmoid(self.gate(torch.cat(sigs, dim=-1)))
+        d = g.unsqueeze(1) * self.detail(x)
+        return x + d.to(x.dtype)
+
+
+class J20AntiAliasSubpixelResidual(nn.Module):
+    """J-20 抗锯齿 patch + 子像素残差：X_L = H_LP(X), X_H = X - X_L。
+
+    低通是固定可分离 FIR [1,2,1]/4（H/W 两向），无自定义核。X_H 由减法
+    定义，因此 `X_L + X_H` 在浮点误差内严格重建 X（fp32 ≤1e-5）。
+    子像素残差作为**独立**小值初始化旁路暴露（`subpixel_detail`），不并入
+    X_H，以保持分解的严格可逆性与第一步梯度可达。
+
+    enabled=False（默认）：返回 (X, zeros_like(X))，严格恒等。
+    回滚：PYRAGATE_J20=0。
+    """
+
+    def __init__(self, channels: int, dim: int, ph: int = 2, pw: int = 2,
+                 enabled: bool = False):
+        super().__init__()
+        self.channels, self.dim = int(channels), int(dim)
+        self.ph, self.pw = int(ph), int(pw)
+        self.enabled = bool(enabled) or _r2g4_env_on("PYRAGATE_J20")
+        k = torch.tensor([1.0, 2.0, 1.0]) / 4.0
+        kern = torch.outer(k, k)[None, None]
+        self.register_buffer("fir", kern.expand(channels, 1, 3, 3).contiguous(),
+                             persistent=False)
+        self.proj = nn.Conv2d(channels * ph * pw, dim, 1)
+        nn.init.normal_(self.proj.weight, std=0.02)
+        nn.init.zeros_(self.proj.bias)
+        # 小非零门控：tanh(0.1)≈0.0997，保证第一步子像素旁路梯度可达
+        self.detail_gate = nn.Parameter(torch.tensor([0.1]))
+
+    def _lowpass(self, x):
+        b, c, t, h, w = x.shape
+        v = x.permute(0, 2, 1, 3, 4).reshape(b * t, c, h, w)
+        dt = v.dtype
+        lp = F.conv2d(v.float(), self.fir.float(), padding=1, groups=c).to(dt)
+        return lp.reshape(b, t, c, h, w).permute(0, 2, 1, 3, 4)
+
+    def subpixel_detail(self, x):
+        """可选子像素残差 [B,C,T,H,W] -> [B,dim,T,H/ph,W/pw]，零起步。"""
+        b, c, t, h, w = x.shape
+        if h % self.ph or w % self.pw:
+            raise ValueError("J20: H/W 必须能被 ph/pw 整除")
+        v = x.permute(0, 2, 1, 3, 4).reshape(b * t, c, h, w)
+        sub = v.reshape(b * t, c, h // self.ph, self.ph, w // self.pw, self.pw)
+        sub = sub.permute(0, 1, 3, 5, 2, 4).contiguous()
+        sub = sub.reshape(b * t, c * self.ph * self.pw, h // self.ph, w // self.pw)
+        out = self.proj(sub)
+        g = torch.tanh(self.detail_gate).to(out.dtype)
+        return g * out.reshape(b, t, self.dim, h // self.ph, w // self.pw).permute(0, 2, 1, 3, 4)
+
+    def forward(self, x: torch.Tensor):
+        if not self.enabled:
+            return x, torch.zeros_like(x)
+        xl = self._lowpass(x)
+        return xl, x - xl
+
+
+class J23CoarseToFine(nn.Module):
+    """J-23 由粗到精：低分辨率结构 + 局部残差 + 全局调制（三者分工）。
+
+    三个模块**不预测同一份完整输出**：
+      coarse : 2×2 空间下采样 -> 小 MLP -> 上采样，只出低频结构 S（零起步）；
+      local  : depthwise Conv2d，只出高频局部残差 R（零起步）；
+      global : 全局池化 -> scale/shift，只做调制 M（零起步，恒等）。
+    Y = X + S + R + sigmoid(scale)·(S+R) + shift。
+
+    enabled=False（默认）：forward 直接返回 X。回滚：PYRAGATE_J23=0。
+    """
+
+    def __init__(self, dim: int, hidden: int = 64, enabled: bool = False):
+        super().__init__()
+        self.dim = int(dim)
+        self.enabled = bool(enabled) or _r2g4_env_on("PYRAGATE_J23")
+        self.coarse = nn.Sequential(nn.Linear(dim, hidden), nn.SiLU(),
+                                    nn.Linear(hidden, dim))
+        self.local = nn.Conv2d(dim, dim, 3, padding=1, groups=dim, bias=False)
+        self.glob = nn.Sequential(nn.Linear(dim, hidden), nn.SiLU(),
+                                  nn.Linear(hidden, 2 * dim))
+        nn.init.zeros_(self.coarse[-1].weight)
+        nn.init.zeros_(self.coarse[-1].bias)
+        nn.init.zeros_(self.local.weight)
+        nn.init.zeros_(self.glob[-1].weight)
+        nn.init.zeros_(self.glob[-1].bias)
+
+    def forward(self, x: torch.Tensor, grid: Tuple[int, int, int]):
+        if not self.enabled:
+            return x
+        b, n, c = x.shape
+        t, hh, ww = grid
+        if n != t * hh * ww or hh % 2 or ww % 2:
+            raise ValueError("J23: 要求 N=T*H*W 且 H/W 为偶数")
+        x4 = x.view(b, t, hh, ww, c)
+        # 低频结构 S：2×2 平均下采样 -> MLP -> 重复上采样
+        dns = x4.reshape(b, t, hh // 2, 2, ww // 2, 2, c).mean(dim=(3, 5))
+        s = self.coarse(dns).repeat_interleave(2, dim=2).repeat_interleave(2, dim=3)
+        s = s.reshape(b, n, c)
+        # 高频局部残差 R：depthwise 3×3
+        v = x4.permute(0, 1, 4, 2, 3).reshape(b * t, c, hh, ww)
+        r = self.local(v).reshape(b, t, c, hh, ww).permute(0, 1, 3, 4, 2).reshape(b, n, c)
+        # 全局调制 M：只出 scale/shift
+        scale, shift = self.glob(x.mean(dim=1)).chunk(2, dim=-1)
+        base = s + r
+        return x + base + torch.sigmoid(scale).unsqueeze(1) * base + shift.unsqueeze(1)

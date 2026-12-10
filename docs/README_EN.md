@@ -4,13 +4,13 @@
 
 Pure-PyTorch video flow-matching DiT backbone. No diffusers / flash-attn hard dependencies; instantiates and self-tests on CPU; GPU forward and staged training run on AMD Radeon RX 7900 XT (ROCm 7.2.1 / 10.2, Windows).
 
-> **Version scope**: v3.0 = architecture snapshot (3.653B SDS backbone); v3.1 = full module wiring + training/diagnostic stage; **v3.2 = semantic-conditioning chain repair + training stability engineering (2026-12-08)**. **Visual quality has NOT reached target; no weights published** — see `docs/V3_2_RELEASE_NOTES.md` and "Honest boundaries".
+> **Version scope**: v3.0 = architecture snapshot (3.653B); v3.1 = wiring + diagnostics; v3.2 = semantic-conditioning repair; v3.3 = L2 token conditioning / field slots / dead-module removal; **v3.4 (2026-12-11) = SXPL low-rank FFN slot + four additive backfills, HELIOS-X/PAE/projection wiring, frequency-scope clarification and frontier objectives**. Real-checkpoint parameter count is **2,615,125,364 (2.615B)**. **Visual quality has NOT reached target; no weights published.**
 
 ## Model at a glance (v3.0)
 
-- **Scale**: 3.653B parameters (meta-device verified: 3,652,972,704). **SDS single-dual-single** topology: shared stem 8 layers (dim 3072) → asymmetric dual-chain core 12 layers → shared tail 8 layers.
+- **Scale**: current real checkpoint **2.615B (2,615,125,364)**; v3.0 snapshot was 3.653B. **SDS single-dual-single** topology: shared stem 8 layers (dim 3072) → asymmetric dual-chain core 12 layers → shared tail 8 layers.
 - **Dual-chain core**: S strand (Structure, dim 1536, JointAttention) + R strand (Rendering, dim 2304, SpatialAttention); low-rank cross-strand communication rank=256, coupled every 2 layers (6 bidirectional groups over 12 layers).
-- **FFN**: HG-ConvGLU-S (spatial depthwise conv + GLU gate; R strand additionally carries a temporal operator with zero-init `gate_temporal` → strict identity at start).
+- **FFN (v3.4)**: the 4× SwiGLU FFN in all 16 blocks (75.553M/block) is replaced by same-dimensional SXPL/DPLCore (6.425M/block); capacity is restored by four additive backfills (SwiGLU low-rank, ParallelMultiCore, R2 joint, PL-X). Legacy HG-ConvGLU-S remains via `ffn_type=hg/swiglu`.
 - **Conditioning**: teacher-style AdaLN — a shared two-layer embedder plus per-block (1, 6, dim) zero-init tables (replaces per-block `Linear(dim, 6*dim)`; saves ~1.45B parameters).
 - **Attention**: 2+1D spatial/temporal decomposition; 3D RoPE with t/h/w frequency split using a real-valued fp32 shared table (batched, no per-sample loop).
 - **Output head**: `FullGatedTokenHead` (77.27M total, 22.39M trainable) + velocity main head + temporal aux head + DDT-style high-frequency detail head (all zero-gated, exactly identity at init).
@@ -30,6 +30,13 @@ Single state, multiple views: geometry is **not** duplicated — it is derived r
 | `asp_compiler.py` | Real prompt → `ASPPlan` compilation and injection | `tools/sample_video.py` | `--asp-plan` |
 
 `arch_boundaries.py` validates the boundary contract: production-consumer count (`n_unwired`), switch defaults, null contract, sidecar contract.
+
+## FFN slot, frequency scope and frontier objectives (v3.4)
+
+- **Four additive backfills** on top of SXPL: SwiGLU low-rank (+18.87M/block, all 16), ParallelMultiCore (every 4), R2 joint J15/18/19/23 (every 4), PL-X four components (every 8, default-on). PL-X uses `out_gate=zeros(1)` and measured step-0 `|PLX(x)|max = 0.0`; `PYRAGATE_PLX_ZEROSTART=0` rolls back. Honest cost: ~21% slower step time on the parent stack, no end-to-end 20-step A/B yet.
+- **No FFT in the generation backbone**: DCT / WPT / LWT are used; J19 was switched from rFFT to 1-D DCT-II (`PYRAGATE_J19_SIGNAL=fft` rolls back). The only FFT is a per-frame 2-D FFT inside the optional training loss `f_loss`. DCT was not measured faster or more memory-efficient.
+- **Frontier objectives**: NSPH-V + focal log-frequency loss, strict 20-step single-variable A/B: gnorm 8.556 vs 10.196 (-16.1%); cos 0.7112 vs 0.7131, step time 11.06 vs 11.15 s, peak 16.5 GB unchanged. Loss values are not cross-group comparable; no quality claim. Figures: [gnorm steps](../assets/chart_loss_ab_gnorm_steps.svg) · [steady state](../assets/chart_loss_ab_steady.svg) · [noise adaptation](../assets/chart_loss_noise_adapt.svg).
+- **Still not proven**: step54 produces video but remains colorful mosaic; HELIOS-X link correctness is not learned capability. HX7 projection and PAE are frozen/identity. Default b=2/a=1 still OOMs; step50 used micro-batch=1/accum=2.
 
 ## v3.1 measured status (2026-12-03)
 

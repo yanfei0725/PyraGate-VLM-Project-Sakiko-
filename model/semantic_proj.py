@@ -20,6 +20,7 @@
 """
 from __future__ import annotations
 
+import os
 from typing import List, Tuple
 
 import torch
@@ -55,6 +56,9 @@ class LatentSemanticProj(nn.Module):
         self.rank = int(rank)
         self.pool = tuple(pool)
         pooled_dim = self.in_channels * len(self.pool)
+        # G9：mean+std 共享单次 var_mean 归约；G9_SEMPROJ_SHARED_POOL=0 回滚。
+        self._shared_pool = str(os.environ.get("G9_SEMPROJ_SHARED_POOL", "1")).strip().lower() \
+            not in ("0", "false", "no", "off")
 
         self.norm = nn.LayerNorm(pooled_dim)
         self.down = nn.Linear(pooled_dim, self.rank)
@@ -73,6 +77,11 @@ class LatentSemanticProj(nn.Module):
         if latent.dim() != 5:
             raise ValueError(f"latent 必须是 5D [B,C,T,H,W]，got {tuple(latent.shape)}")
         x = latent.float()
+        if self._shared_pool and "mean" in self.pool and "std" in self.pool:
+            # 单次归约同时给出 var/mean，std = sqrt(var)（unbiased=False 与原实现同）。
+            var, mean = torch.var_mean(x, dim=(2, 3, 4), unbiased=False)
+            stats = {"mean": mean, "std": var.clamp_min(0).sqrt()}
+            return torch.cat([stats[p] for p in self.pool], dim=1)
         feats: List[torch.Tensor] = []
         for mode in self.pool:
             if mode == "mean":

@@ -12,9 +12,28 @@
     推理期输出轻量 gate（tanh 零起步），训练期可算 energy loss。
 """
 
+import os
 from typing import Optional, Dict, Tuple
 import torch
 import torch.nn as nn
+
+# OPT-IN 统一状态读写接口（C,S,R 联合更新）：默认关，能量/gate 行为逐值不变。
+_G4_UNIFIED_STATE = os.environ.get("G4_HELIO_UNIFIED_STATE", "0") == "1"
+
+
+def _pool_pair(s: torch.Tensor, r: torch.Tensor, need_pair: bool = False,
+               keepdim: bool = False):
+    """共享的跨链池化/配对/能量统计入口（helios_full 复用同一口径）。
+
+    默认 ``x.mean(dim=1)`` 与原 ``EnergyRegularizedCoupling._pooled`` 一致；
+    ``need_pair=True`` 时额外给出 ``cat([sp,rp])`` 供四个能量 MLP 共享一次配对。
+    没有参数、没有数值口径变化，严格等价。
+    """
+    sp = s.mean(dim=1, keepdim=keepdim)
+    rp = r.mean(dim=1, keepdim=keepdim)
+    if need_pair:
+        return sp, rp, torch.cat([sp, rp], dim=-1)
+    return sp, rp
 
 
 class TierCache:
@@ -100,6 +119,10 @@ class EnergyRegularizedCoupling(nn.Module):
 
     能量定义用简单的可学习投影 + 距离，避免复杂 EBM 采样开销。
     """
+
+    # OPT-IN 类级开关（构造签名不变）
+    _g4_unified_state = _G4_UNIFIED_STATE
+
     def __init__(self, dim: int, hidden: int = 256, with_energy: bool = False):
         super().__init__()
         # 2026-11-30 N1 修复：4 个 energy MLP 在主干无调用方，开启即白带 4.72M 死参数。
@@ -124,8 +147,8 @@ class EnergyRegularizedCoupling(nn.Module):
             raise RuntimeError(
                 "EnergyRegularizedCoupling 构造时未开 with_energy，energy MLP 不存在；"
                 "若需要能量监督请显式 with_energy=True 并接入训练 loss")
-        sp, rp = self._pooled(s), self._pooled(r)
-        pair = torch.cat([sp, rp], dim=-1)
+        # 四项能量共享一次池化 + 一次配对（原实现也是 pair 只算一次）。
+        _, _, pair = _pool_pair(s, r, need_pair=True)
         return {
             "layout": self.layout_proj(pair).squeeze(-1),
             "object": self.object_proj(pair).squeeze(-1),
@@ -140,8 +163,21 @@ class EnergyRegularizedCoupling(nn.Module):
         gate 参数有真实梯度通路，不是死参数。
         """
         g = torch.tanh(self.infer_gate).to(s.dtype)
-        sp, rp = self._pooled(s), self._pooled(r)
+        sp, rp = _pool_pair(s, r)
         # 一致性校正：渲染应贴近结构规划；校正量 = (结构池化 - 渲染池化) 广播
         corr_s = (rp - sp).unsqueeze(1)  # [B,1,C]
         corr_r = (sp - rp).unsqueeze(1)
         return s + g * corr_s, r + g * corr_r
+
+    def joint_energy_stats(self, s: torch.Tensor, r: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """OPT-IN（G4_HELIO_UNIFIED_STATE=1）：供 C/S/R 联合更新读取的统计量。
+
+        默认不调用，不改变 forward_gate / forward_energy 的任何行为，也不新增参数。
+        """
+        if not self._g4_unified_state:
+            raise RuntimeError(
+                "统一状态读写接口为 opt-in；需显式置 G4_HELIO_UNIFIED_STATE=1"
+                " 或设置实例属性 _g4_unified_state=True 后调用")
+        sp, rp, pair = _pool_pair(s, r, need_pair=True)
+        return {"s_pool": sp, "r_pool": rp, "pair": pair,
+                "gate": torch.tanh(self.infer_gate).to(s.dtype)}

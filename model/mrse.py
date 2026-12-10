@@ -38,13 +38,33 @@ class MRSEConfig:
     init_alpha: float = 0.0         # X_out = X0 + alpha * Delta，0=恒等
 
 
+def _detail_amp(lo: torch.Tensor, hi: torch.Tensor, di: torch.Tensor) -> torch.Tensor:
+    """跨尺度共享的残差幅度归约（严格等价：lo.abs()+hi.abs()+di.abs()）。
+
+    原 CrossScaleExchange / ReliabilityMap 各写一遍；集中到一处后，两处调用
+    同一归约，后续可单点替换为 fused 实现而不改变任何一方语义。
+    """
+    return lo.abs() + hi.abs() + di.abs()
+
+
 class _PadReplicate(nn.Module):
     """对 [B,C,H,W] 做 replicate pad，保证 H/W 为偶数（LWT 需要）。"""
     def forward(self, x):
+        # 不新增 __init__：完全保留 nn.Module 原生构造签名。
+        # 预计算 pad 参数：同尺寸重复调用不再逐次求模/构造 tuple。
+        cache = getattr(self, "_pad_cache", None)
+        if cache is None:
+            cache = {}
+            self._pad_cache = cache
         h, w = x.shape[-2], x.shape[-1]
-        ph, pw = h % 2, w % 2
-        if ph or pw:
-            x = F.pad(x, (0, pw, 0, ph), mode="replicate")
+        key = (h, w)
+        pad = cache.get(key)
+        if pad is None:
+            ph, pw = h % 2, w % 2
+            pad = (0, pw, 0, ph) if (ph or pw) else None
+            cache[key] = pad
+        if pad is not None:
+            x = F.pad(x, pad, mode="replicate")
         return x
 
 
@@ -60,15 +80,29 @@ class MRSEPyramid(nn.Module):
     def __init__(self, levels: int = 2):
         super().__init__()
         self.levels = int(levels)
+        # 预计算：levels 固定，循环上界与各级 pad 参数可按尺寸缓存。
+        self._extra_levels = max(1, self.levels - 1)
+        self._pad_cache = {}
+
+    def _pad(self, x: torch.Tensor):
+        """replicate pad 到偶数尺寸，pad 参数按 (H,W) 缓存（严格等价）。"""
+        h, w = x.shape[-2], x.shape[-1]
+        key = (h, w)
+        pad = self._pad_cache.get(key)
+        if pad is None:
+            ph, pw = h % 2, w % 2
+            pad = (0, pw, 0, ph) if (ph or pw) else None
+            self._pad_cache[key] = pad
+        return F.pad(x, pad, mode="replicate") if pad is not None else x
 
     def forward(self, v: torch.Tensor):
         # lwt2 内部 _as_float 会转 fp32；这里把金字塔/细节 cast 回输入 dtype，
         # 否则 E4/E6 的 bf16 权重与 fp32 特征相乘会报 dtype 不匹配。
         in_dtype = v.dtype
-        # L0: 保证偶数
+        # L0: 保证偶数（pad 参数预计算缓存）
         h, w = v.shape[-2], v.shape[-1]
         ph, pw = h % 2, w % 2
-        v0 = F.pad(v, (0, pw, 0, ph), mode="replicate") if (ph or pw) else v
+        v0 = self._pad(v)
         LL0, LH0, HL0, HH0 = lwt2(v0, 1)         # [B*T,C,H/2,W/2]
         # levels=1 -> 只 [X0]；levels=2 -> [X0, X1]。严格按 levels 控制，
         # 不再默认多出一级（14x24->7x12->4x6 的 4x6 太小，不用）。
@@ -79,10 +113,8 @@ class MRSEPyramid(nn.Module):
             scales.append(LL0)
             details.append((LH0, HL0, HH0))
         cur = LL0
-        for _ in range(1, max(1, self.levels - 1)):
-            ch, cw = cur.shape[-2], cur.shape[-1]
-            pch, pcw = ch % 2, cw % 2
-            curp = F.pad(cur, (0, pcw, 0, pch), mode="replicate") if (pch or pcw) else cur
+        for _ in range(1, self._extra_levels):
+            curp = self._pad(cur)
             LL, LH, HL, HH = lwt2(curp, 1)
             scales.append(LL)
             details.append((LH, HL, HH))
@@ -126,20 +158,23 @@ class CrossScaleExchange(nn.Module):
         """scales=[X0,X1,...], details=[(LH,HL,HH)@L0,...]。返回更新后的 scales。"""
         out = list(scales)
         n = len(out)
+        if n < 2:
+            return out
+        # 门控标量在整个循环中不变：预计算一次，避免每尺度重复 tanh/cast。
+        g_c2f = torch.tanh(self.gate_c2f)
+        g_f2c = torch.tanh(self.gate_f2c)
         for i in range(n - 1):
             fine, coarse = out[i], out[i + 1]
             # coarse -> fine：上采样粗尺度到细尺度分辨率，投影成残差
             up = F.interpolate(coarse, size=fine.shape[-2:], mode="nearest")
             m_c2f = self.c2f(up)
-            # fine -> coarse：细节残差幅度摘要，低通后下采样到粗尺度，投影
+            # fine -> coarse：细节残差幅度摘要（共享归约），低通后下采样到粗尺度，投影
             lo, hi, di = details[i]
-            dsum = (lo.abs() + hi.abs() + di.abs())
+            dsum = _detail_amp(lo, hi, di)
             dsum = F.avg_pool2d(dsum, 2) if dsum.shape[-2:] != coarse.shape[-2:] else dsum
             m_f2c = self.f2c(dsum)
-            gc = torch.tanh(self.gate_c2f).to(fine.dtype)
-            gf = torch.tanh(self.gate_f2c).to(coarse.dtype)
-            out[i] = fine + gc * m_c2f.to(fine.dtype)
-            out[i + 1] = coarse + gf * m_f2c.to(coarse.dtype)
+            out[i] = fine + g_c2f.to(fine.dtype) * m_c2f.to(fine.dtype)
+            out[i + 1] = coarse + g_f2c.to(coarse.dtype) * m_f2c.to(coarse.dtype)
         return out
 
 
@@ -169,7 +204,7 @@ class ReliabilityMap(nn.Module):
 
     def forward(self, x0: torch.Tensor, details0, t_emb=None) -> torch.Tensor:
         lo, hi, di = details0
-        amp = lo.abs() + hi.abs() + di.abs()
+        amp = _detail_amp(lo, hi, di)
         # details0 是 L0 细节（H/2 x W/2），x0 是原始分辨率，需上采样对齐
         if amp.shape[-2:] != x0.shape[-2:]:
             amp = F.interpolate(amp, size=x0.shape[-2:], mode="nearest")
@@ -226,4 +261,82 @@ class MRSEBlock(nn.Module):
         if self.reliability is not None and self.training:
             aux["reliability"] = r
             aux["collapse_target"] = collapse_target
+        return out, aux
+
+
+# ============================================================================
+# R2-G1 · J-10 opt-in：Reliability-Aware Multi-Scale (reliability_aware=True)
+# ----------------------------------------------------------------------------
+# 独立新增类，不改 MRSEBlock 默认路径（末端门控保持原样）。把可靠性图**提前**
+# 到跨尺度传播过程：Y_i = X_i + Σ_{j!=i} r_ij * Phi_ij(X_j)，r_ij 由发送/接收
+# 两端的可靠性图逐尺度计算（来自各尺度细节残差），Phi_ij 为一轻量 1x1 投影，
+# 输出层与消息门均零初始化 -> 默认输出逐位等于输入（裁剪回原尺寸）。
+# 注意：MRSE 与 UAAP 互斥，本类是 MRSE 侧的替代实现，默认不叠加 UAAP。
+# 回滚：不实例化（reliability_aware=False），或所有 gate=0 + alpha=0。
+# ============================================================================
+class ReliabilityAwareMultiScale(nn.Module):
+    """J-10 opt-in：可靠性提前参与跨尺度消息传播的多尺度算子。"""
+    def __init__(self, cfg: MRSEConfig, channels: int, t_dim: int = 0):
+        super().__init__()
+        self.cfg = cfg
+        self.levels = int(cfg.levels)
+        self.channels = int(channels)
+        self.pyramid = MRSEPyramid(self.levels)
+        td = t_dim if cfg.use_timestep else 0
+        # 可靠性在传播前按尺度计算（复用 ReliabilityMap，但作用在各自尺度）
+        self.rel = nn.ModuleList([
+            ReliabilityMap(self.channels, cfg.reliability_hidden, td)
+            for _ in range(self.levels)
+        ])
+        self.phi = nn.ModuleDict()
+        self.gates = nn.ParameterDict()
+        for i in range(self.levels):
+            for j in range(self.levels):
+                if i == j:
+                    continue
+                key = f"{i}_{j}"
+                self.phi[key] = nn.Sequential(
+                    nn.Conv2d(self.channels, cfg.projection_dim, 1, bias=False),
+                    nn.SiLU(),
+                    nn.Conv2d(cfg.projection_dim, self.channels, 1, bias=False))
+                nn.init.zeros_(self.phi[key][-1].weight)
+                self.gates[key] = nn.Parameter(torch.zeros(1))
+
+    @staticmethod
+    def _align(x: torch.Tensor, size) -> torch.Tensor:
+        return (x if tuple(x.shape[-2:]) == tuple(size)
+                else F.interpolate(x, size=size, mode="nearest"))
+
+    def forward(self, v: torch.Tensor, t_emb=None):
+        B, C, H, W = v.shape
+        scales, details, (ph, pw) = self.pyramid(v)
+        n = len(scales)
+        # 传播前算可靠性：尺度 i 用自己的细节残差幅度
+        r_maps = []
+        for i in range(n):
+            det = details[0] if i == 0 else details[min(i - 1, len(details) - 1)]
+            r_maps.append(self.rel[i](scales[i], det, t_emb=t_emb))
+        y = scales[0]
+        size0 = tuple(y.shape[-2:])
+        r0 = self._align(r_maps[0], size0)
+        for i in range(n):
+            ri = self._align(r_maps[i], size0)
+            for j in range(n):
+                if i == j:
+                    continue
+                key = f"{i}_{j}"
+                xj = self._align(scales[j], size0)
+                rij = ri * self._align(r_maps[j], size0)
+                rij = self._align(rij, size0)
+                msg = self.phi[key](xj).to(y.dtype)
+                y = y + torch.tanh(self.gates[key]).to(y.dtype) * rij.to(y.dtype) * msg
+        # 消息门本身已零初始化 -> init 时 y==scales[0]（严格恒等）；
+        # 不再用 alpha 二次缩放总增量，否则开门后增量会被 alpha=0 整路截断。
+        out = y
+        if ph or pw:
+            out = out[..., :H, :W]
+        aux = {}
+        if self.training:
+            aux["reliability"] = r0
+            aux["reliability_maps"] = r_maps
         return out, aux

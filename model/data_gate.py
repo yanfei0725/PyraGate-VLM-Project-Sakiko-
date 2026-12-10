@@ -4,7 +4,7 @@
 这是用户 2026-11-26 定下的硬规则：
     所有训练数据必须先筛质量并按场景/σ 分组，不许混池直接训。
 
-用法（示例，python 为你的解释器路径）：
+用法（主机）：
     python model/data_gate.py ^
         --cache model/teacher_targets_v7_uncond2200 ^
         --out outputs/data_groups_20261126.json ^

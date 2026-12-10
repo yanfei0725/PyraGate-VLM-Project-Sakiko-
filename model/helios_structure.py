@@ -14,6 +14,7 @@
 """
 
 from typing import Optional, Tuple
+import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -78,6 +79,9 @@ class CausalContextEncoder(nn.Module):
         self.causal = nn.Conv1d(dim, dim, kernel_size=kernel,
                                 groups=dim, padding=kernel - 1, bias=False)
         self.norm = nn.LayerNorm(dim)
+        # 预计算：因果 padding 与 reshape 计划只依赖超参，逐 step 不再重复计算。
+        self._pad_len = self.k - 1
+        self._shape_cache = {}
         # 默认启用：因果卷积正常初始化（原来是零初始化→SCD 起步完全无输出）。
         # 用中心为 1、邻帧为小值的结构，起步即产生平滑的因果上下文。
         with torch.no_grad():
@@ -91,10 +95,16 @@ class CausalContextEncoder(nn.Module):
         B, N, C = s.shape
         T, H, W = grid
         s_norm = self.norm(s)
-        # [B,T,H*W,C] -> [B*H*W, C, T]
-        y = s_norm.view(B, T, H * W, C).permute(0, 2, 3, 1).reshape(B * H * W, C, T)
-        y = self.causal(y)[..., :T]   # 因果：丢掉 padding 的未来位
-        c = y.view(B, H * W, C, T).permute(0, 3, 1, 2).mean(dim=2)  # [B,T,C]
+        # [B,T,H*W,C] -> [B*H*W, C, T]；reshape 计划按 (B,T,H,W,C) 缓存。
+        key = (B, T, H, W, C)
+        plan = self._shape_cache.get(key)
+        if plan is None:
+            plan = ((B, T, H * W, C), (0, 2, 3, 1), (B * H * W, C, T),
+                    (B, H * W, C, T), (0, 3, 1, 2))
+            self._shape_cache[key] = plan
+        y = s_norm.view(*plan[0]).permute(*plan[1]).reshape(*plan[2])
+        y = self.causal(y)[..., :T]   # 因果：丢掉 padding 的未来位（_pad_len=k-1）
+        c = y.view(*plan[3]).permute(*plan[4]).mean(dim=2)  # [B,T,C]
         return c
 
 
@@ -133,3 +143,70 @@ class TemporalStateMemory(nn.Module):
         g = g.unsqueeze(-1)  # [B,S,1]
         self.state = (1 - g) * self.state + g * cand
         return self.state
+
+
+# ============================================================================
+# R2-G1 · J-08 opt-in：Multi-Rate Causal State (multirate_state=True)
+# ----------------------------------------------------------------------------
+# 独立新增类，不改 TriScalePyramid/CausalContextEncoder/TemporalStateMemory
+# 的默认签名与行为。每个尺度 k 有独立时间常数 tau_k（A_k = exp(-dt/tau_k)），
+# 细尺度 tau 小（快衰减）、粗尺度 tau 大（慢记忆），避免高频纹理污染长期身份；
+# 尺度间交换 C_kj 仅在 exchange=True 时构造且零初始化 -> 默认不交换。
+# 回滚：不实例化（multirate_state=False），或 reset() + 置 c_kj=0。
+# ============================================================================
+class MultiRateCausalState(nn.Module):
+    """J-08 opt-in：多尺度各自时间常数 + 可选尺度间交换的因果状态。"""
+    def __init__(self, dim: int, scales: int = 3, exchange: bool = False,
+                 dt_init: float = 1.0):
+        super().__init__()
+        self.dim = int(dim)
+        self.scales = int(scales)
+        self.exchange = bool(exchange)
+        self.dt_init = float(dt_init)
+        # fine(小 tau, 快) -> coarse(大 tau, 慢记忆)
+        tau0 = torch.linspace(math.log(0.25), math.log(16.0), self.scales)
+        self.log_tau = nn.Parameter(tau0)
+        self.cand = nn.ModuleList(
+            [nn.Linear(self.dim, self.dim) for _ in range(self.scales)])
+        self.states = None
+        if self.exchange:
+            # C_kj 零初始化：默认不交换，需显式训练/赋值才生效
+            self.c_kj = nn.Parameter(torch.zeros(self.scales, self.scales))
+
+    def reset(self) -> None:
+        self.states = None
+
+    def forward(self, feats, dt=None):
+        """feats: [fine [B,C], ..., coarse [B,C]] 或 [B,S,C]；返回更新后的状态列表。"""
+        if isinstance(feats, torch.Tensor):
+            feats = list(feats.unbind(1))
+        f0 = feats[0]
+        B, dev, dtp = f0.shape[0], f0.device, f0.dtype
+        if (self.states is None or len(self.states) != len(feats) or
+                self.states[0].device != dev or self.states[0].dtype != dtp):
+            self.states = [f.detach().clone() for f in feats]
+        tau = self.log_tau.exp().clamp(min=1e-3)
+        if dt is None:
+            dt_t = torch.full((), self.dt_init, device=dev, dtype=dtp)
+        elif torch.is_tensor(dt):
+            dt_t = dt.to(device=dev, dtype=dtp)
+        else:
+            dt_t = torch.as_tensor(dt, device=dev, dtype=dtp)
+        A = torch.exp(-dt_t / tau)  # [S]，逐尺度衰减系数
+        out = []
+        for k, f in enumerate(feats):
+            cand = self.cand[k](f)
+            out.append(A[k] * self.states[k] + (1.0 - A[k]) * cand)
+        if self.exchange:
+            W = torch.tanh(self.c_kj).to(dtp)
+            new = []
+            for k in range(self.scales):
+                acc = out[k]
+                for j in range(self.scales):
+                    if j == k:
+                        continue
+                    acc = acc + W[k, j] * (out[j] - out[k])
+                new.append(acc)
+            out = new
+        self.states = out
+        return out

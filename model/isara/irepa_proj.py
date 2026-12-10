@@ -1,0 +1,59 @@
+"""iREPA：学生侧 Conv2d 投影 + 教师特征空间 z-score。
+
+官方 iREPA（arXiv 2512.10794）的三行核心：
+  proj = nn.Conv2d(D_in, D_out, 3, padding=1)
+  x = x - alpha * x.mean(dim=1, keepdim=True)
+  x = x / (x.std(dim=1, keepdim=True) + 1e-6)
+注意：conv 投影在学生侧；空间归一化在教师侧。
+"""
+from __future__ import annotations
+
+import torch
+import torch.nn.functional as F
+
+
+def conv_project(feat: torch.Tensor, proj: torch.nn.Module, grid) -> tuple:
+    """[B,N,C] -> [B,N,D]，grid=(T,H,W)。返回 (projected, (T,H,W))。"""
+    B, N, C = feat.shape
+    T, H, W = (int(grid[0]), int(grid[1]), int(grid[2]))
+    if N != T * H * W:
+        raise ValueError(f"[irepa] N={N} 与 grid={grid} 不符")
+    x = feat.reshape(B, T, H, W, C).permute(0, 1, 4, 2, 3).reshape(B * T, C, H, W)
+    y = proj(x)
+    B2, D, H2, W2 = y.shape
+    y = y.reshape(B, T, D, H2, W2).permute(0, 1, 3, 4, 2).reshape(B, T * H2 * W2, D)
+    return y, (T, H2, W2)
+
+
+def spatial_zscore(feat: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
+    """[B,N,D] -> fp32 z-score，沿 token 维逐样本归一化。"""
+    f = feat.float()
+    return (f - f.mean(dim=1, keepdim=True)) / (f.std(dim=1, keepdim=True) + eps)
+
+
+def align_tokens(stu: torch.Tensor, tea: torch.Tensor, x0, patch_size) -> tuple:
+    """把学生/教师 token 对齐到同一长度；沿用原 REPA 的插值契约。"""
+    B, N, D = stu.shape
+    if tea.shape[0] == 1 and B > 1:
+        tea = tea.expand(B, -1, -1)
+    if tea.shape[0] != B:
+        tea = tea[0:1].expand(B, -1, -1)
+    Pt = int(tea.shape[1])
+    if N == Pt:
+        return stu, tea
+    pt, ph, pw = patch_size
+    T0, H0, W0 = (int(x0.shape[2]), int(x0.shape[3]), int(x0.shape[4]))
+    Hg, Wg = H0 // int(ph), W0 // int(pw)
+    if N == T0 * Hg * Wg:
+        g = stu.reshape(B, T0, Hg, Wg, D).permute(0, 1, 4, 2, 3).reshape(
+            B * T0, D, Hg, Wg)
+        gs = int(round(Pt ** 0.5))
+        g = F.interpolate(g, size=(gs, gs), mode="bilinear", align_corners=False)
+        stu2 = (g.reshape(B, T0, D, gs, gs)
+                .permute(0, 1, 3, 4, 2).reshape(B, T0 * gs * gs, D))
+        if tea.shape[1] != stu2.shape[1]:
+            tea2 = F.interpolate(tea.permute(0, 2, 1), size=stu2.shape[1],
+                                 mode="linear", align_corners=False)
+            tea = tea2.permute(0, 2, 1)
+        return stu2, tea
+    return stu.mean(dim=1, keepdim=True).expand(-1, Pt, -1), tea

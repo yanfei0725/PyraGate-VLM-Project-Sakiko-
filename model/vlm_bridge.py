@@ -20,9 +20,116 @@ PyraGate-VLM v2.0 — VLM 接入（北大桥 + 多尺度分层注入）
 """
 
 from typing import Optional, Tuple, List
+import os as _g8_os
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+try:  # 老版本 torch 回退
+    from torch.nn.attention import SDPBackend as _G8_SDPBackend
+    from torch.nn.attention import sdpa_kernel as _g8_sdpa_kernel
+except Exception:  # pragma: no cover
+    _G8_SDPBackend = None
+    _g8_sdpa_kernel = None
+
+# ---------------------------------------------------------------------------
+# G8 严格等价优化公共 helper（不进 state_dict，不改签名）
+# ---------------------------------------------------------------------------
+# 默认 0 = 严格等价原路径；1 = opt-in 探针。
+_G8_KV_FUSE = _g8_os.environ.get("G8_KV_FUSE", "0") == "1"
+_G8_SDPA_MATH = _g8_os.environ.get("G8_SDPA_MATH", "0") == "1"
+_G8_W_CACHE: dict = {}
+_G8_W_CACHE_MAX = 32
+
+
+def _g8_wkey(tensors):
+    return tuple((t.data_ptr(), int(t._version), tuple(t.shape),
+                  str(t.dtype), str(t.device)) for t in tensors)
+
+
+def _g8_cache_put(key, value):
+    if len(_G8_W_CACHE) >= _G8_W_CACHE_MAX:
+        _G8_W_CACHE.clear()
+    _G8_W_CACHE[key] = value
+
+
+def _g8_can_fuse(x, weights):
+    if torch.is_autocast_enabled() or torch.is_autocast_cpu_enabled():
+        return False
+    in_dim = int(weights[0].shape[1])
+    return all(w.ndim == 2 and int(w.shape[1]) == in_dim
+               and w.dtype == x.dtype and w.device == x.device
+               for w in weights)
+
+
+def _g8_cat_linear(x, weights, biases, key):
+    """同输入多 Linear -> 单次 GEMM；梯度散射回原参数，参数名/state_dict 不变。"""
+    cached = _G8_W_CACHE.get(key)
+    if cached is None:
+        with torch.no_grad():
+            outs = [int(w.shape[0]) for w in weights]
+            W = torch.cat([w.detach() for w in weights], dim=0)
+            b = None
+            if biases is not None and any(v is not None for v in biases):
+                b = torch.cat([
+                    (v.detach() if v is not None
+                     else torch.zeros(o, device=W.device, dtype=W.dtype))
+                    for v, o in zip(biases, outs)], dim=0)
+        starts, s = [], 0
+        for o in outs:
+            starts.append((s, s + o))
+            s += o
+        starts = tuple(starts)
+        has_b = b is not None
+
+        class _G8CatLinear(torch.autograd.Function):
+            @staticmethod
+            def forward(ctx, xx, *params):
+                ctx.save_for_backward(xx)
+                return F.linear(xx, W, b)
+
+            @staticmethod
+            def backward(ctx, go):
+                (xx,) = ctx.saved_tensors
+                gx = go.matmul(W)
+                go2 = go.reshape(-1, go.shape[-1])
+                xi = xx.reshape(-1, xx.shape[-1])
+                gw = go2.transpose(0, 1).matmul(xi)
+                grads = [gx] + [gw[so:si].contiguous() for so, si in starts]
+                if has_b:
+                    gb = go2.sum(0)
+                    grads += [gb[so:si].contiguous() for so, si in starts]
+                return tuple(grads)
+
+        cached = (_G8CatLinear, has_b)
+        _g8_cache_put(key, cached)
+    Fn, has_b = cached
+    if has_b:
+        return Fn.apply(x, *weights, *biases)
+    return Fn.apply(x, *weights)
+
+
+def _g8_qwen_rms_norm(x, weight, eps):
+    """Qwen3-VL RMSNorm 统一归约入口：fp32 rsqrt -> 回输入 dtype -> weight 乘。
+
+    逐运算与原实现一致（含 bf16 输入被 weight 提升为 fp32 的行为）；QwenRMSNorm
+    与 NorthBridge 共用，避免各自重写归约。
+    """
+    input_dtype = x.dtype
+    xf = x.to(torch.float32)
+    var = xf.pow(2).mean(-1, keepdim=True)
+    xf = xf * torch.rsqrt(var + eps)
+    return weight * xf.to(input_dtype)
+
+
+def _g8_sdpa(q, k, v):
+    """默认透传原 auto；G8_SDPA_MATH=1 时 opt-in 固定 math 后端（数值更稳）。"""
+    if (_G8_SDPA_MATH and _g8_sdpa_kernel is not None
+            and _G8_SDPBackend is not None):
+        with _g8_sdpa_kernel([_G8_SDPBackend.MATH]):
+            return F.scaled_dot_product_attention(q, k, v)
+    return F.scaled_dot_product_attention(q, k, v)
 
 
 # ---------------------------------------------------------------------------
@@ -37,11 +144,8 @@ class QwenRMSNorm(nn.Module):
         self.variance_epsilon = eps
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        input_dtype = x.dtype
-        xf = x.to(torch.float32)
-        var = xf.pow(2).mean(-1, keepdim=True)
-        xf = xf * torch.rsqrt(var + self.variance_epsilon)
-        return self.weight * xf.to(input_dtype)
+        # 归约统一走 G8 helper（逐运算等价，dtype 提升行为不变）。
+        return _g8_qwen_rms_norm(x, self.weight, self.variance_epsilon)
 
 
 class NorthBridge(nn.Module):
@@ -65,6 +169,8 @@ class NorthBridge(nn.Module):
 
     def forward(self, vlm_hidden: torch.Tensor) -> torch.Tensor:
         """vlm_hidden: [B, L, 4096] -> [B, L, 3072]"""
+        # 归约走 QwenRMSNorm 内的共享 helper；linear_1/act_1/linear_2 之间是非线性，
+        # 不可合并投影，保持逐运算等价。
         h = self.norm(vlm_hidden)
         h = self.linear_1(h)
         h = self.act_1(h)
@@ -157,10 +263,22 @@ class CrossAttnInjector(nn.Module):
         """x: [B,N,dim] U-ViT token; vlm_cond: [B,L,dim] 桥输出 per-token。"""
         B, N, C = x.shape
         L = vlm_cond.shape[1]
+        k_proj = self.k(vlm_cond)
+        v_proj = self.v(vlm_cond)
+        if (isinstance(self.k, nn.Linear) and _G8_KV_FUSE
+                and _g8_can_fuse(vlm_cond, [self.k.weight, self.v.weight])):
+            # opt-in：dense K/V 同 vlm_cond 投影合并为单次 GEMM（数学等价）。
+            # low_rank 分支是两段 Sequential，保留原路径。
+            key = _g8_wkey([self.k.weight, self.v.weight])
+            kv = _g8_cat_linear(vlm_cond, [self.k.weight, self.v.weight],
+                                None, key)
+            k_proj, v_proj = kv.chunk(2, dim=-1)
+            k_proj = k_proj.contiguous()
+            v_proj = v_proj.contiguous()
         q = self.norm_q(self.q(x)).view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
-        k = self.norm_k(self.k(vlm_cond)).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
-        v = self.v(vlm_cond).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
-        y = F.scaled_dot_product_attention(q, k, v)          # [B,nh,N,hd]
+        k = self.norm_k(k_proj).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+        v = v_proj.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+        y = _g8_sdpa(q, k, v)                                 # [B,nh,N,hd]
         y = y.transpose(1, 2).reshape(B, N, C)
         return x + torch.tanh(self.out_gate).to(x.dtype) * self.o(y)
 
@@ -227,3 +345,126 @@ class VLMInjector(nn.Module):
     def disable_all(self):
         for inj in self.cross_injectors:
             inj.disable()
+
+
+# ===========================================================================
+# R2-G6 新增：J-25 opt-in（默认路径一行未改；本类不进主干）
+# ===========================================================================
+def _j25_scalar(s, ref: torch.Tensor) -> torch.Tensor:
+    """把 σ/γ 归一化到 [B,1]，dtype/device 跟随 ref。"""
+    B = int(ref.shape[0])
+    if s is None:
+        return torch.ones(B, 1, device=ref.device, dtype=ref.dtype)
+    if not torch.is_tensor(s):
+        s = torch.as_tensor(float(s), device=ref.device, dtype=ref.dtype)
+    else:
+        s = s.to(device=ref.device, dtype=ref.dtype)
+    if s.ndim == 0:
+        s = s.reshape(1, 1)
+    elif s.ndim != 2:
+        s = s.reshape(-1, 1)
+    if s.shape[0] == 1 and B != 1:
+        s = s.expand(B, 1)
+    if s.shape[0] != B:
+        raise ValueError(f"scalar batch {s.shape[0]} != ref batch {B}")
+    return s
+
+
+class UnifiedMultiscaleSemanticBridge(nn.Module):
+    """J-25 opt-in：统一接口，但三职责分离。
+
+    ``self.bridge``  —— 北大桥投影（Global / Local 唯一共享投影，带版本缓存）；
+    ``self.global_pool`` —— 低分辨率粗语义：池化 -> AdaLN cond（低成本）；
+    ``self.local_read`` —— 高分辨率检索：per-token cross-attn 细粒度读取；
+    ``self.gate`` —— σ/γ 可信度门控（零初始化 -> 起步恒等）。
+
+    刻意**不**把 Bridge / Global / Local 合成一个大模块：三者是独立子模块，
+    只共享 bridge 输出与其缓存。mode=global/local/both 可单独走某一职责。
+
+    回滚：不实例化本类即可；或 inject=False（严格恒等、不建图）。
+    """
+
+    def __init__(self, dim: int = 3072, num_heads: int = 24, vlm_dim: int = 4096,
+                 low_rank: int = 0, bridge: Optional[NorthBridge] = None,
+                 gate_hidden: int = 64, inject: bool = True):
+        super().__init__()
+        self.dim = int(dim)
+        self.inject = bool(inject)
+        self.bridge = bridge if bridge is not None else NorthBridge(vlm_dim, dim)
+        self.global_pool = nn.Sequential(nn.LayerNorm(dim), nn.Linear(dim, dim))
+        nn.init.zeros_(self.global_pool[-1].weight)
+        nn.init.zeros_(self.global_pool[-1].bias)
+        self.local_read = CrossAttnInjector(dim, num_heads, low_rank=low_rank)
+        self.gate = nn.Sequential(
+            nn.Linear(2, gate_hidden), nn.SiLU(), nn.Linear(gate_hidden, 2))
+        nn.init.zeros_(self.gate[-1].weight)
+        nn.init.zeros_(self.gate[-1].bias)
+        self.gate_scale = nn.Parameter(torch.zeros(()))
+        self._bridge_cache: dict = {}
+        self.bridge_calls = 0
+        self.global_calls = 0
+        self.local_calls = 0
+
+    @staticmethod
+    def _sig(t):
+        return (t.data_ptr(), int(t._version), tuple(t.shape),
+                str(t.dtype), str(t.device))
+
+    def _bridged(self, vlm_hidden: torch.Tensor) -> torch.Tensor:
+        key = (self._sig(vlm_hidden),
+               self._sig(self.bridge.norm.weight),
+               self._sig(self.bridge.linear_1.weight),
+               self._sig(self.bridge.linear_1.bias),
+               self._sig(self.bridge.linear_2.weight),
+               self._sig(self.bridge.linear_2.bias))
+        out = self._bridge_cache.get(key)
+        if out is None:
+            self.bridge_calls += 1
+            out = self.bridge(vlm_hidden)
+            if len(self._bridge_cache) >= 4:
+                self._bridge_cache.clear()
+            self._bridge_cache[key] = out.detach()
+            return out
+        # 训练态直通重算：前向取缓存值，反向梯度走本次 bridge；
+        # 推理态（无 grad）直接复用 detach 缓存，省去一次桥投影。
+        if torch.is_grad_enabled() and (
+                vlm_hidden.requires_grad
+                or any(p.requires_grad for p in self.bridge.parameters())):
+            fresh = self.bridge(vlm_hidden)
+            return out + (fresh - fresh.detach())
+        return out
+
+    def forward(self, vlm_hidden: torch.Tensor, x: Optional[torch.Tensor] = None,
+                sigma=None, gamma=None, mode: str = "both",
+                inject: Optional[bool] = None) -> dict:
+        if mode not in ("both", "global", "local"):
+            raise ValueError(f"mode must be both/global/local, got {mode!r}")
+        if inject is None:
+            inject = self.inject
+        if not inject:
+            cond = (x.new_zeros(x.shape[0], self.dim) if x is not None else None)
+            return {"x": x, "cond": cond, "global": None, "local": None,
+                    "vlm_cond": None, "bridge_calls": 0}
+        if mode == "local" and x is None:
+            raise ValueError("mode=local 需要 x [B,N,dim] 作为 cross-attn query")
+        vlm_cond = self._bridged(vlm_hidden)
+        ref = vlm_cond
+        g_feat = torch.cat([_j25_scalar(sigma, ref), _j25_scalar(gamma, ref)], dim=-1)
+        gate = torch.tanh(self.gate(g_feat.to(dtype=self.gate[0].weight.dtype))
+                          .to(dtype=ref.dtype)) * self.gate_scale.to(ref.dtype)
+        gg, gl = gate[:, 0:1], gate[:, 1:2]
+        out = {"vlm_cond": vlm_cond, "global": None, "local": None, "x": x}
+        if mode in ("both", "global"):
+            self.global_calls += 1
+            out["global"] = self.global_pool(vlm_cond.mean(dim=1))  # [B,dim]
+        if mode in ("both", "local"):
+            self.local_calls += 1
+            full = self.local_read(x, vlm_cond)                    # x + delta
+            out["local"] = full - x
+        out["cond"] = (gg * out["global"] if out["global"] is not None
+                       else torch.zeros(x.shape[0], self.dim, device=x.device, dtype=x.dtype)
+                       if x is not None else None)
+        out["x"] = (x if out["local"] is None else
+                    x + gl.unsqueeze(1).to(x.dtype) * out["local"].to(x.dtype))
+        out["bridge_calls"] = self.bridge_calls
+        return out

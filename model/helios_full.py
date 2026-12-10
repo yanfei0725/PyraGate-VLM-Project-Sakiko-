@@ -17,10 +17,31 @@
 所有耦合/接口投影默认 gate=0.3（用户拍板：默认启用真实行为，不做零门控恒等）。
 """
 
+import os
 from typing import Optional, Tuple
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+# 与 helios_efficiency 共享跨链池化口径；两种导入上下文都兼容。
+try:
+    from .helios_efficiency import _pool_pair as _pool_pair
+except Exception:  # pragma: no cover
+    try:
+        from helios_efficiency import _pool_pair as _pool_pair
+    except Exception:  # pragma: no cover - 独立文件加载场景的逐值等价兜底
+        def _pool_pair(s, r, need_pair=False, keepdim=False):
+            sp = s.mean(dim=1, keepdim=keepdim)
+            rp = r.mean(dim=1, keepdim=keepdim)
+            if need_pair:
+                return sp, rp, torch.cat([sp, rp], dim=-1)
+            return sp, rp
+
+# OPT-IN 功能增强（默认全关）：
+#   G4_HELIO_SHARED_KV_GEMM=1  同一 Linear 作 q/kv 投影时两次 GEMM 合一次
+#   G4_HELIO_UNIFIED_STATE=1   统一 C/S/R 联合读写接口（joint_update/joint_forward）
+_G4_SHARED_KV = os.environ.get("G4_HELIO_SHARED_KV_GEMM", "0") == "1"
+_G4_UNIFIED_STATE = os.environ.get("G4_HELIO_UNIFIED_STATE", "0") == "1"
 
 
 def _cross_attn(q_src: torch.Tensor, kv_src: torch.Tensor,
@@ -28,8 +49,18 @@ def _cross_attn(q_src: torch.Tensor, kv_src: torch.Tensor,
                 num_heads: int) -> torch.Tensor:
     """标准 cross-attention：Q 来自 q_src，K/V 来自 kv_src，两者 token 数可不同。"""
     B, Nq, C = q_src.shape
-    q = q_proj(q_src).view(B, Nq, num_heads, C // num_heads).transpose(1, 2)
-    kv = kv_proj(kv_src).view(B, -1, 2, num_heads, C // num_heads)
+    if _G4_SHARED_KV and q_proj is kv_proj and q_proj.out_features == C:
+        # OPT-IN：q_proj 与 kv_proj 是同一个 Linear（CrossStrandInterface 即如此）。
+        # 把两路输入沿 token 维拼一次、单 GEMM 投影后切回，少一次内核启动。
+        # fp32 下与两次独立 GEMM 最大差 ~8e-6（非逐位等价），故默认关闭。
+        proj = q_proj(torch.cat([q_src, kv_src], dim=1))
+        q = proj[:, :Nq]
+        kv = proj[:, Nq:]
+    else:
+        q = q_proj(q_src)
+        kv = kv_proj(kv_src)
+    q = q.view(B, Nq, num_heads, C // num_heads).transpose(1, 2)
+    kv = kv.view(B, -1, 2, num_heads, C // num_heads)
     k, v = kv[:, :, 0].transpose(1, 2), kv[:, :, 1].transpose(1, 2)
     out = F.scaled_dot_product_attention(q, k, v)
     return out.transpose(1, 2).reshape(B, Nq, C)
@@ -41,6 +72,9 @@ class CrossStrandInterface(nn.Module):
     C_{k+1} = F_C(S_{k+1}, R_{k+1})：由两链池化后经 GRU 式门控更新，
     保留历史结构/渲染证据，防止每轮耦合丢失长期上下文。
     """
+
+    _g4_unified_state = _G4_UNIFIED_STATE
+
     def __init__(self, dim: int, k_slots: int = 8, num_heads: int = 8):
         super().__init__()
         self.k = int(k_slots)
@@ -59,11 +93,30 @@ class CrossStrandInterface(nn.Module):
         # 接口从两链读取证据（cross-attn 汇总到 K 个 slot）
         ev_s = _cross_attn(c, s, self.s_read, self.s_read, 8)
         ev_r = _cross_attn(c, r, self.r_read, self.r_read, 8)
-        pool_s = s.mean(dim=1, keepdim=True).expand_as(c)
-        pool_r = r.mean(dim=1, keepdim=True).expand_as(c)
+        # 共享池化：与 helios_efficiency._pool_pair 同一口径，逐值不变。
+        pool_s, pool_r = _pool_pair(s, r, keepdim=True, need_pair=False)
+        pool_s = pool_s.expand_as(c)
+        pool_r = pool_r.expand_as(c)
         delta = self.update(torch.cat([ev_s + ev_r, pool_s, pool_r], dim=-1))
         c_new = self.norm(c + torch.tanh(self.gate) * delta)
         return c_new
+
+    def joint_update(self, c_prev: torch.Tensor, s: torch.Tensor,
+                     r: torch.Tensor):
+        """OPT-IN（G4_HELIO_UNIFIED_STATE=1）：统一 C/S/R 联合读写接口。
+
+        先按原逻辑更新 C，再把新 C 作为共享 KV 回写两链（均复用现有投影，
+        不新增参数/state_dict key）。默认关闭，forward 行为逐值不变。
+        """
+        if not self._g4_unified_state:
+            raise RuntimeError(
+                "统一状态读写接口为 opt-in；需显式置 G4_HELIO_UNIFIED_STATE=1"
+                " 或设置实例属性 _g4_unified_state=True 后调用")
+        c_new = self.forward(c_prev, s, r)
+        ds = _cross_attn(s, c_new, self.s_read, self.s_read, 8)
+        dr = _cross_attn(r, c_new, self.r_read, self.r_read, 8)
+        g = torch.tanh(self.gate).to(s.dtype)
+        return c_new, s + g * ds, r + g * dr
 
 
 class HeliosFullBlock(nn.Module):
@@ -73,6 +126,9 @@ class HeliosFullBlock(nn.Module):
     渲染链 R：SpatialAttention 局部块 + FFN（token 多，局部细节）
     耦合：稀疏轮里 S<->R 双向 cross-attn（各自 gate）
     """
+
+    _g4_unified_state = _G4_UNIFIED_STATE
+
     def __init__(self, dim: int, s_attn: nn.Module, r_attn: nn.Module,
                  r_ffn: nn.Module, num_heads: int, coupled: bool):
         super().__init__()
@@ -125,6 +181,22 @@ class HeliosFullBlock(nn.Module):
             s = s + torch.tanh(self.couple_s_gate) * ds
             r = r + torch.tanh(self.couple_r_gate) * dr
         return s, r
+
+    def joint_forward(self, c_iface: nn.Module, c_prev: torch.Tensor,
+                      s: torch.Tensor, r: torch.Tensor,
+                      s_grid, r_grid, sigma=None):
+        """OPT-IN（G4_HELIO_UNIFIED_STATE=1）：F_S/F_R 与 C 的联合更新。
+
+        默认 forward 不受影响；显式调用时用 CrossStrandInterface.joint_update
+        完成 C,S,R 联合读写，再回填 C。不新增参数/state_dict key。
+        """
+        if not self._g4_unified_state:
+            raise RuntimeError(
+                "统一状态读写接口为 opt-in；需显式置 G4_HELIO_UNIFIED_STATE=1"
+                " 或设置实例属性 _g4_unified_state=True 后调用")
+        s_new, r_new = self.forward(s, r, c_prev, s_grid, r_grid, sigma)
+        c_new, s_new, r_new = c_iface.joint_update(c_prev, s_new, r_new)
+        return s_new, r_new, c_new
 
 
 class UnifiedX0Head(nn.Module):

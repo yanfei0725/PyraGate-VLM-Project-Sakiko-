@@ -17,7 +17,13 @@ latent [48,T,H,W]（蜂鸟轻量 Wan2.2 VAE=48 通道，空间 16× / 时间 4×
       768×448/13f 实测 (1,48,4,28,48)；CPU 线程池预取与 GPU encode 流水线重叠。
 """
 import os
-os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:True")
+import sys
+# 2026-12-11：expandable_segments 在 WSL ROCm 上实测坏掉（hipErrorInvalidValue），
+# Windows 端保留原值；WSL 用合法 C10 配置串。
+os.environ.setdefault(
+    "PYTORCH_HIP_ALLOC_CONF",
+    "expandable_segments:True" if sys.platform.startswith("win")
+    else "garbage_collection_threshold:0.8")
 
 import argparse
 import glob
@@ -27,15 +33,30 @@ import time
 
 import torch
 
-# 运行时路径一律由环境变量注入，仓库不含任何本机绝对路径。
-COMFY = os.environ.get("PYRAGATE_COMFY_ROOT", "")
-if COMFY:
-    sys.path.insert(0, COMFY)
-# 复用蜂鸟 XT 轻量 VAE（TurboVAED 同源，1.4GB bf16）；只借 VAE 加载/编码实现。
-VAE_PATH = os.environ.get("PYRAGATE_VAE_PATH", "")
+def _native_path(p):
+    """Windows drive path → WSL /mnt/<drive>/ path; unchanged on Windows."""
+    p = str(p).replace("\\", "/")
+    if sys.platform.startswith("win") or len(p) < 3 or p[1] != ":":
+        return p
+    return "/mnt/" + p[0].lower() + "/" + p[3:]
+
+
+COMFY = _native_path(os.environ.get("PYRAGATE_COMFY_ROOT", "ComfyUI"))
+sys.path.insert(0, COMFY)
+# 用户指定：复用本地蜂鸟 XT 轻量 VAE（调研报告锁定，TurboVAED 同源，1.4GB bf16）
+# 不依赖 ComfyUI API/服务，只借它的 VAE 加载与编码实现
+VAE_PATH = _native_path(os.environ.get(
+    "PYRAGATE_VAE_PATH", "Hummingbird-Wan2.2-VAE_bf16.safetensors"))
 
 
 def load_vae(device):
+    # 2026-12-11：本机 ComfyUI fork 缺 comfy_aimdo / comfy_kitchen 两个编译扩展，
+    # 它们被十余个 comfy 核心文件在导入期无条件 import，导致 import comfy.sd
+    # 直接 ModuleNotFoundError。实测这两个扩展在 VAE 加载/解码路径上不被调用，
+    # 所以只在导入前装最小桩（调用即报错，不返回近似值），VAE 数值路径原样。
+    # 回滚：PYRAGATE_COMFY_STUB=0。
+    import comfy_compat
+    comfy_compat.install_comfy_compat()
     import comfy.sd
     import comfy.utils
     # 与 ComfyUI VAELoader 节点一致：load_torch_file 处理 metadata，VAE() 不传 device/dtype

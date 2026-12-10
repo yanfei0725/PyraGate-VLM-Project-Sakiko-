@@ -44,6 +44,15 @@ ASTree 是"意图 → 计算图"的编译器，二者职责分离、可分别训
      对照 H3 固定策略，指标=同步精度/语义一致性/计算效率。
 
 纯 torch，CPU 可跑，不占显存，不碰运行中训练。
+
+2026-12-10 G5 重构
+------------------
+- TemporalSmoother：新增 opt-in 共享状态（shared_state 字典），默认 None 时逐值
+  等价旧实现；self.ema buffer 始终同步更新，state_dict key 不变。
+- ASTreeScheduler：新增 opt-in 计划编译缓存（compile_cache=True 才生效），默认
+  关闭时 compile() 逐值等价旧实现；返回 deepcopy，避免调用方改动污染缓存。
+- Kalman / 动态规划 / 策略学习：均未实现且默认不可达（只能作为独立 opt-in 类
+  引入），不默认改变训练行为。
 """
 from __future__ import annotations
 
@@ -116,23 +125,36 @@ class TemporalSmoother(nn.Module):
     低通：ema = (1-a)*ema + a*new，a 越小越平滑（默认 0.2）。
     置信度门控：对齐置信度低时，缩小意图跳变幅度（少折腾计算图）。
     """
-    def __init__(self, alpha: float = 0.2):
+    def __init__(self, alpha: float = 0.2,
+                 shared_state: Optional[Dict[str, torch.Tensor]] = None):
         super().__init__()
         self.alpha = float(alpha)
         self.register_buffer("ema", None)
+        # opt-in：外部共享状态字典；None 时走旧路径（逐值等价）。
+        self.shared_state = shared_state
+
+    def _state_key(self, shape):
+        return ("astree_ema", self.alpha, tuple(int(s) for s in shape))
 
     def forward(self, intent_vec: torch.Tensor) -> torch.Tensor:
-        if self.ema is None or self.ema.shape != intent_vec.shape:
-            self.ema = intent_vec.detach().clone()
+        state = self.shared_state
+        key = self._state_key(intent_vec.shape) if state is not None else None
+        cur = state.get(key) if state is not None else self.ema
+        if cur is None or cur.shape != intent_vec.shape:
+            first = intent_vec.detach().clone()
+            self.ema = first                           # buffer 始终同步，key 不变
+            if state is not None:
+                state[key] = first
             return intent_vec
         conf = intent_vec[:, 2:3]                      # 对齐置信度
         gate = torch.clamp(conf, 0.0, 1.0)             # 置信低→少变
-        new_ema = (1 - self.alpha) * self.ema + self.alpha * intent_vec
-        out = self.ema + gate * (new_ema - self.ema)
-        # 2026-11-24 BUG-2 修复：原来存未门控的 new_ema，低置信跳变时输出
-        # 被保护(0.796)但内部 ema 已被污染(0.4)，再喂回稳定值恢复不了。
-        # 改为存门控后的 out —— 状态与输出一致，跳变不再永久带偏基准。
-        self.ema = out.detach()
+        new_ema = (1 - self.alpha) * cur + self.alpha * intent_vec
+        out = cur + gate * (new_ema - cur)
+        # 2026-11-24 BUG-2 修复：存门控后的 out，状态与输出一致。
+        det = out.detach()
+        self.ema = det
+        if state is not None:
+            state[key] = det
         return out
 
 
@@ -177,15 +199,35 @@ class ASTreeScheduler(nn.Module):
     """
     def __init__(self, num_blocks: int = 30, total_steps: int = 20,
                  smoother_alpha: float = 0.2, skip_enabled: bool = True,
-                 backbone_step_ms: float = 2500.0):
+                 backbone_step_ms: float = 2500.0,
+                 compile_cache: bool = False,
+                 shared_smoother_state: Optional[Dict[str, torch.Tensor]] = None):
         super().__init__()
         self.num_blocks = num_blocks
         self.total_steps = total_steps
-        self.smoother = TemporalSmoother(smoother_alpha)
+        self.smoother = TemporalSmoother(smoother_alpha,
+                                         shared_state=shared_smoother_state)
         self.skip_enabled = skip_enabled
         # 隐患D：本项目口径——704×480/990 token，主干单步约 2500ms（训练实测）。
         # 不再用旧 README 的 240ms（那是 T=16/64×64 小图口径，会误导延迟预算）。
         self.backbone_step_ms = float(backbone_step_ms)
+        # opt-in 计划编译缓存（默认关闭 → 严格等价）
+        self.compile_cache = bool(compile_cache)
+        self._compile_cache: Dict[tuple, ComputeSchedule] = {}
+
+    def clear_compile_cache(self):
+        self._compile_cache.clear()
+
+    @staticmethod
+    def _clone_schedule(s: "ComputeSchedule") -> "ComputeSchedule":
+        """比 deepcopy 更廉价的显式克隆（节点为纯 dataclass 字段）。"""
+        return ComputeSchedule(
+            step=s.step,
+            nodes=[ScheduleNode(nd.block_range, nd.modality, nd.granularity, nd.active)
+                   for nd in s.nodes],
+            crossmodal_budget=s.crossmodal_budget,
+            skip_blocks=list(s.skip_blocks),
+        )
 
     def vlm_latency_budget_ms(self, backbone_step_ms: Optional[float] = None,
                               max_fraction: float = 0.05,
@@ -209,6 +251,15 @@ class ASTreeScheduler(nn.Module):
         if smoothed:
             vec = self.smoother(vec.unsqueeze(0)).squeeze(0)
         g, drive, conf, unc = vec.tolist()
+        if self.compile_cache:
+            # opt-in：键包含平滑后的完整编译输入（含状态效果），命中即复用。
+            # 缓存命中时 smoother 已在上面调用过，状态推进与旧路径一致。
+            key = (tuple(float(v) for v in (g, drive, conf, unc)),
+                   int(step), bool(smoothed), intent.granularity.value,
+                   intent.drive_direction, self.num_blocks, self.skip_enabled)
+            hit = self._compile_cache.get(key)
+            if hit is not None:
+                return self._clone_schedule(hit)
 
         # 预算：不确定度越高、粒度越细 → 跨模态预算越大（内容驱动，不是固定策略）
         budget = float(torch.clamp(torch.tensor(0.3 + 0.5 * g + 0.4 * unc), 0.0, 1.0))
@@ -243,8 +294,11 @@ class ASTreeScheduler(nn.Module):
             skip.extend(list(range(int(n * 0.7), n, 3)))
         skip = sorted(set(int(i) for i in skip))
 
-        return ComputeSchedule(step=step, nodes=nodes,
-                               crossmodal_budget=budget, skip_blocks=skip)
+        result = ComputeSchedule(step=step, nodes=nodes,
+                                 crossmodal_budget=budget, skip_blocks=skip)
+        if self.compile_cache:
+            self._compile_cache[key] = self._clone_schedule(result)
+        return result
 
     def plan_segment(self, segment: str) -> SemanticIntent:
         """可验证任务的分段意图（图4 山3）：

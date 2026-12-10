@@ -227,14 +227,16 @@ class MaskedSemanticPlanner(nn.Module):
         d_cond = self.to_cond(plan.mean(dim=1)) * float(inject_scale)
 
         with torch.no_grad():
+            # 诊断遥测留 GPU 标量：原先每 forward 5~7 次 GPU→CPU 同步。
             self._last_stats = {
-                "plan_norm": float(plan.float().norm()),
-                "d_cond_norm": float(d_cond.float().norm()),
-                "d_s_norm": float(d_s.float().norm()),
-                "d_r_norm": float(d_r.float().norm()),
-                "aux": float(aux.detach()) if torch.is_tensor(aux) else 0.0,
-                "n_sup_rounds": int(n_sup),
-                "n_masked_left": int(mask.sum()),
+                "plan_norm": plan.float().norm(),
+                "d_cond_norm": d_cond.float().norm(),
+                "d_s_norm": d_s.float().norm(),
+                "d_r_norm": d_r.float().norm(),
+                "aux": (aux.detach().float() if torch.is_tensor(aux)
+                        else cond.new_full((), float(aux))),
+                "n_sup_rounds": cond.new_full((), float(n_sup)),
+                "n_masked_left": mask.sum().float(),
             }
         return {
             "plan": plan,

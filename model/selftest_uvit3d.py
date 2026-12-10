@@ -3,7 +3,7 @@
 绝不碰显卡：脚本头部强制 CUDA_VISIBLE_DEVICES=""。
 
 运行：
-  CUDA_VISIBLE_DEVICES="" "/k/ComfyUI-rocm/venv/Scripts/python.exe" selftest_uvit3d.py
+  CUDA_VISIBLE_DEVICES="" python selftest_uvit3d.py
   （Windows git-bash 下 CUDA_VISIBLE_DEVICES 由外部 env 传入，脚本内再设一次兜底）
 """
 import os

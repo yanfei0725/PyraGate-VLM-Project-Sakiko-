@@ -34,6 +34,13 @@ VLM→VLM→FFN 调用链（用户 2026-11-24 新要求）
   三座山：VLM 延迟 / 调度稳定性 / 可验证任务，验收钩子全部保留。
 
 纯 torch，CPU 可跑，不加载真实 4B 权重，不碰训练。
+
+2026-12-10 G5 重构
+------------------
+- SemanticFFNController：新增 **opt-in** 计划缓存（cache_plans=True 才生效），
+  默认关闭时 forward 逐值等价旧实现；缓存仅缓存确定性的编译产物，不改变参数。
+- _DummyBackbone：仅为契约测试桩，标注 _TEST_ONLY=True；任何 build/生产入口
+  均不得构造它（本文件不存在把它接入生产的路径）。
 """
 from __future__ import annotations
 
@@ -61,10 +68,14 @@ class SemanticFFNController(nn.Module):
       - 独立 nn.Parameter gate 零初始化 → 起步严格恒等（VLM 链路可插拔）；
       - 只吃高层语义（granularity/drive/conf/unc）与预算，不碰块号指令（红线）。
     """
-    def __init__(self, dim: int, n_blocks: int, hidden: int = 64):
+    def __init__(self, dim: int, n_blocks: int, hidden: int = 64,
+                 cache_plans: bool = False):
         super().__init__()
         self.dim = int(dim)
         self.n_blocks = int(n_blocks)
+        # 不新增参数/buffer：state_dict key 与旧 ckpt 一致。
+        self.cache_plans = bool(cache_plans)
+        self._plan_cache: Dict[tuple, torch.Tensor] = {}
         # 输入 4(意图向量) + 1(步号进度) + 1(预算) = 6
         self.net = nn.Sequential(
             nn.Linear(6, hidden), nn.SiLU(),
@@ -73,16 +84,30 @@ class SemanticFFNController(nn.Module):
         # 零初始化门控：起步 VLM→FFN 链路完全不影响主干
         self.gate = nn.Parameter(torch.zeros(1))
 
+    def clear_plan_cache(self):
+        self._plan_cache.clear()
+
     def forward(self, intent: SemanticIntent, step: int, total_steps: int,
                 budget: float, batch: int = 1) -> torch.Tensor:
         vec = intent.to_vector().float()                      # [4]
+        g = torch.tanh(self.gate).to(vec.dtype)
+        if self.cache_plans:
+            # opt-in：键含门控值与全部输入标量；门控/输入变化即失效，语义不变。
+            key = (tuple(float(v) for v in vec.tolist()),
+                   float(step) / max(1, int(total_steps)), float(budget),
+                   int(batch), str(vec.dtype), str(vec.device),
+                   float(self.gate.detach()))
+            hit = self._plan_cache.get(key)
+            if hit is not None:
+                return hit
         prog = torch.tensor([step / max(1, total_steps)], dtype=vec.dtype)
         bud = torch.tensor([float(budget)], dtype=vec.dtype)
         feat = torch.cat([vec, prog, bud]).unsqueeze(0)        # [1,6]
         per_block = torch.tanh(self.net(feat))                 # [1,n_blocks] ∈ (-1,1)
-        g = torch.tanh(self.gate).to(vec.dtype)
         # [1,n_blocks] → transpose [n_blocks,1] → unsqueeze [1,n_blocks,1] → [B,n_blocks,dim]
         mod = (g * per_block).transpose(0, 1).unsqueeze(0).expand(batch, -1, self.dim)
+        if self.cache_plans:
+            self._plan_cache[key] = mod
         return mod
 
 
@@ -314,7 +339,13 @@ class ASTreeDenoiseLoop:
 # 自检
 # ---------------------------------------------------------------------------
 class _DummyBackbone(nn.Module):
-    """假主干：返回速度场（恒等 v=x），记录调用参数。"""
+    """假主干：返回速度场（恒等 v=x），记录调用参数。
+
+    _TEST_ONLY=True：仅用于 _selfcheck / 契约测试，禁止被任何生产 build 入口
+    构造或注入主干；它不是生产算子，也没有可训练语义。
+    """
+    _TEST_ONLY = True
+
     def __init__(self):
         super().__init__()
         self.calls = []

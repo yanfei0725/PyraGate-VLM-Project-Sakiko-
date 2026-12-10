@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="440" viewBox="0 0 900 440" font-family="Segoe UI, Microsoft YaHei, sans-serif">
+<rect width="900" height="440" fill="#E8DFCA"/>
+<text x="30" y="38" font-size="19" font-weight="700" fill="#171717">NSPH-V+f-loss vs old MSE: per-step gradient norm</text>
+<text x="30" y="58" font-size="12" fill="#B92727">20-step single-variable A/B; 11 points; lower gnorm = more stable optimization</text>
+<text x="876" y="38" font-size="10" text-anchor="end" fill="#77766F">SXPL · real data · 2026-12-09</text>
+<line x1="72" y1="90.0" x2="832" y2="90.0" stroke="#B9AF98" opacity="0.5"/>
+<text x="64" y="94.0" font-size="10" text-anchor="end" fill="#77766F">18</text>
+<line x1="72" y1="148.0" x2="832" y2="148.0" stroke="#B9AF98" opacity="0.5"/>
+<text x="64" y="152.0" font-size="10" text-anchor="end" fill="#77766F">14</text>
+<line x1="72" y1="206.0" x2="832" y2="206.0" stroke="#B9AF98" opacity="0.5"/>
+<text x="64" y="210.0" font-size="10" text-anchor="end" fill="#77766F">11</text>
+<line x1="72" y1="264.0" x2="832" y2="264.0" stroke="#B9AF98" opacity="0.5"/>
+<text x="64" y="268.0" font-size="10" text-anchor="end" fill="#77766F">7</text>
+<line x1="72" y1="322.0" x2="832" y2="322.0" stroke="#B9AF98" opacity="0.5"/>
+<text x="64" y="326.0" font-size="10" text-anchor="end" fill="#77766F">4</text>
+<line x1="72" y1="380.0" x2="832" y2="380.0" stroke="#B9AF98" opacity="0.5"/>
+<text x="64" y="384.0" font-size="10" text-anchor="end" fill="#77766F">0</text>
+<line x1="72" y1="380" x2="832" y2="380" stroke="#171717" stroke-width="1.5"/>
+<path d="M72.0,316.0 L152.0,171.6 L232.0,335.4 L312.0,117.9 L392.0,113.4 L472.0,215.7 L552.0,240.2 L632.0,248.6 L712.0,199.8 L792.0,338.4 L832.0,319.3" fill="none" stroke="#171717" stroke-width="2.6"/>
+<circle cx="72.0" cy="316.0" r="3" fill="#171717"/>
+<circle cx="152.0" cy="171.6" r="3" fill="#171717"/>
+<circle cx="232.0" cy="335.4" r="3" fill="#171717"/>
+<circle cx="312.0" cy="117.9" r="3" fill="#171717"/>
+<circle cx="392.0" cy="113.4" r="3" fill="#171717"/>
+<circle cx="472.0" cy="215.7" r="3" fill="#171717"/>
+<circle cx="552.0" cy="240.2" r="3" fill="#171717"/>
+<circle cx="632.0" cy="248.6" r="3" fill="#171717"/>
+<circle cx="712.0" cy="199.8" r="3" fill="#171717"/>
+<circle cx="792.0" cy="338.4" r="3" fill="#171717"/>
+<circle cx="832.0" cy="319.3" r="3" fill="#171717"/>
+<path d="M72.0,366.1 L152.0,242.2 L232.0,282.7 L312.0,171.2 L392.0,309.0 L472.0,238.2 L552.0,348.1 L632.0,209.5 L712.0,211.0 L792.0,358.0 L832.0,364.6" fill="none" stroke="#B92727" stroke-width="2.6"/>
+<circle cx="72.0" cy="366.1" r="3" fill="#B92727"/>
+<circle cx="152.0" cy="242.2" r="3" fill="#B92727"/>
+<circle cx="232.0" cy="282.7" r="3" fill="#B92727"/>
+<circle cx="312.0" cy="171.2" r="3" fill="#B92727"/>
+<circle cx="392.0" cy="309.0" r="3" fill="#B92727"/>
+<circle cx="472.0" cy="238.2" r="3" fill="#B92727"/>
+<circle cx="552.0" cy="348.1" r="3" fill="#B92727"/>
+<circle cx="632.0" cy="209.5" r="3" fill="#B92727"/>
+<circle cx="712.0" cy="211.0" r="3" fill="#B92727"/>
+<circle cx="792.0" cy="358.0" r="3" fill="#B92727"/>
+<circle cx="832.0" cy="364.6" r="3" fill="#B92727"/>
+<rect x="308.0" y="90" width="8" height="290" fill="#D3B45C" opacity="0.22"/>
+<rect x="708.0" y="90" width="8" height="290" fill="#D3B45C" opacity="0.22"/>
+<rect x="80" y="100" width="14" height="4" fill="#B92727"/><text x="100" y="106" font-size="12" fill="#171717">New NSPH-V + f-loss</text>
+<rect x="80" y="120" width="14" height="4" fill="#171717"/><text x="100" y="126" font-size="12" fill="#171717">Old bare MSE (rollback)</text>
+<rect x="80" y="140" width="14" height="10" fill="#D3B45C" opacity="0.35"/><text x="100" y="148" font-size="11" fill="#77766F">high-noise step (sigma ≥ 0.7)</text>
+<text x="452" y="404" font-size="11" text-anchor="middle" fill="#171717">training step</text>
+<text x="16" y="235" font-size="11" fill="#171717" transform="rotate(-90 16 235)" text-anchor="middle">grad norm</text>
+<text x="72" y="428" font-size="11" fill="#77766F">steady-state median: 8.556 vs 10.196  (−16.1%); prediction cos 0.7112 vs 0.7131 (parity)</text>
+</svg>

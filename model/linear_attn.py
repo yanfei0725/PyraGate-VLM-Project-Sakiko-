@@ -52,6 +52,28 @@ except Exception:
     _HAS_DISPATCH = False
 
 
+# 分块掩码缓存：same_block / causal 掩码只依赖 (N, L, device, causal)。
+# 逐 step 重建 [N,N] bool 是纯开销；缓存项只读，不进 state_dict。
+_MASK_CACHE = {}
+
+
+def _block_masks(N: int, chunk_size: int, device, causal: bool):
+    key = (int(N), int(chunk_size), str(device), bool(causal))
+    cached = _MASK_CACHE.get(key)
+    if cached is not None:
+        return cached
+    pos = torch.arange(N, device=device)
+    block_id = torch.div(pos, chunk_size, rounding_mode="floor")
+    same_block = block_id[:, None] == block_id[None, :]
+    cm = (pos[:, None] >= pos[None, :]) if causal else None
+    cached = (same_block, cm)
+    # 有界缓存，避免长序列形状漂移导致无限增长。
+    if len(_MASK_CACHE) >= 64:
+        _MASK_CACHE.clear()
+    _MASK_CACHE[key] = cached
+    return cached
+
+
 # ---------------------------------------------------------------------------
 # 特征映射
 # ---------------------------------------------------------------------------
@@ -115,19 +137,21 @@ def linear_attention(
             lo, hi = b * chunk, min((b + 1) * chunk, Nq)
             phi_kb = phi_k[:, :, lo:hi]
             vb = vf[:, :, lo:hi]
-            # 块内累积（小张量 [B,H,L,D,Dv]，L=128 受控）
+            # 块内累积（小张量 [B,H,L,D,Dv]，L=128 受控）。
+            # 原实现 cumsum 算两遍（一遍取块末、一遍取块内序列）；
+            # 这里只算一次并复用——数值逐 bit 相同，省掉一次前缀扫描。
             kv_b = phi_kb.unsqueeze(-1) * vb.unsqueeze(-2)
-            s_b = kv_b.cumsum(dim=2)[:, :, -1]           # [B,H,D,Dv] 块末状态
-            z_b = phi_kb.cumsum(dim=-2)[:, :, -1]        # [B,H,D]
-            s_cum = s_cum + s_b                          # 到本块末的全局前缀
+            s_within = kv_b.cumsum(dim=2)                 # [B,H,L,D,Dv]
+            s_b = s_within[:, :, -1]                      # [B,H,D,Dv] 块末状态
+            z_within = phi_kb.cumsum(dim=-2)              # [B,H,L,D]
+            z_b = z_within[:, :, -1]                      # [B,H,D]
+            s_cum = s_cum + s_b                           # 到本块末的全局前缀
             z_cum = z_cum + z_b
             # 块内每个 token 的前缀 = 之前块累积 + 块内累积
-            s_within = kv_b.cumsum(dim=2)                 # [B,H,L,D,Dv]
             s_all = s_cum.unsqueeze(2) - s_b.unsqueeze(2) + s_within
             qb = phi_q[:, :, lo:hi]
             ob = torch.einsum("bhld,bhlde->bhle", qb, s_all)
             if normalize:
-                z_within = phi_kb.cumsum(dim=-2)          # [B,H,L,D]
                 z_all = z_cum.unsqueeze(2) - z_b.unsqueeze(2) + z_within
                 denom = (qb * z_all).sum(dim=-1, keepdim=True) + eps
                 ob = ob / denom
@@ -178,9 +202,8 @@ def chunked_softmax_attention(
 
     if merge:
         # 一次 SDPA + block-diagonal mask：块内可见、跨块屏蔽。
-        pos = torch.arange(N, device=q.device)
-        block_id = torch.div(pos, chunk_size, rounding_mode="floor")
-        same_block = block_id[:, None] == block_id[None, :]        # [N,N] bool
+        # 掩码按 (N,L,device,causal) 预计算缓存，逐 step 不再重建。
+        same_block, cm = _block_masks(N, chunk_size, q.device, bool(causal))
         if attn_bias is None:
             mask = same_block.view(1, 1, N, N)
         else:
@@ -197,7 +220,7 @@ def chunked_softmax_attention(
             if b.dtype == torch.bool:
                 mask = same_block.view(1, 1, N, N) & b
         if causal:
-            cm = (pos[:, None] >= pos[None, :]).view(1, 1, N, N)
+            cm = cm.view(1, 1, N, N)
             if mask.dtype == torch.bool:
                 mask = mask & cm
             else:
@@ -358,3 +381,124 @@ if __name__ == "__main__":
     print("[linear_attn selfcheck]")
     for k, v in info.items():
         print(f"  {k}: {v}")
+
+
+# ---------------------------------------------------------------------------
+# J-12 Sparse Spatial Retrieval（opt-in，独立类；OP_079 双路径原样保留）
+# ---------------------------------------------------------------------------
+class SparseSpatialRetrieval(nn.Module):
+    """J-12 稀疏空间检索：全局低成本状态记忆 + 局部精确检索 + Tile 稀疏访问。
+
+    注意：本类是**新增 opt-in**，不替换 HybridLinearAttention 的
+    「线性 + 分块 Softmax 双路径」（OP_079 原样保留，见 hybrid_attention）。
+
+        out = 局部精确(chunked softmax)
+              + tanh(global_gate) · 全局低秩记忆读取
+              + tanh(tile_gate)   · Tile top-k 稀疏检索
+
+    两个 gate 零初始化 -> 起步严格等于局部精确路径；
+    回滚 = 不实例化，或 gate=0 后 reset()。
+
+    约束：q/k/v 形状 [B,H,N,D]，且 Dv==D（全局记忆按 dim 分配）。
+    """
+
+    def __init__(self, dim: int, chunk_size: int = 64, tile_size: int = 16,
+                 top_k: int = 2, mem_rank: int = 8, mem_beta: float = 0.9,
+                 eps: float = 1e-6):
+        super().__init__()
+        self.dim = int(dim)
+        self.chunk_size = max(1, int(chunk_size))
+        self.tile_size = max(1, int(tile_size))
+        self.top_k = max(1, int(top_k))
+        self.mem_rank = max(1, int(mem_rank))
+        self.mem_beta = float(mem_beta)
+        self.eps = float(eps)
+        # 低秩接口：把 φ(K) 从 D 压到 mem_rank。
+        self.mem_proj = nn.Parameter(
+            torch.randn(self.dim, self.mem_rank) * (self.dim ** -0.5))
+        self.global_gate = nn.Parameter(torch.zeros(1))
+        self.tile_gate = nn.Parameter(torch.zeros(1))
+        # 全局记忆 [1,1,R,D]，batch/head 共享，跨调用动量更新；不进 ckpt 语义。
+        self.register_buffer("global_mem",
+                             torch.zeros(1, 1, self.mem_rank, self.dim))
+
+    def reset(self) -> None:
+        with torch.no_grad():
+            self.global_mem.zero_()
+
+    def extra_repr(self) -> str:
+        return (f"dim={self.dim} chunk={self.chunk_size} tile={self.tile_size} "
+                f"top_k={self.top_k} mem_rank={self.mem_rank}")
+
+    def _global_read(self, q, k, v):
+        """全局低成本状态记忆：S = β·S + (1-β)·mean(φ(K)^T V)，读 φ(Q)S/φ(Q)1。"""
+        out_dtype = q.dtype
+        qf, kf, vf = q.float(), k.float(), v.float()
+        phi_q = feature_map(qf, "elu")                    # [B,H,N,D]
+        phi_k = feature_map(kf, "elu")
+        P = self.mem_proj.float()                          # [D,R]
+        kc = torch.matmul(phi_k, P)                        # [B,H,N,R]
+        s_new = torch.einsum("bhnr,bhnd->bhrd", kc, vf)    # [B,H,R,Dv]
+        s_new = s_new.mean(dim=0, keepdim=True).mean(dim=1, keepdim=True)
+        mem = self.global_mem.float()                      # [1,1,R,Dv]
+        with torch.no_grad():
+            updated = self.mem_beta * mem + (1.0 - self.mem_beta) * s_new.detach()
+            self.global_mem.copy_(updated.to(self.global_mem.dtype))
+        qc = torch.matmul(phi_q, P)                        # [B,H,N,R]
+        denom = qc.sum(dim=-1, keepdim=True) + self.eps
+        out = torch.matmul(qc, mem) / denom
+        return out.to(out_dtype)
+
+    def _tile_sparse(self, q, k, v):
+        """Tile 稀疏访问：按 tile 聚合 key，每个 query 只取 top_k 个 tile 精确检索。"""
+        out_dtype = q.dtype
+        B, H, N, D = q.shape
+        Dv = v.shape[-1]
+        ts = self.tile_size
+        nt = (N + ts - 1) // ts
+        pad = nt * ts - N
+        kp = F.pad(k, (0, 0, 0, pad))                       # [B,H,nt*ts,D]
+        vp = F.pad(v, (0, 0, 0, pad))                       # [B,H,nt*ts,Dv]
+        kt = kp.reshape(B, H, nt, ts, D)
+        vt = vp.reshape(B, H, nt, ts, Dv)
+        qf = q.float()
+        # relu 均值：pad 位置为 0，不干扰 tile 选择。
+        tk = F.relu(kt.float()).mean(dim=3)                 # [B,H,nt,D]
+        aff = torch.einsum("bhnd,bhtd->bhnt", qf, tk) / (D ** 0.5)
+        valid = torch.ones(B, H, 1, nt, device=q.device, dtype=torch.bool)
+        if pad:
+            valid[:, :, :, -1] = False
+        aff = aff.masked_fill(~valid, float("-inf"))
+        kk = min(self.top_k, nt)
+        idx = aff.topk(kk, dim=-1).indices                  # [B,H,N,kk]
+        ktf = kt.reshape(B, H, nt, ts * D)
+        vtf = vt.reshape(B, H, nt, ts * Dv)
+        val = valid.expand(B, H, N, nt)
+        ks, vs, ms = [], [], []
+        for j in range(kk):
+            ij = idx[:, :, :, j]                              # [B,H,N]
+            ks.append(ktf.gather(2, ij.unsqueeze(-1).expand(-1, -1, -1, ts * D)))
+            vs.append(vtf.gather(2, ij.unsqueeze(-1).expand(-1, -1, -1, ts * Dv)))
+            ms.append(val.gather(2, ij.unsqueeze(-1)).expand(-1, -1, -1, ts))
+        ktg = torch.stack(ks, dim=3).reshape(B, H, N, kk * ts, D)
+        vtg = torch.stack(vs, dim=3).reshape(B, H, N, kk * ts, Dv)
+        vmask = torch.stack(ms, dim=3).reshape(B, H, N, kk * ts)
+        logits = torch.einsum("bhnd,bhned->bhne", qf, ktg.float()) / (D ** 0.5)
+        logits = logits.masked_fill(~vmask, float("-inf"))
+        attn = torch.softmax(logits, dim=-1)
+        out = torch.einsum("bhne,bhned->bhnd", attn, vtg.float())
+        return out.to(out_dtype)
+
+    def forward(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
+                use_local: bool = True) -> torch.Tensor:
+        if q.shape[-1] != v.shape[-1]:
+            raise ValueError("SparseSpatialRetrieval 要求 Dv==D（全局记忆按 dim 分配）")
+        if use_local:
+            y = chunked_softmax_attention(q, k, v, chunk_size=self.chunk_size)
+        else:
+            y = torch.zeros_like(v)
+        g = torch.tanh(self.global_gate).to(q.dtype)
+        t = torch.tanh(self.tile_gate).to(q.dtype)
+        y = y + g * self._global_read(q, k, v)
+        y = y + t * self._tile_sparse(q, k, v)
+        return y

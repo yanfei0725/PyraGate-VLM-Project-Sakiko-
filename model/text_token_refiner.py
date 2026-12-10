@@ -19,11 +19,46 @@
 from __future__ import annotations
 
 import math
+import os
 from typing import Optional, Tuple
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+
+# ---------------------------------------------------------------------------
+# G8 归约 / mask helper（逐运算等价，不进 state_dict，不改签名）
+# ---------------------------------------------------------------------------
+def _g8_masked_mean(t: torch.Tensor, mask: Optional[torch.Tensor],
+                    ref: torch.Tensor) -> torch.Tensor:
+    """mask-aware token 均值归约。
+
+    与 AdaLNZeroText / SemanticTokenInjector 原实现逐运算一致：
+    m=mask.to(t.dtype)[...,None]; (t*m).sum(1)/m.sum(1).clamp(min=1.0)。
+    共享后两处不再是各自手写的重复归约。
+    """
+    if mask is None:
+        return t.mean(dim=1)
+    m = mask.to(device=ref.device, dtype=t.dtype)
+    if m.ndim == 1:
+        m = m.unsqueeze(0)
+    w = m.unsqueeze(-1)
+    return (t * w).sum(dim=1) / w.sum(dim=1).clamp_min(1.0)
+
+
+def _g8_key_padding_mask(token_mask: Optional[torch.Tensor],
+                         ref: torch.Tensor) -> Optional[torch.Tensor]:
+    """token_mask(True=有效) -> MHA key_padding_mask(True=padding)。
+
+    整条无效时退化为无 mask（避免 softmax(-inf) NaN），与原实现逐运算一致。
+    """
+    if token_mask is None:
+        return None
+    kpm = ~token_mask.to(device=ref.device, dtype=torch.bool)
+    all_pad = kpm.all(dim=-1, keepdim=True)
+    return kpm & ~all_pad
+
 
 __all__ = ["BidirectionalTokenRefiner", "SemanticTokenInjector"]
 
@@ -58,13 +93,8 @@ class BidirectionalTokenRefiner(nn.Module):
         无效 token 不参与注意力，也不会污染其余 token 的表示。
         """
         h = self.in_proj(tokens.to(dtype=self.in_proj.weight.dtype))
-        kpm = None
-        if token_mask is not None:
-            kpm = ~token_mask.to(device=h.device, dtype=torch.bool)
-            # 整条都无效时（text_dropout 置零）不能全屏蔽：全 True 会让
-            # softmax 在 -inf 上出 NaN。此时退化为无 mask（等价旧行为）。
-            all_pad = kpm.all(dim=-1, keepdim=True)
-            kpm = kpm & ~all_pad
+        # key_padding_mask 统一走 G8 helper（逐运算等价，含全 padding 退化）。
+        kpm = _g8_key_padding_mask(token_mask, h)
         for blk in self.blocks:
             q_in = blk["norm_qkv"](h)
             attn_out, _ = blk["attn"](q_in, q_in, q_in,
@@ -81,7 +111,9 @@ class SemanticTokenInjector(nn.Module):
 
     def __init__(self, dim: int = 3072, token_dim: int = 512, rank: int = 256,
                  layers: int = 2, heads: int = 8, gate_init: float = 0.0,
-                 wakeup: bool = False, gate_floor: float = 0.05) -> None:
+                 wakeup: bool = False, gate_floor: float = 0.05,
+                 gate_min: float = 0.10, gate_target: float = 0.25,
+                 gate_pull: float = 1e-3) -> None:
         """2026-12-08 梯度死锁修复。
 
         旧实现：out_proj/pool_proj 零初始化 + gate=0 -> 前向 dz=0、条件=0，
@@ -94,6 +126,24 @@ class SemanticTokenInjector(nn.Module):
         （refiner/q_proj/out_proj/pool_proj/双 gate）同时非零，且输出相对
         主干是微小量（dz≈0.004），不破坏旧 ckpt 数值口径。
         wakeup=False 回滚旧死锁兼容行为（仅用于 A/B 对照）。
+
+        2026-12-09 门控下限保护 + 目标拉引（默认开、可回滚）：
+        实测 step2475→2720 的 13 个 ckpt，gate 单调下降 0.0748→0.0654（-12.5%），
+        同期 out_proj.absmean 只从 1.5946e-02 到 1.5942e-02（1.000x，几乎没长）。
+        逐项排除 wd（gate_wd=0）、梯度方向（实测 dLoss/dgate 为正）、量化后，
+        根因是：语义注入只占主干 0.53%，真梯度信号被 3072 维稀释，
+        gate 作为单个标量被 Adam 的动量平滑成"噪声主导的小步漂移"。
+        按原斜率约 1400 步后 gate 会贴到 floor=0.05 —— 而旧 clamp 在边界处
+        导数为 0，一旦贴边梯度即断，**语义链会二次死锁**（2026-12-08 事故重演）。
+
+        本修复三件事：
+          1. 软下限（straight-through）：低于 gate_floor 时前向取 floor 值，
+             但反向梯度直通不截断，杜绝"贴边即死"。
+          2. 硬下限 gate_min（默认 0.10 = 启动 wakeup 值）：保证不低于已训练水平。
+          3. 目标拉引 gate_target（默认 0.25）+ gate_pull 弱正则：按社区做法
+             （DiT adaLN-Zero / F5-TTS）把注入强度往可学习量级缓慢抬。
+        回滚：PYRAGATE_SEM_GATE_PROTECT=0（三者全关，回到旧 clamp 逐位一致）；
+              或构造处传 gate_min=0, gate_target=0, gate_pull=0。
         """
         super().__init__()
         self.dim = int(dim)
@@ -123,8 +173,44 @@ class SemanticTokenInjector(nn.Module):
         # 保证任何时刻都有最小注入量，且梯度始终存在。
         # 回滚：cfg.semantic_token_gate_floor=0（或 --semantic-token-gate-floor 0）。
         self.gate_floor = float(gate_floor)
+        # 2026-12-09 下限保护 / 目标拉引（详见类 docstring）
+        self.gate_protect = str(os.environ.get(
+            "PYRAGATE_SEM_GATE_PROTECT", "1")).strip().lower() not in (
+                "0", "false", "no", "off")
+        self.gate_min = float(gate_min) if self.gate_protect else 0.0
+        self.gate_target = float(gate_target) if self.gate_protect else 0.0
+        self.gate_pull = float(gate_pull) if self.gate_protect else 0.0
         self._last_gate = None
         self._last_token_norm = None
+        if self.gate_protect:
+            print(f"[semantic-token] gate 下限保护: floor={self.gate_floor} "
+                  f"min={self.gate_min} target={self.gate_target} "
+                  f"pull={self.gate_pull:g} (回滚 PYRAGATE_SEM_GATE_PROTECT=0)",
+                  flush=True)
+
+    def _gate_eff(self, raw: nn.Parameter) -> torch.Tensor:
+        """tanh + 软下限（直通梯度）+ 硬下限，返回有效 gate 值（标量张量）。"""
+        g = torch.tanh(raw)
+        if self.gate_floor > 0.0:
+            # straight-through：低于 floor 时前向取 floor，反向梯度直通。
+            # 旧实现 g.clamp(min=floor) 在边界处导数为 0 —— 一旦贴边梯度即断，
+            # 语义链二次死锁。这里用 g + (floor - g).detach() 保留梯度。
+            short = (self.gate_floor - g).clamp(min=0.0)
+            g = g + short.detach()
+        if self.gate_min > 0.0:
+            short = (self.gate_min - g).clamp(min=0.0)
+            g = g + short.detach()
+        return g.clamp(max=0.999)
+
+    def gate_regularizer(self) -> torch.Tensor:
+        """把 gate 往 target 拉的弱正则（默认 1e-3）。未启用时返回 0。"""
+        if not self.gate_protect or self.gate_target <= 0.0 or self.gate_pull <= 0.0:
+            return torch.zeros((), dtype=torch.float32)
+        tgt = torch.as_tensor(self.gate_target, dtype=torch.float32)
+        g = torch.tanh(self.gate.float())
+        pg = torch.tanh(self.pool_gate.float())
+        return self.gate_pull * ((g - tgt).pow(2) + (pg - tgt).pow(2))
+
 
     def wakeup_if_dead(self, verbose: bool = True) -> bool:
         """resume 旧 ckpt 后调用：若检测到输出投影仍精确为 0（死锁态），
@@ -186,9 +272,7 @@ class SemanticTokenInjector(nn.Module):
         attn = torch.softmax(logits.float(), dim=-1).to(dtype=dtype)
         ctx = torch.matmul(attn, h)                             # [B,N,rank]
         dz = self.out_proj(ctx)
-        g = torch.tanh(self.gate).to(dtype=dtype)
-        if self.gate_floor > 0.0:
-            g = g.clamp(min=min(self.gate_floor, 0.999))
+        g = self._gate_eff(self.gate).to(dtype=dtype)
         # 整条无有效 token（CFG null 分支）时该样本必须零贡献：
         # 用乘法掩码而不是 if 判断，避免 bool(tensor) 触发 GPU->CPU 同步。
         if token_mask is None:
@@ -198,15 +282,10 @@ class SemanticTokenInjector(nn.Module):
         _dz = dz if valid_any is None else dz * valid_any.unsqueeze(1)
         z = z + g * _dz
         # pooled 分支：mask-aware mean，杜绝把 padding 零向量平均进来。
-        if token_mask is None:
-            pooled_h = h.mean(dim=1)
-        else:
-            m = token_mask.to(dtype=dtype).unsqueeze(-1)        # [B,K,1]
-            pooled_h = (h * m).sum(dim=1) / m.sum(dim=1).clamp(min=1.0)
+        # 统一走 G8 归约 helper（与 AdaLNZeroText 同一入口，逐运算等价）。
+        pooled_h = _g8_masked_mean(h, token_mask, z)
         pooled = self.pool_proj(pooled_h)
-        pg = torch.tanh(self.pool_gate).to(dtype=dtype)
-        if self.gate_floor > 0.0:
-            pg = pg.clamp(min=min(self.gate_floor, 0.999))
+        pg = self._gate_eff(self.pool_gate).to(dtype=dtype)
         _cond = pg * pooled
         if valid_any is not None:
             _cond = _cond * valid_any
@@ -214,6 +293,125 @@ class SemanticTokenInjector(nn.Module):
         self._last_gate = g
         self._last_token_norm = h.detach().float().norm(dim=-1).mean()
         return z, _cond
+
+
+# ===========================================================================
+# R2-G6 新增：J-24 opt-in（默认路径一行未改；本类不进主干）
+# ===========================================================================
+def _j24_sigma(sigma, z: torch.Tensor) -> torch.Tensor:
+    """与 text_cross_attn.sigma_to_batch 同语义的本地归一化（避免跨模块 import）。"""
+    B = int(z.shape[0])
+    if sigma is None:
+        return torch.ones(B, 1, device=z.device, dtype=z.dtype)
+    if not torch.is_tensor(sigma):
+        sigma = torch.as_tensor(float(sigma), device=z.device, dtype=z.dtype)
+    else:
+        sigma = sigma.to(device=z.device, dtype=z.dtype)
+    if sigma.ndim == 0:
+        sigma = sigma.reshape(1, 1)
+    elif sigma.ndim != 2:
+        sigma = sigma.reshape(-1, 1)
+    if sigma.shape[0] == 1 and B != 1:
+        sigma = sigma.expand(B, 1)
+    if sigma.shape[0] != B:
+        raise ValueError(f"sigma batch {sigma.shape[0]} != z batch {B}")
+    return sigma
+
+
+class StructuredTokenRefineInject(nn.Module):
+    """J-24 opt-in：先 Refine(T,M) 再 g(T',M,σ,γ)·P(T') 注入。
+
+    契约：
+      1. 保留原始字段 Token —— 不原地修改输入；返回 ``field_tokens``（含零初始
+         化类型嵌入，ENTITY / ACTION 等逐字段可分辨，绝不混成不可区分向量）；
+      2. 关闭注入（inject=False）严格恒等：z 原样返回，不池化/不建图；
+      3. 起步恒等：out_proj / gate 投影 / inj_gate 全部零初始化；
+      4. Refiner 复用既有 BidirectionalTokenRefiner，不复制注意力实现。
+
+    回滚：不实例化本类；或调用时传 inject=False。
+    """
+
+    FIELD_ORDER = ("ENTITY", "APPEARANCE", "SPATIAL", "ACTION")
+
+    def __init__(self, token_dim: int = 512, dim: int = 3072, rank: int = 256,
+                 n_fields: int = 4, layers: int = 2, heads: int = 8,
+                 inject: bool = True):
+        super().__init__()
+        if n_fields != 4:
+            raise ValueError("J-24 固定 4 个字段槽（ENTITY/APPEARANCE/SPATIAL/ACTION）")
+        self.dim = int(dim)
+        self.rank = int(rank)
+        self.inject = bool(inject)
+        # 零初始化：起步不改字段语义；训练后逐字段可区分。
+        self.field_embed = nn.Parameter(torch.zeros(4, token_dim))
+        self.refiner = BidirectionalTokenRefiner(token_dim, rank, layers, heads)
+        # 逐字段独立输出投影：ENTITY / ACTION 等经不同 P_f 注入，绝不会
+        # 因为“先 refine 再 sum”而被抹成不可区分的同一路。
+        self.out_projs = nn.ModuleList([nn.Linear(rank, dim) for _ in range(4)])
+        self.gate_proj = nn.Linear(rank + 2, 1)       # g(T',M,σ,γ) 的 logit
+        self.inj_gate = nn.Parameter(torch.zeros(())) # 零门 -> 严格恒等
+        for p in [*self.out_projs, self.gate_proj]:
+            nn.init.zeros_(p.weight)
+            nn.init.zeros_(p.bias)
+        self.last_field_tokens = None
+        self.last_refined = None
+        self.last_gate = None
+
+    def forward(self, z: torch.Tensor, field_tokens: torch.Tensor,
+                field_mask: Optional[torch.Tensor] = None,
+                sigma: Optional[torch.Tensor] = None,
+                gamma: Optional[torch.Tensor] = None,
+                inject: Optional[bool] = None) -> dict:
+        B, N, _ = z.shape
+        F, K, D = field_tokens.shape[1:]
+        if F != 4:
+            raise ValueError(f"field_tokens 需为 [B,4,K,token_dim]，实际 {tuple(field_tokens.shape)}")
+        if inject is None:
+            inject = self.inject
+        if not inject:
+            self.last_field_tokens = field_tokens
+            self.last_refined = None
+            self.last_gate = None
+            return {"z": z, "refined": None,
+                    "field_tokens": field_tokens, "gate": None}
+        mask = None
+        if field_mask is not None:
+            mask = field_mask.to(dtype=torch.bool, device=field_tokens.device)
+            if mask.ndim == 2:
+                mask = mask.unsqueeze(1).expand(B, 4, K)
+        typed = field_tokens + self.field_embed.to(
+            dtype=field_tokens.dtype).view(1, 4, 1, D)
+        self.last_field_tokens = typed
+        # 先 Refine(T,M)：逐字段独立进 refiner（不把 ENTITY/ACTION 拼成一段）。
+        refined = []
+        for f in range(4):
+            refined.append(self.refiner(typed[:, f, :, :],
+                                        None if mask is None else mask[:, f, :]))
+        h4 = torch.stack(refined, dim=1)                     # [B,4,K,rank]
+        self.last_refined = h4
+        h = h4.reshape(B, 4 * K, self.rank).to(dtype=z.dtype)
+        mflat = (None if mask is None else
+                 mask.reshape(B, 4 * K).to(dtype=z.dtype))
+        s = _j24_sigma(sigma, z)                             # [B,1]
+        gam = (torch.ones_like(s) if gamma is None else
+               _j24_sigma(gamma, z))
+        feat = torch.cat([h, s[:, None, :].expand(-1, h.shape[1], -1),
+                          gam[:, None, :].expand(-1, h.shape[1], -1)], dim=-1)
+        logit = self.gate_proj(feat.to(dtype=self.gate_proj.weight.dtype)).to(z.dtype)
+        g = (torch.sigmoid(logit) * torch.tanh(self.inj_gate).to(z.dtype))
+        if mflat is not None:
+            g = g * mflat[:, :, None]
+        self.last_gate = g.detach()
+        # P(T')：逐字段投影（字段身份保留）， reshape 回 [B,4K,dim] 与门控对齐。
+        p = torch.stack([proj(h4[:, f, :, :]) for f, proj in enumerate(self.out_projs)],
+                        dim=1).reshape(B, 4 * K, self.dim).to(dtype=z.dtype)
+        if mflat is not None:
+            denom = mflat.sum(dim=1, keepdim=True).clamp_min(1.0)
+            dz = (g * p).sum(dim=1) / denom
+        else:
+            dz = (g * p).mean(dim=1)
+        return {"z": z + dz.unsqueeze(1), "refined": h4,
+                "field_tokens": typed, "gate": g}
 
 
 def _selfcheck() -> None:

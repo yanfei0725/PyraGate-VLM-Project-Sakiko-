@@ -39,6 +39,7 @@
 """
 
 import math
+import os
 from typing import Dict, Optional
 
 import torch
@@ -48,6 +49,14 @@ import torch.nn.functional as F
 _S = 1.0 / math.sqrt(2.0)
 
 OUT_DIM = 9
+
+# G3/OP_028：严格等价执行层优化。置 0 一键回滚到逐点切片/roll 原始写法；默认 1。
+#   (a) 预计算正交 Haar 1D 基（按 (n,device,dtype) 缓存），2D 分解用两次批量
+#       matmul 替代多级 Python 切片运算；
+#   (b) Tree B 的相对平移预计算为 gather 索引，避免每级生成 roll 临时量。
+_G3_FUSED = os.environ.get("G3_FSDTCWPT_FUSED", "1") != "0"
+_HAAR_BASIS = {}
+_ROLL_IDX = {}
 
 
 # ----------------------------------------------------------------------
@@ -78,6 +87,61 @@ def _pad_to_levels(x: torch.Tensor, levels: int) -> torch.Tensor:
     if ph or pw:
         x = F.pad(x, (0, pw, 0, ph), mode="replicate")
     return x
+
+
+# ----------------------------------------------------------------------
+# G3：预计算常量 + 批量矩阵乘的 Haar 分解（与 _haar4 逐点等价）
+# ----------------------------------------------------------------------
+def _haar_basis(n: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+    """正交 Haar 1D 分析基 [n,n]；前 n/2 行为低通，后 n/2 行为高通。
+
+    行 i (i<n/2)：B[i,2i]=B[i,2i+1]=1/sqrt(2)；
+    行 n/2+i：B[n/2+i,2i]=1/sqrt(2), B[n/2+i,2i+1]=-1/sqrt(2)。
+    与 _haar4 的 even/odd 切片口径逐点一致。缓存避免每帧重建。
+    """
+    key = (int(n), str(device), str(dtype))
+    b = _HAAR_BASIS.get(key)
+    if b is None:
+        with torch.inference_mode(False), torch.no_grad():
+            m = int(n) // 2
+            bb = torch.zeros(int(n), int(n), device=device, dtype=torch.float64)
+            i = torch.arange(m, device=device, dtype=torch.long)
+            bb[i, 2 * i] = _S
+            bb[i, 2 * i + 1] = _S
+            bb[m + i, 2 * i] = _S
+            bb[m + i, 2 * i + 1] = -_S
+            b = bb.to(dtype)
+            if b.is_inference():
+                b = b.clone()
+        _HAAR_BASIS[key] = b
+    return b
+
+
+def _haar4_gemm(x: torch.Tensor):
+    """[..., H, W] -> (LL, LH, HL, HH)，两次批量 matmul，逐点等价 _haar4。"""
+    h, w = x.shape[-2], x.shape[-1]
+    bh = _haar_basis(h, x.device, x.dtype)
+    bw = _haar_basis(w, x.device, x.dtype)
+    y = torch.matmul(torch.matmul(bh, x), bw.transpose(-2, -1))
+    hh, hw = h // 2, w // 2
+    return (y[..., :hh, :hw], y[..., :hh, hw:],
+            y[..., hh:, :hw], y[..., hh:, hw:])
+
+
+def _roll_idx(n: int, shift: int, device: torch.device) -> torch.Tensor:
+    """torch.roll(v, shift) 的 gather 索引：out[i]=x[(i-shift)%n]。缓存。"""
+    key = (int(n), int(shift), str(device))
+    idx = _ROLL_IDX.get(key)
+    if idx is None:
+        i = torch.arange(int(n), device=device)
+        idx = (i - (int(shift) % int(n))) % int(n)
+        _ROLL_IDX[key] = idx
+    return idx
+
+
+def _roll2_gemm(v: torch.Tensor, sh: int, sw: int) -> torch.Tensor:
+    return v.index_select(-2, _roll_idx(v.shape[-2], sh, v.device)) \
+            .index_select(-1, _roll_idx(v.shape[-1], sw, v.device))
 
 
 class FSDTCWPT(nn.Module):
@@ -123,8 +187,12 @@ class FSDTCWPT(nn.Module):
 
         实数能量直算 a^2+b^2，不构造复数张量。
         """
-        aa = _haar4(a)
-        bb = _haar4(_roll2(b, self.shift, self.shift))
+        if _G3_FUSED:
+            aa = _haar4_gemm(a)
+            bb = _haar4_gemm(_roll2_gemm(b, self.shift, self.shift))
+        else:
+            aa = _haar4(a)
+            bb = _haar4(_roll2(b, self.shift, self.shift))
         e = [ca.pow(2) + cb.pow(2) for ca, cb in zip(aa, bb)]
         return aa[0], bb[0], e
 
@@ -150,7 +218,8 @@ class FSDTCWPT(nn.Module):
 
         # ---- 选择性双树树：L1 全展开，L2/L3 只沿 L 链 ----
         # 与 dtcwpt_pyramid_coeffs 一致：根节点 Tree B 共 roll 2 次
-        b_root = _roll2(field, self.shift, self.shift)
+        b_root = (_roll2_gemm(field, self.shift, self.shift) if _G3_FUSED
+                  else _roll2(field, self.shift, self.shift))
         a_ll, b_ll, e1 = self._dt_split(field, b_root)      # L1: L,H,V,D
         lvl_e = [e1]
         a_cur, b_cur = a_ll, b_ll

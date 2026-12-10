@@ -25,13 +25,22 @@ class TeaCache:
     def __init__(self, rel_l1_thresh: float = 0.15,
                  poly_coeffs: Optional[List[float]] = None,
                  start_percent: float = 0.0,
-                 end_percent: float = 1.0):
+                 end_percent: float = 1.0,
+                 stride: int = 0,
+                 enable_rel_l1: bool = True):
         self.thresh = float(rel_l1_thresh)
         # 默认恒等映射 y=x（保守）；论文按模型拟合，如 FLUX=[498.7,-283.8,55.9,-3.82,0.264]
         # Horner: coeffs=[a,b,c,...] 表示 a*x^n + b*x^(n-1) + ...；[1,0] 即 y=x。
         self.coeffs = list(poly_coeffs) if poly_coeffs else [1.0, 0.0]
         self.start_percent = float(start_percent)
         self.end_percent = float(end_percent)
+        # 2026-12-07 接线修复：把 sample_video.py 里长期内联的「均匀隔步跳」
+        # 收进本模块。stride>=2 时走标定后的 stride 策略（rel_l1 累积策略在
+        # ckpt7807 上实测正反馈，不采用）；stride=0 回退旧的逐相对 L1 策略。
+        self.stride = max(0, int(stride))
+        # stride=0 且 enable_rel_l1=False 表示完全关闭（逐值等价旧采样）；
+        # 只有显式需要 rel_l1 策略时才置 True。
+        self.enable_rel_l1 = bool(enable_rel_l1)
         self.reset()
 
     def reset(self):
@@ -61,6 +70,27 @@ class TeaCache:
                        is_last: bool = False) -> bool:
         """判定当前步是否需要完整计算。modulated_input: 任意形状张量（如 ADA 调制输入）。"""
         if is_first or is_last:
+            self.step += 1
+            self.compute_steps += 1
+            return True
+
+        # stride 策略：与历史 sample_video.py:1102-1107 的内联版逐位同口径。
+        # 首步/末步强制全算；窗口 [lo, hi) 内每 stride 步跳 1 步（复用上次速度场）。
+        # 放在 self.step 自增之前，保证 step 就是当前去噪步号。
+        if self.stride >= 2:
+            lo = int(self.start_percent * total_steps)
+            hi = int(self.end_percent * total_steps)
+            skip = (lo <= self.step < hi
+                    and (self.step - lo) % self.stride == self.stride - 1)
+            self.step += 1
+            if skip:
+                self.skip_steps += 1
+            else:
+                self.compute_steps += 1
+            return not skip
+
+        if not self.enable_rel_l1:
+            # stride=0 的回滚语义：完全关闭，不启用 rel_l1 累积策略。
             self.step += 1
             self.compute_steps += 1
             return True
@@ -106,8 +136,10 @@ class TeaCache:
     def summary(self) -> str:
         total = self.compute_steps + self.skip_steps
         rate = (self.skip_steps / total) if total else 0.0
-        return (f"[teacache] compute={self.compute_steps} skip={self.skip_steps} "
-                f"skip_rate={rate:.1%} acc={self.acc:.4f}")
+        policy = (f"stride={self.stride}" if self.stride >= 2
+                  else ("rel_l1" if self.enable_rel_l1 else "off"))
+        return (f"[teacache] policy={policy} compute={self.compute_steps} "
+                f"skip={self.skip_steps} skip_rate={rate:.1%} acc={self.acc:.4f}")
 
 
 def _selfcheck():
@@ -136,6 +168,20 @@ def _selfcheck():
             assert r.shape == (4, 8) and torch.isfinite(r).all()
     print("[teacache] low-change OK", tc_b.summary())
     assert tc_b.skip_steps > 0 and tc_b.compute_steps < 20
+    # 场景C：stride 策略必须复现 sample_video 的 20 步标定口径（跳 3,5,7,9,11）。
+    tc_c = TeaCache(stride=2, start_percent=0.10, end_percent=0.65)
+    skipped = []
+    for s in range(20):
+        if not tc_c.should_compute(torch.zeros(2, 2), 20,
+                                   is_first=(s == 0), is_last=(s == 19)):
+            skipped.append(s)
+    assert skipped == [3, 5, 7, 9, 11], skipped
+    print("[teacache] stride OK", tc_c.summary())
+    # stride=0 + enable_rel_l1=False 必须完全关闭（逐值等价旧采样）。
+    tc_off = TeaCache(stride=0, enable_rel_l1=False)
+    assert all(tc_off.should_compute(torch.zeros(2, 2), 20) for _ in range(20))
+    assert tc_off.skip_steps == 0
+    print("[teacache] off OK", tc_off.summary())
     print("[teacache] selfcheck OK")
 
 

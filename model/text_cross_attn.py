@@ -100,6 +100,195 @@ def sigma_gate(sigma: Optional[torch.Tensor], ref: Optional[torch.Tensor] = None
 
 
 # ---------------------------------------------------------------------------
+# G8 严格等价优化公共 helper
+# ---------------------------------------------------------------------------
+# 设计纪律（与 REFACTOR_SPEC 一致）：
+#   * 构造签名 / forward 签名 / 参数名 / state_dict key 一律不变；
+#   * 默认路径逐运算等价；所有改变数值结合序或后端的行为都走 opt-in 开关；
+#   * 缓存只放模块级 dict（非 Parameter / 非 persistent buffer），不进 state_dict；
+#   * 缓存键含 data_ptr + _version + shape + dtype + device，optimizer 原地更新
+#     后 _version 自增，缓存自然失效。
+import functools as _g8_functools
+
+try:  # 老版本 torch 回退
+    from torch.nn.attention import SDPBackend as _G8_SDPBackend
+    from torch.nn.attention import sdpa_kernel as _g8_sdpa_kernel
+except Exception:  # pragma: no cover
+    _G8_SDPBackend = None
+    _g8_sdpa_kernel = None
+
+# 默认 0：严格等价原路径；1：opt-in 探针（非逐位等价 / 后端切换）
+_G8_LR_FUSE = os.environ.get("G8_LR_FUSE", "0") == "1"
+_G8_KV_FUSE = os.environ.get("G8_KV_FUSE", "0") == "1"
+_G8_SDPA_MATH = os.environ.get("G8_SDPA_MATH", "0") == "1"
+
+_G8_W_CACHE: dict = {}
+_G8_W_CACHE_MAX = 32
+_G8_MASK_CACHE: dict = {}
+_G8_MASK_CACHE_MAX = 64
+
+
+def _g8_wkey(tensors):
+    return tuple((t.data_ptr(), int(t._version), tuple(t.shape),
+                  str(t.dtype), str(t.device)) for t in tensors)
+
+
+def _g8_cache_put(cache, key, value, cap):
+    if len(cache) >= cap:
+        cache.clear()
+    cache[key] = value
+
+
+def _g8_can_fuse(x, weights):
+    """同输入 GEMM 合并的前提：无 autocast、全部 2D、dtype/device 一致、内维相同。"""
+    if torch.is_autocast_enabled() or torch.is_autocast_cpu_enabled():
+        return False
+    in_dim = int(weights[0].shape[1])
+    return all(w.ndim == 2 and int(w.shape[1]) == in_dim
+               and w.dtype == x.dtype and w.device == x.device
+               for w in weights)
+
+
+def _g8_cat_linear(x, weights, biases, key):
+    """同输入多 Linear -> 单次 GEMM：权重/偏置沿 out 维拼接，梯度散射回原参数。
+
+    参数名、初始化、state_dict key 完全不变；``weights`` 仍是原 nn.Linear 的
+    Parameter，合成权重只作为临时缓存。数学等价于多次 F.linear 之和。
+    """
+    cached = _G8_W_CACHE.get(key)
+    if cached is None:
+        with torch.no_grad():
+            outs = [int(w.shape[0]) for w in weights]
+            W = torch.cat([w.detach() for w in weights], dim=0)
+            b = None
+            if biases is not None and any(v is not None for v in biases):
+                b = torch.cat([
+                    (v.detach() if v is not None
+                     else torch.zeros(o, device=W.device, dtype=W.dtype))
+                    for v, o in zip(biases, outs)], dim=0)
+        starts, s = [], 0
+        for o in outs:
+            starts.append((s, s + o))
+            s += o
+        starts = tuple(starts)
+        has_b = b is not None
+
+        class _G8CatLinear(torch.autograd.Function):
+            @staticmethod
+            def forward(ctx, xx, *params):
+                ctx.save_for_backward(xx)
+                return F.linear(xx, W, b)
+
+            @staticmethod
+            def backward(ctx, go):
+                (xx,) = ctx.saved_tensors
+                gx = go.matmul(W)
+                go2 = go.reshape(-1, go.shape[-1])
+                xi = xx.reshape(-1, xx.shape[-1])
+                gw = go2.transpose(0, 1).matmul(xi)
+                grads = [gx] + [gw[so:si].contiguous() for so, si in starts]
+                if has_b:
+                    gb = go2.sum(0)
+                    grads += [gb[so:si].contiguous() for so, si in starts]
+                return tuple(grads)
+
+        cached = (_G8CatLinear, has_b)
+        _g8_cache_put(_G8_W_CACHE, key, cached, _G8_W_CACHE_MAX)
+    Fn, has_b = cached
+    if has_b:
+        return Fn.apply(x, *weights, *biases)
+    return Fn.apply(x, *weights)
+
+
+def _g8_lowrank_linear(x, up_w, up_b, down_w, key):
+    """低秩权重预合成：W = up @ down，单次 GEMM；梯度散射回 up/down/bias。
+
+    数学等价于 ``up(down(x))``，但浮点结合序不同（非逐位等价），因此默认关闭，
+    仅当 ``G8_LR_FUSE=1`` 调用；低秩时 dense GEMM 反而更贵，opt-in 仅作探针。
+    """
+    cached = _G8_W_CACHE.get(key)
+    if cached is None:
+        with torch.no_grad():
+            W = (up_w.detach() @ down_w.detach()).detach()
+
+        class _G8LowRankLinear(torch.autograd.Function):
+            @staticmethod
+            def forward(ctx, xx, *params):
+                ctx.save_for_backward(xx)
+                return F.linear(xx, W, up_b)
+
+            @staticmethod
+            def backward(ctx, go):
+                (xx,) = ctx.saved_tensors
+                gx = go.matmul(W)
+                go2 = go.reshape(-1, go.shape[-1])
+                xi = xx.reshape(-1, xx.shape[-1])
+                gw = go2.transpose(0, 1).matmul(xi)
+                gu = gw.matmul(down_w.t())
+                gd = up_w.t().matmul(gw)
+                gb = (go2.sum(0) if up_b is not None
+                      else torch.zeros(0, device=go.device, dtype=go.dtype))
+                return gx, gu, gd, gb
+
+        cached = _G8LowRankLinear
+        _g8_cache_put(_G8_W_CACHE, key, cached, _G8_W_CACHE_MAX)
+    Fn = cached
+    dummy = up_b if up_b is not None else x.new_zeros(0)
+    return Fn.apply(x, up_w, down_w, dummy)
+
+
+def _g8_rms_norm(x, mod):
+    """F.rms_norm 与 nn.RMSNorm 逐位一致（fp32/bf16 实测 maxabs=0）。
+
+    autocast 或权重 dtype 与激活不一致时回退原模块，避免改变 cast 时点。
+    """
+    if torch.is_autocast_enabled() or torch.is_autocast_cpu_enabled():
+        return mod(x)
+    w = getattr(mod, "weight", None)
+    if w is None or w.dtype != x.dtype:
+        return mod(x)
+    # nn.RMSNorm.eps 在 torch 2.15 默认为 None（F.rms_norm 内部用 1e-5），原样透传。
+    return F.rms_norm(x, (int(w.numel()),), w, eps=mod.eps)
+
+
+def _g8_masked_mean(t, mask, ref):
+    """mask-aware 均值归约（与 AdaLNZeroText / SemanticTokenInjector 原式逐运算一致）。"""
+    if mask is None:
+        return t.mean(dim=1)
+    m = mask.to(device=ref.device, dtype=t.dtype)
+    if m.ndim == 1:
+        m = m.unsqueeze(0)
+    w = m.unsqueeze(-1)
+    return (t * w).sum(dim=1) / w.sum(dim=1).clamp_min(1.0)
+
+
+def _g8_bool_mask(mask, ref):
+    """text_mask -> SDPA [B,1,1,L] bool，按 (ptr,version,shape,...) 复用。"""
+    key = (mask.data_ptr(), int(mask._version), tuple(mask.shape),
+           str(mask.dtype), str(mask.device), str(ref.device))
+    out = _G8_MASK_CACHE.get(key)
+    if out is None:
+        m = mask.to(device=ref.device, dtype=torch.bool)
+        if m.ndim == 1:
+            m = m.unsqueeze(0)
+        out = m[:, None, None, :]
+        _g8_cache_put(_G8_MASK_CACHE, key, out, _G8_MASK_CACHE_MAX)
+    return out
+
+
+def _g8_sdpa(q, k, v, attn_mask=None, is_causal=False):
+    """SDPA 唯一入口。默认透传原 auto；G8_SDPA_MATH=1 时 opt-in 固定 math 后端。"""
+    if (_G8_SDPA_MATH and _g8_sdpa_kernel is not None
+            and _G8_SDPBackend is not None):
+        with _g8_sdpa_kernel([_G8_SDPBackend.MATH]):
+            return F.scaled_dot_product_attention(
+                q, k, v, attn_mask=attn_mask, dropout_p=0.0,
+                is_causal=is_causal)
+    return F.scaled_dot_product_attention(
+        q, k, v, attn_mask=attn_mask, dropout_p=0.0, is_causal=is_causal)
+
+
+# ---------------------------------------------------------------------------
 # Low-rank linear (structured BandLR analogue for token-space projections)
 # ---------------------------------------------------------------------------
 class LowRankLinear(nn.Module):
@@ -132,6 +321,11 @@ class LowRankLinear(nn.Module):
             nn.init.zeros_(self.up.bias)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if _G8_LR_FUSE and x.ndim >= 2 and _g8_can_fuse(x, [self.down.weight]):
+            # opt-in：低秩权重预合成为单次 dense GEMM（数学等价，非逐位等价）。
+            key = _g8_wkey([self.up.weight, self.down.weight])
+            return _g8_lowrank_linear(
+                x, self.up.weight, self.up.bias, self.down.weight, key)
         return self.up(self.down(x))
 
     @torch.no_grad()
@@ -358,7 +552,7 @@ class TextCrossAttention(nn.Module):
         if C != self.dim:
             raise ValueError(f"x C={C} != dim={self.dim}")
 
-        q = self.norm_q(self.q(x))
+        q = _g8_rms_norm(self.q(x), self.norm_q)
         q = q.view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
 
         # 噪声感知文本缩放：高 σ 时把文本 token 幅度放大，补偿
@@ -377,22 +571,30 @@ class TextCrossAttention(nn.Module):
             if text_tokens.shape[-1] != self.text_dim:
                 raise ValueError(
                     f"text token dim {text_tokens.shape[-1]} != {self.text_dim}")
-            k_flat = self.k(text_tokens)
-            v_flat = self.v(text_tokens)
+            if (_G8_KV_FUSE
+                    and _g8_can_fuse(text_tokens, [self.k.weight, self.v.weight])):
+                # opt-in：K/V 同输入投影合并为单次 GEMM（数学等价）。
+                key = _g8_wkey([self.k.weight, self.v.weight,
+                                self.k.bias, self.v.bias])
+                kv = _g8_cat_linear(
+                    text_tokens, [self.k.weight, self.v.weight],
+                    [self.k.bias, self.v.bias], key)
+                k_flat, v_flat = kv.chunk(2, dim=-1)
+                k_flat = k_flat.contiguous()
+                v_flat = v_flat.contiguous()
+            else:
+                k_flat = self.k(text_tokens)
+                v_flat = self.v(text_tokens)
         # Official norm_k is over the full inner dim [B,L,C] before head split.
-        k_flat = self.norm_k(k_flat)
+        k_flat = _g8_rms_norm(k_flat, self.norm_k)
         k = k_flat.view(B, -1, self.num_heads, self.head_dim).transpose(1, 2)
         v = v_flat.view(B, -1, self.num_heads, self.head_dim).transpose(1, 2)
 
         attn_mask = None
         if text_mask is not None:
-            m = text_mask.to(device=x.device, dtype=torch.bool)
-            if m.ndim == 1:
-                m = m.unsqueeze(0)
-            attn_mask = m[:, None, None, :]
+            attn_mask = _g8_bool_mask(text_mask, x)
 
-        y = F.scaled_dot_product_attention(
-            q, k, v, attn_mask=attn_mask, dropout_p=0.0, is_causal=False)
+        y = _g8_sdpa(q, k, v, attn_mask=attn_mask)
         y = y.transpose(1, 2).reshape(B, N, C)
 
         # 自适应门控：低 σ 关、高 σ 开。唯一 σ 斜坡入口 sigma_gate；输出限幅 [0,0.2]。
@@ -442,7 +644,9 @@ class StructuredFieldSlots(nn.Module):
         n = int(field_tokens.shape[1])
         if n != self.n_fields:
             raise ValueError(f"field 槽数 {n} != 配置 {self.n_fields}")
-        out = field_tokens + self.type_emb.to(field_tokens.dtype).unsqueeze(0)
+        # 类型嵌入只 cast 一次；与"逐字段相加"逐位一致，省一次临时广播副本。
+        emb = self.type_emb.to(dtype=field_tokens.dtype).unsqueeze(0)
+        out = field_tokens + emb
         if field_mask is None:
             field_mask = torch.ones(field_tokens.shape[:2],
                                     device=field_tokens.device, dtype=torch.bool)
@@ -503,14 +707,8 @@ class AdaLNZeroText(nn.Module):
             return x
         B = x.shape[0]
         tt = text_tokens.to(device=x.device, dtype=x.dtype)
-        if text_mask is None:
-            pooled = tt.mean(dim=1)
-        else:
-            m = text_mask.to(device=x.device, dtype=x.dtype)
-            if m.ndim == 1:
-                m = m.unsqueeze(0)
-            w = m.unsqueeze(-1)
-            pooled = (tt * w).sum(dim=1) / w.sum(dim=1).clamp_min(1.0)
+        # 共享 mask-aware 归约 helper（与 SemanticTokenInjector 同一入口）。
+        pooled = _g8_masked_mean(tt, text_mask, x)
         scale, shift = self._project(pooled).chunk(2, dim=-1)
         scale = scale.unsqueeze(1)
         shift = shift.unsqueeze(1)
@@ -570,8 +768,9 @@ class SigmaSlidingAdapter(nn.Module):
         g = self.gate(sigma, x.dtype, x.device, batch=B)
         if g.shape[0] == 1 and B != 1:
             g = g.expand(B, 1)
-        y = self.up(F.silu(self.down(self.norm(x).to(self.down.weight.dtype)))
-                    .to(x.dtype))
+        # RMSNorm 走共享融合入口（逐位一致）；down/up 两次投影的 cast 时点不变。
+        nx = _g8_rms_norm(x, self.norm).to(self.down.weight.dtype)
+        y = self.up(F.silu(self.down(nx)).to(x.dtype))
         return x + self.residual_gate.to(x.dtype) * g.unsqueeze(1) * y
 
 
@@ -596,9 +795,20 @@ class _LowRankTokenCross(nn.Module):
         nn.init.zeros_(self.out.bias)
 
     def forward(self, query: torch.Tensor, context: torch.Tensor) -> torch.Tensor:
-        q = self.norm_q(self.q_in(query)).to(self.mha.in_proj_weight.dtype)
-        k = self.norm_k(self.k_in(context)).to(self.mha.in_proj_weight.dtype)
-        v = self.v_in(context).to(self.mha.in_proj_weight.dtype)
+        mha_dtype = self.mha.in_proj_weight.dtype
+        q = _g8_rms_norm(self.q_in(query), self.norm_q).to(mha_dtype)
+        if (_G8_KV_FUSE
+                and _g8_can_fuse(context, [self.k_in.weight, self.v_in.weight])):
+            # opt-in：K/V 同 context 投影合并为单次 GEMM（数学等价）。
+            key = _g8_wkey([self.k_in.weight, self.v_in.weight])
+            kv = _g8_cat_linear(
+                context, [self.k_in.weight, self.v_in.weight], None, key)
+            k_raw, v_raw = kv.chunk(2, dim=-1)
+            k = _g8_rms_norm(k_raw.contiguous(), self.norm_k).to(mha_dtype)
+            v = v_raw.contiguous().to(mha_dtype)
+        else:
+            k = _g8_rms_norm(self.k_in(context), self.norm_k).to(mha_dtype)
+            v = self.v_in(context).to(mha_dtype)
         y, _ = self.mha(q, k, v, need_weights=False)
         return self.out(y.to(query.dtype))
 
@@ -677,7 +887,8 @@ class BottleneckGlobalMLP(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         pooled = x.mean(dim=1)
-        scale = self.up(F.silu(self.down(self.norm(pooled)))
+        # RMSNorm 融合入口（逐位一致）；批量投影 down/up 保持原 cast 时点。
+        scale = self.up(F.silu(self.down(_g8_rms_norm(pooled, self.norm)))
                         .to(dtype=self.up.weight.dtype))
         return x * (1.0 + scale.unsqueeze(1).to(dtype=x.dtype))
 
@@ -771,6 +982,266 @@ def init_text_cross_from_wan(model: nn.Module, ckpt_dir: str,
     return reports
 
 
+# ===========================================================================
+# R2-G6 新增：opt-in 联合算子（J-22 / OP_135 / OP_138 / OP_140）
+# 本段全部为新增独立类/函数；上文默认路径一行未改。这些类默认不被任何生产
+# 调用点引用，因此不进图、不进 state_dict、不影响老 ckpt 的 strict 加载。
+# ===========================================================================
+
+class VersionedKVCache:
+    """OP_135 版本化 KV 缓存（opt-in；普通 dict，非 Parameter/buffer）。
+
+    命中需同时满足：
+      1) token 未变：data_ptr + _version + shape + dtype + device；
+      2) 权重未变：K/V 的 weight/bias 逐一做同样签名；
+      3) 版本匹配：调用方 model_version 与缓存键一致；
+      4) CFG 隔离：cond / uncond 两本独立账本，绝不互查。
+    optimizer 原地更新参数或 token 后 _version 自增 -> 自动失效。
+    """
+
+    _TAGS = ("cond", "uncond")
+
+    def __init__(self, max_entries: int = 8):
+        self.max_entries = int(max_entries)
+        self._books = {t: {} for t in self._TAGS}
+        self.stats = {"hit": 0, "miss": 0, "reject": 0, "compute": 0}
+
+    @staticmethod
+    def _sig(t):
+        return (t.data_ptr(), int(t._version), tuple(t.shape),
+                str(t.dtype), str(t.device))
+
+    def _key(self, tokens, weights, model_version):
+        return (self._sig(tokens),
+                tuple(self._sig(w) for w in weights if w is not None),
+                int(model_version))
+
+    def get_or_compute(self, proj_k, proj_v, tokens, cfg_tag="cond",
+                       model_version=1):
+        if cfg_tag not in self._TAGS:
+            raise ValueError(f"cfg_tag must be one of {self._TAGS}, got {cfg_tag!r}")
+        book = self._books[cfg_tag]
+        key = self._key(
+            tokens,
+            (proj_k.weight, getattr(proj_k, "bias", None),
+             proj_v.weight, getattr(proj_v, "bias", None)),
+            model_version)
+        hit = book.get(key)
+        if hit is not None:
+            ck, cv, frozen = hit
+            if frozen == key:
+                self.stats["hit"] += 1
+                # 缓存体只存 detach 值，绝不跨 step 复用 autograd 图。
+                # 训练态（grad 开启且 token/权重需梯度）时用直通估计重算一次：
+                # 前向仍取缓存值，反向梯度走本次新投影，避免二次 backward 报错、
+                # 也避免“命中后 K/V 参数永久无梯度”。推理态真正省去投影。
+                need_grad = (torch.is_grad_enabled()
+                             and (tokens.requires_grad
+                                  or proj_k.weight.requires_grad
+                                  or proj_v.weight.requires_grad))
+                if need_grad:
+                    k = proj_k(tokens)
+                    v = proj_v(tokens)
+                    return (ck + (k - k.detach()),
+                            cv + (v - v.detach()), True)
+                return ck, cv, True
+            self.stats["reject"] += 1
+            book.pop(key, None)
+        k = proj_k(tokens)
+        v = proj_v(tokens)
+        if len(book) >= self.max_entries:
+            book.clear()
+        book[key] = (k.detach(), v.detach(), key)
+        self.stats["miss"] += 1
+        self.stats["compute"] += 1
+        return k, v, False
+
+    def clear(self):
+        for b in self._books.values():
+            b.clear()
+        self.stats.update(hit=0, miss=0, reject=0, compute=0)
+
+    def snapshot(self):
+        return {t: len(b) for t, b in self._books.items()}
+
+
+class TextCrossAttentionCached(TextCrossAttention):
+    """OP_135 opt-in：默认 TextCrossAttention 外包一层版本化 KV 缓存。
+
+    缓存只作用于 per-token 的 K/V 投影；注意力本体、σ 门控、零初始化语义、
+    state_dict key 全部与默认类一致（继承）。未显式实例化本类时完全不生效。
+
+    回滚：直接改回 ``TextCrossAttention``；或 ``kv_cache=None`` 不共享缓存。
+    """
+
+    def __init__(self, *args, cfg_tag="cond", model_version=1,
+                 kv_cache=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if str(cfg_tag) not in VersionedKVCache._TAGS:
+            raise ValueError(f"cfg_tag must be one of {VersionedKVCache._TAGS}")
+        self.cfg_tag = str(cfg_tag)
+        self.model_version = int(model_version)
+        # 普通属性：不进 state_dict，不影响 strict 加载 / ckpt key。
+        self.kv_cache = kv_cache if kv_cache is not None else VersionedKVCache()
+        self.last_cache_hit = None
+
+    def forward(self, x, text_tokens, text_mask=None, sigma=None,
+                text_kv=None, text_valid=None, cfg_tag=None):
+        if text_kv is not None or text_tokens is None:
+            self.last_cache_hit = None
+            return super().forward(x, text_tokens, text_mask, sigma,
+                                   text_kv, text_valid)
+        tt = text_tokens
+        # 与默认 forward 同一条噪声感知缩放公式（默认类一行未改）。
+        if self.text_scale_alpha > 0 and sigma is not None:
+            _sig = sigma_to_batch(sigma, x).reshape(x.shape[0], 1, 1).to(dtype=x.dtype)
+            tt = tt * (1.0 + self.text_scale_alpha * _sig)
+        k_flat, v_flat, hit = self.kv_cache.get_or_compute(
+            self.k, self.v, tt, cfg_tag or self.cfg_tag, self.model_version)
+        self.last_cache_hit = hit
+        return super().forward(x, None, text_mask, sigma,
+                               (k_flat, v_flat), text_valid)
+
+
+def sigma_gradient_coverage(sigma, lo: float = 0.78, hi: float = 0.98,
+                            batch: Optional[int] = None,
+                            device: Optional[torch.device] = None,
+                            dtype: Optional[torch.dtype] = None):
+    """OP_138 审计辅助（不改变 SigmaSlidingAdapter 默认行为）。
+
+    返回 (active, coverage)：active[B] 为 g(σ)>0 的样本（即 σ>σ_lo 的分支），
+    coverage 为其比例张量。注意有效梯度还受 residual_gate 控制：默认
+    residual_gate=0 时即便 active 为真，分支梯度在 gate 打开前仍为零。
+    """
+    if batch is None and torch.is_tensor(sigma):
+        batch = int(sigma.numel()) if sigma.ndim <= 1 else int(sigma.shape[0])
+    g = sigma_gate(sigma, ref=None, lo=lo, hi=hi, batch=batch,
+                   dtype=dtype or torch.float32, device=device)
+    active = (g.reshape(-1) > 0)
+    return active, active.to(torch.float32).mean()
+
+
+class StructuredSemanticCrossCondition(nn.Module):
+    """J-22 opt-in：结构化语义交叉条件。
+
+    C_sem = Compile(E, A, S, X, M)：四个字段槽（ENTITY/APPEARANCE/SPATIAL/
+    ACTION）与 X 的全局摘要**只池化一次、只投影一次**，得到共享条件 C_sem；
+    字段类型嵌入零初始化且逐字段独立， ENTITY 与 ACTION 不会混成同一个向量。
+    G_S, G_R = Route(C_sem, σ, γ)：同一份条件 + σ + 可信度 γ 产出两条链门控。
+    Y = X + G_S·Φ_S(C_sem) + G_R·Φ_R(C_sem)。
+
+    ``inject=False`` -> 严格恒等（不建图、不池化、不投影）。
+    回滚：不实例化本类即可（默认路径完全不引用）。
+    """
+
+    FIELD_ORDER = ("ENTITY", "APPEARANCE", "SPATIAL", "ACTION")
+
+    def __init__(self, dim: int = 3072, field_dim: Optional[int] = None,
+                 c_dim: int = 128, hidden: int = 64, inject: bool = True):
+        super().__init__()
+        self.dim = int(dim)
+        self.field_dim = int(field_dim or dim)
+        self.c_dim = int(c_dim)
+        self.inject = bool(inject)
+        # 零初始化 -> 起步时字段只靠内容区分，类型嵌入不扰动；训练后可分辨。
+        self.field_type = nn.Parameter(torch.zeros(4, self.field_dim))
+        self.compile_proj = nn.Sequential(
+            nn.Linear(self.field_dim * 4 + self.dim, self.c_dim), nn.SiLU())
+        self.route = nn.Sequential(
+            nn.Linear(self.c_dim + 2, hidden), nn.SiLU(),
+            nn.Linear(hidden, 2))
+        nn.init.zeros_(self.route[-1].weight)
+        nn.init.zeros_(self.route[-1].bias)
+        self.phi_s = nn.Linear(self.c_dim, dim)
+        self.phi_r = nn.Linear(self.c_dim, dim)
+        for p in (self.phi_s, self.phi_r):
+            nn.init.zeros_(p.weight)
+            nn.init.zeros_(p.bias)
+        # 审计读数：默认不参与 forward 图外语义，仅供 opt-in 测试。
+        self.compile_calls = 0
+        self.last_c_sem = None
+        self.last_route = None
+
+    def forward(self, field_tokens: torch.Tensor, x: torch.Tensor,
+                field_mask: Optional[torch.Tensor] = None,
+                sigma: Optional[torch.Tensor] = None,
+                gamma: Optional[torch.Tensor] = None,
+                inject: Optional[bool] = None) -> torch.Tensor:
+        if inject is None:
+            inject = self.inject
+        if not inject:
+            return x
+        B, N, C = x.shape
+        F, K, D = field_tokens.shape[1:]
+        if F != 4 or D != self.field_dim:
+            raise ValueError(f"field_tokens shape {tuple(field_tokens.shape)} "
+                             f"!= [B,4,K,{self.field_dim}]")
+        self.compile_calls += 1
+        typed = field_tokens + self.field_type.to(
+            dtype=field_tokens.dtype).view(1, 4, 1, self.field_dim)
+        pooled = []
+        for f in range(4):
+            m = None if field_mask is None else field_mask[:, f, :]
+            pooled.append(_g8_masked_mean(typed[:, f, :, :], m, x))
+        compile_in = torch.cat(pooled + [x.mean(dim=1)], dim=-1)
+        c = self.compile_proj(compile_in).to(dtype=x.dtype)   # 共享条件：一次投影
+        s = sigma_to_batch(sigma, x)                          # [B,1] fp32
+        gam = torch.ones_like(s) if gamma is None else sigma_to_batch(gamma, x)
+        route_in = torch.cat([c, s.to(dtype=c.dtype), gam.to(dtype=c.dtype)], dim=-1)
+        gs, gr = self.route(route_in).chunk(2, dim=-1)
+        gs = torch.tanh(gs).to(dtype=x.dtype).reshape(B, 1, 1)
+        gr = torch.tanh(gr).to(dtype=x.dtype).reshape(B, 1, 1)
+        self.last_c_sem = c.detach()
+        self.last_route = (gs.detach(), gr.detach())
+        return x + gs * self.phi_s(c).unsqueeze(1) + gr * self.phi_r(c).unsqueeze(1)
+
+
+class HierarchicalTierContextTokens(nn.Module):
+    """OP_140 opt-in：四级层级语义 Scene -> Actor -> Part -> Pixel。
+
+    细粒度层通过零初始化投影 + 零门控继承上一级约束；默认残差门控=0 -> 严格
+    恒等（z 不变）。与既有 TierContextTokens 完全独立，不修改其默认行为。
+
+    回滚：不实例化本类即可；或构造 inherit=False（退化为扁平四级 token）。
+    """
+
+    LEVELS = ("scene", "actor", "part", "pixel")
+
+    def __init__(self, dim: int = 3072, rank: int = 128, heads: int = 8,
+                 inherit: bool = True):
+        super().__init__()
+        self.dim = int(dim)
+        self.inherit = bool(inherit)
+        self.tokens = nn.Parameter(torch.zeros(4, dim))
+        nn.init.normal_(self.tokens, std=0.02)
+        self.read = _LowRankTokenCross(dim, rank, heads)
+        self.write = _LowRankTokenCross(dim, rank, heads)
+        self.inherit_proj = nn.ModuleList([nn.Linear(dim, dim, bias=False)
+                                           for _ in range(3)])
+        for p in self.inherit_proj:
+            nn.init.zeros_(p.weight)
+        self.inherit_gate = nn.Parameter(torch.zeros(()))
+        self.residual_gate = nn.Parameter(torch.zeros(()))
+
+    def forward(self, z: torch.Tensor, inherit: Optional[bool] = None):
+        B = z.shape[0]
+        base = self.tokens.unsqueeze(0).expand(B, -1, -1).to(z.dtype)
+        use_inherit = self.inherit if inherit is None else bool(inherit)
+        if use_inherit:
+            levels = [base[:, 0:1]]
+            for i in range(1, 4):
+                upper = levels[i - 1] + self.inherit_gate.to(z.dtype) * \
+                    self.inherit_proj[i - 1](levels[i - 1])
+                levels.append(base[:, i:i + 1] + (upper - levels[i - 1]))
+            tok = torch.cat(levels, dim=1)
+        else:
+            tok = base
+        g = self.residual_gate.to(z.dtype)
+        tok = tok + g * self.read(tok, z)
+        z2 = z + g * self.write(z, tok)
+        return z2, tok
+
+
 __all__ = [
     "LowRankLinear",
     "sigma_to_batch",
@@ -784,4 +1255,10 @@ __all__ = [
     "CoarseX0Head",
     "WanTensorGetter",
     "init_text_cross_from_wan",
+    # R2-G6 opt-in
+    "VersionedKVCache",
+    "TextCrossAttentionCached",
+    "sigma_gradient_coverage",
+    "StructuredSemanticCrossCondition",
+    "HierarchicalTierContextTokens",
 ]

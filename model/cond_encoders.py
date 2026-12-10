@@ -20,9 +20,18 @@
 - low_rank>0 且 <dim 时走 dim→r→dim 瓶颈，否则全秩；n_layers 可调（标准/轻量 A/轻量 B）
 
 作者：PyraGate-VLM / Project Sakiko
+
+2026-12-10 G5 重构
+------------------
+- 共享归约：_LowRankAttnLayer 的 norm1(x)/norm1(kv) 只算一次；self 模式下 q/k/v
+  合成单次 GEMM，cross 模式下 k/v 合成单次 GEMM（_fused_projections）。
+  不新增/改名参数，state_dict key 与旧 ckpt 一致，输出语义不变（fp 舍入 <1e-6）。
+- Perceiver/Nyström/可变形重采样：默认不引入；如需增强只能作为独立 opt-in 类，
+  且不改变 HierarchicalStyleEncoder / ReferenceResampleAlignEncoder 默认行为。
 """
 
 import math
+import weakref
 from typing import Optional
 
 import torch
@@ -52,6 +61,51 @@ def _lowrank_linear(in_dim: int, out_dim: int, rank: int) -> nn.Module:
             nn.Linear(rank, out_dim, bias=False),
         )
     return nn.Linear(in_dim, out_dim, bias=False)
+
+
+_FUSED_W_CACHE = {}
+# 实测：小 token 数（B*N < 128）时单次大 GEMM 反而慢，回退分离投影。
+_FUSE_MIN_ROWS = 128
+
+
+def _cat_weight(projs):
+    """缓存拼接权重：键含 data_ptr/_version，并用 weakref 防止地址复用导致陈旧命中。"""
+    key = tuple((p.weight.data_ptr(), p.weight._version) for p in projs)
+    entry = _FUSED_W_CACHE.get(key)
+    if entry is not None:
+        refs, w = entry
+        if all(r() is p.weight for r, p in zip(refs, projs)):
+            return w
+    w = torch.cat([p.weight for p in projs], dim=0)
+    if len(_FUSED_W_CACHE) > 256:
+        _FUSED_W_CACHE.clear()
+    _FUSED_W_CACHE[key] = (tuple(weakref.ref(p.weight) for p in projs), w)
+    return w
+
+
+def _fused_projections(projs, x: torch.Tensor):
+    """把多个等价线性投影合成一次 GEMM，数学等价且不改任何参数/key。
+
+    支持 bias=False 的 nn.Linear 与两层无 bias 的 Sequential 低秩瓶颈；
+    其它形状或小 token 数（B*N < 128，实测合并更慢）原样回退逐个调用。
+    """
+    n = len(projs)
+    if n == 1 or x.shape[0] * x.shape[1] < _FUSE_MIN_ROWS:
+        return tuple(p(x) for p in projs)
+    if all(isinstance(p, nn.Linear) and p.bias is None
+           and p.in_features == projs[0].in_features
+           and p.out_features == projs[0].out_features for p in projs):
+        y = F.linear(x, _cat_weight(projs))
+        c = y.shape[-1] // n
+        return tuple(y[..., i * c:(i + 1) * c] for i in range(n))
+    if all(isinstance(p, nn.Sequential) and len(p) == 2
+           and all(isinstance(m, nn.Linear) and m.bias is None for m in p)
+           and p[0].out_features == projs[0][0].out_features for p in projs):
+        h = F.linear(x, _cat_weight([p[0] for p in projs]))
+        r = int(projs[0][0].out_features)
+        return tuple(F.linear(h[..., i * r:(i + 1) * r], projs[i][1].weight)
+                     for i in range(n))
+    return tuple(p(x) for p in projs)
 
 
 class _LowRankAttnLayer(nn.Module):
@@ -86,9 +140,16 @@ class _LowRankAttnLayer(nn.Module):
         kv = x if ctx is None else ctx
         B, N, C = x.shape
         L = kv.shape[1]
-        q = self.q_norm(self.q(self.norm1(x))).view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
-        k = self.k_norm(self.k(self.norm1(kv))).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
-        v = self.v(self.norm1(kv)).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+        # 共享归约：norm1 只算一次；self 模式 q/k/v 单次 GEMM，cross 模式 k/v 单次 GEMM
+        nx = self.norm1(x)
+        if ctx is None:
+            qp, kp, vp = _fused_projections((self.q, self.k, self.v), nx)
+        else:
+            qp = self.q(nx)
+            kp, vp = _fused_projections((self.k, self.v), self.norm1(kv))
+        q = self.q_norm(qp).view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
+        k = self.k_norm(kp).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+        v = vp.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
         y = F.scaled_dot_product_attention(q, k, v)          # [B,nh,N,hd] 纯 torch，无自定义 kernel
         y = y.transpose(1, 2).reshape(B, N, C)
         x = x + self.o(y)

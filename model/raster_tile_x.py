@@ -23,6 +23,7 @@ update_clock / compute_policy / cache_version。
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -224,15 +225,31 @@ class RasterTileX(nn.Module):
         self.global_gate = nn.Parameter(torch.tensor(float(global_gate)))
         self.cache = TileCache()
         self.last_worklist: List[TileWorkItem] = []
+        # G9：tile 计划只由 binner 配置与 grid 决定，缓存避免每步重建工作项；
+        # 同时复用无状态的 TileScheduler。G9_RASTER_PLAN_CACHE=0 回滚。
+        self._plan_cache: Dict[tuple, List[TileWorkItem]] = {}
+        self._sched = TileScheduler()
+        self._plan_cache_on = (
+            str(os.environ.get("G9_RASTER_PLAN_CACHE", "1")).strip().lower()
+            not in ("0", "false", "no", "off"))
 
     def forward(self, x: torch.Tensor, grid: Tuple[int, int, int],
                 step: int = 0, use_cache: bool = False) -> torch.Tensor:
         B, N, C = x.shape
         T, H, W = grid
         assert N == T * H * W, f"N={N} != T*H*W={T*H*W}"
-        items = self.binner.bin(grid)
+        if self._plan_cache_on:
+            key = (tuple(grid), self.binner.th, self.binner.tw,
+                   self.binner.tile_t, self.binner.halo, self.binner.shifted)
+            items = self._plan_cache.get(key)
+            if items is None:
+                items = self.binner.bin(grid)
+                self._plan_cache[key] = items
+            sched = self._sched
+        else:
+            items = self.binner.bin(grid)
+            sched = TileScheduler()
         self.last_worklist = items
-        sched = TileScheduler()
         out = torch.zeros_like(x)
 
         for it in items:
@@ -264,3 +281,31 @@ class RasterTileX(nn.Module):
 
 def build_raster_tile_x(dim: int, **kwargs) -> RasterTileX:
     return RasterTileX(dim, **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# R2-G7 / OP_089：路径审计标记 + 独立 opt-in 壳（不做性能瓶颈优化）
+# ---------------------------------------------------------------------------
+# 审计事实：uvit3d.py 全文无 raster_tile_x / RasterTileX 引用；主干里只有
+# cross_scale_consistency.py 与 gcl_geometry.py 复用无状态的 TileBinner。
+# 因此 RasterTileX 本体默认不进主干，本轮不把它当瓶颈改执行路径。
+IN_TRUNK = False
+
+
+class RasterTileXOptIn(RasterTileX):
+    """独立 opt-in 壳：默认 ``enabled=False`` 时 forward 严格恒等。
+
+    仅用于 R3 独立验收/后续候选接入；生产主干不构造、不引用。启用后与原
+    ``RasterTileX.forward`` 逐值等价（参数/state_dict/签名全部继承）。
+    回滚：不实例化本类，或保持 ``enabled=False``。
+    """
+
+    def __init__(self, dim: int, *args, enabled: bool = False, **kwargs) -> None:
+        super().__init__(dim, *args, **kwargs)
+        self.enabled = bool(enabled)
+
+    def forward(self, x: torch.Tensor, grid: Tuple[int, int, int],
+                step: int = 0, use_cache: bool = False) -> torch.Tensor:
+        if not self.enabled:
+            return x
+        return super().forward(x, grid, step=step, use_cache=use_cache)

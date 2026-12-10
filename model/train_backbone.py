@@ -101,6 +101,13 @@ def build_model(kind: str, args) -> UViT3D:
     _cli_ffn = getattr(args, "ffn_type", None)
     if _cli_ffn is not None:
         cfg.ffn_type = str(_cli_ffn)
+    # 2026-12-09：SXPL 低秩 FFN 替换默认开（用户拍板：旁挂学不进主干，改主干替换）。
+    # 只在 CLI 未显式指定 ffn_type 时覆盖；--ffn-type hg/swiglu 或
+    # PYRAGATE_SXPL_FFN=0 均可回滚到原 HG-ConvGLU/SwiGLU。
+    elif str(os.environ.get("PYRAGATE_SXPL_FFN", "1")).strip().lower() not in ("0", "false", "no", "off"):
+        if getattr(cfg, "ffn_type", None) in ("hg", "st", "hg_a"):
+            cfg.ffn_type = "sxpl"
+            print("[sxpl-ffn] 默认启用：主干 FFN → SXPL 低秩替换（回滚 --ffn-type hg 或 PYRAGATE_SXPL_FFN=0）", flush=True)
     # HELIOS 双链：CLI --helios-dual 可强制开启（4b5helios 工厂已默认开）
     if bool(getattr(args, "helios_dual", False)):
         cfg.helios_dual = True

@@ -39,6 +39,70 @@ except Exception:  # pragma: no cover - 环境缺 Triton 时静默回退
     _HAS_TRITON = False
 
 
+# ---------------------------------------------------------------------------
+# 0) Triton 缓存清理 × WorkBuddy safe-delete shim 兼容兜底（2026-12-07）
+# ---------------------------------------------------------------------------
+# 现象：开 fused-ops 后，Triton JIT 首次编译在
+#   triton/runtime/cache.py:142  os.removedirs(temp_dir)
+# 被 WorkBuddy 注入的 sitecustomize.py::_safe_rmdir 拦截，trash 操作失败抛
+#   OSError: [safe-delete] ... "Some operations were aborted"
+# → 编译即崩，训练 rc=1（实测 2026-12-07 09:18 chain_to200.log）。
+# 修法：只包 FileCacheManager.put，把 shim 导致的 OSError 吞掉。
+#   os.replace 成功后缓存主体已落盘，removedirs 只清临时目录，失败不影响正确性；
+#   若 os.replace 本身失败（缓存文件不存在）则照常抛错，绝不掩盖真错误。
+# 2026-12-07 10:40 补丁 v2：shim 的报错文案不止一种——实测还有
+#   OSError [Errno 53] 找不到网络路径（_get_short_path 抛 FormatError），
+#   靠 "safe-delete"/"trash" 关键词匹配会漏，导致 Inductor 编译崩。
+#   v2 改按 traceback 判定：只有异常栈里出现 sitecustomize.py 才吞。
+# shim 全程保持开启；shell/工具层的删除防护完全不变。
+# 回滚：PYRAGATE_TRITON_CACHE_GUARD=0 关闭本兜底。
+_TRITON_CACHE_GUARD = False
+if _HAS_TRITON and os.environ.get(
+        "PYRAGATE_TRITON_CACHE_GUARD", "1").lower() not in ("0", "false", "no"):
+    try:
+        import triton.runtime.cache as _triton_cache
+        _orig_fc_put = _triton_cache.FileCacheManager.put
+        if not getattr(_orig_fc_put, "__pyragate_guarded__", False):
+            def _guarded_fc_put(self, data, filename, binary=True):
+                try:
+                    return _orig_fc_put(self, data, filename, binary)
+                except OSError as _e:
+                    # v2：按 traceback 判定是否来自 WorkBuddy shim，不再靠报错文案。
+                    # 文案实测有 "[safe-delete] ... trash" 与 "[Errno 53] 找不到网络路径"
+                    # 两种，关键词匹配必漏后者。栈里有 sitecustomize.py 即判 shim。
+                    import traceback as _tb
+                    _stack = "".join(_tb.format_exception(
+                        type(_e), _e, _e.__traceback__))
+                    # 2026-12-08 补丁 v3：启动器会在子进程排除 safe-delete shim
+                    # （避免冷编译刷屏），此时异常栈不含 sitecustomize.py，
+                    # Windows 上 os.removedirs(tmp.pid_*) 直接抛 WinError 5。
+                    # 临时目录清理失败不影响正确性，判定条件扩展为：
+                    #   来自 shim，或来自 triton 的 removedirs 临时目录清理。
+                    _is_shim = "sitecustomize.py" in _stack
+                    _is_tmp_cleanup = ("removedirs" in _stack
+                                       and "tmp.pid_" in _stack)
+                    if not (_is_shim or _is_tmp_cleanup):
+                        raise
+                    _fp = self._make_path(filename)
+                    # 仅当缓存主体确已落盘（os.replace 成功）才吞掉清理失败。
+                    if os.path.isfile(_fp):
+                        return _fp
+                    raise
+            _guarded_fc_put.__pyragate_guarded__ = True
+            _triton_cache.FileCacheManager.put = _guarded_fc_put
+        _TRITON_CACHE_GUARD = True
+    except Exception as _e:  # pragma: no cover - 补丁失败不阻断训练
+        print(f"[fused-ops][warn] Triton 缓存兜底安装失败，保持原行为: {_e}",
+              flush=True)
+
+print(f"[fused-ops] triton_cache_guard="
+      f"{'ON' if _TRITON_CACHE_GUARD else 'OFF(rollback)'}", flush=True)
+
+
+def triton_cache_guard() -> bool:
+    return bool(_TRITON_CACHE_GUARD)
+
+
 _ENABLED = os.environ.get("SAKIKO_FUSED_OPS", "0").lower() in ("1", "true", "yes")
 
 

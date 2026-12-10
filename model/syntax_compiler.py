@@ -13,10 +13,19 @@
 2. ffn_mod    [B, n_blocks, dim]：VLM→VLM→FFN 逐块调制。
 3. cross_budget [B, n_blocks]：跨模态非对称特权预算。
 4. tier_mod   [B, n_tiers, dim]：金字塔层级（scene/actor/part/pixel）的 AdaLN 增量。
+
+2026-12-10 G5 重构
+------------------
+- 新增 opt-in 编译缓存（cache_compile=True）：仅 eval 模式生效，避免缓存 detach
+  张量破坏训练梯度；键覆盖 cond/sigma/vlm_intent/threshold 全部内容，输出语义不变。
+- 批量化：sigma / vlm_intent 的广播归一化保持原语义，不引入 Python 逐样本循环。
+- 不新增参数，state_dict key 与旧 ckpt 完全一致。
 """
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Optional, Tuple, Dict
 
 _TIER_NAMES = ("scene", "actor", "part", "pixel")
@@ -29,13 +38,17 @@ class SyntaxCompiler(nn.Module):
     """
 
     def __init__(self, dim: int, n_blocks: int, n_tiers: int = 4,
-                 rank: int = 64, vlm_dim: int = 0, gate_init: float = 0.01):
+                 rank: int = 64, vlm_dim: int = 0, gate_init: float = 0.01,
+                 cache_compile: bool = False):
         super().__init__()
         self.dim = int(dim)
         self.n_blocks = int(n_blocks)
         self.n_tiers = int(n_tiers)
         self.rank = int(rank)
         self.vlm_dim = int(vlm_dim)
+        # opt-in eval 编译缓存；不新增参数/buffer。
+        self.cache_compile = bool(cache_compile)
+        self._compile_cache: Dict[tuple, Dict[str, torch.Tensor]] = {}
         in_dim = dim + 1 + (vlm_dim if vlm_dim > 0 else dim)
         self.intent = nn.Sequential(nn.Linear(in_dim, rank), nn.SiLU())
         # 四个头全部零初始化
@@ -52,6 +65,9 @@ class SyntaxCompiler(nn.Module):
         # 保持 shape=(1,)：旧 ckpt 的 syntax_compiler.gate 就是 (1,)，
         # 改成标量 () 会触发 train_staged 的形状守卫 fatal。
         self.gate = nn.Parameter(torch.tensor([float(gate_init)]))
+
+    def clear_compile_cache(self):
+        self._compile_cache.clear()
 
     def auxiliary_loss(self, cond: torch.Tensor, sigma: Optional[torch.Tensor],
                        h: torch.Tensor, skip: torch.Tensor, ffn: torch.Tensor,
@@ -137,6 +153,18 @@ class SyntaxCompiler(nn.Module):
                 "tier_mod": torch.zeros(B, self.n_tiers, self.dim, device=dev, dtype=dt),
                 "aux_loss": None,
             }
+        if self.cache_compile and not self.training:
+            # eval-only：训练模式缓存 detach 张量会破坏 aux_loss 梯度链，故禁用。
+            key = (tuple(float(v) for v in cond.reshape(-1).tolist()),
+                   tuple(float(v) for v in sigma.reshape(-1).tolist()),
+                   tuple(float(v) for v in vlm_intent.reshape(-1).tolist()),
+                   float(threshold), str(dt), str(dev))
+            hit = self._compile_cache.get(key)
+            if hit is not None:
+                return {k: (v.detach().clone() if torch.is_tensor(v) else v)
+                        for k, v in hit.items()}
+        else:
+            key = None
         h = self.intent(torch.cat([cond, sigma, vlm_intent], dim=-1))
         g = self.gate.to(dt)
         skip = self.skip_head(h) * g                       # [B,n_blocks]
@@ -145,7 +173,7 @@ class SyntaxCompiler(nn.Module):
         tier = (self.tier_head(h) * g).view(B, self.n_tiers, self.dim)
         # 离散 skip 决策：仅当 batch 均值超过阈值才跳过（ASTree 在环接口）
         active = (skip.mean(dim=0) > float(threshold)).nonzero(as_tuple=False).flatten().tolist()
-        return {
+        result = {
             "skip_logits": skip,
             "skip_blocks": active if active else None,
             "ffn_mod": ffn,
@@ -155,6 +183,13 @@ class SyntaxCompiler(nn.Module):
             "aux_loss": (self.auxiliary_loss(cond, sigma, h, skip, ffn, cross, tier)
                          if self.training else None),
         }
+        if key is not None:
+            # detach+clone：避免缓存非叶张量，且防止调用方原地修改污染缓存
+            self._compile_cache[key] = {
+                k: (v.detach().clone() if torch.is_tensor(v) else v)
+                for k, v in result.items()
+            }
+        return result
 
 
 def tier_index(gidx: int, n_blocks: int, n_tiers: int) -> int:
@@ -164,6 +199,140 @@ def tier_index(gidx: int, n_blocks: int, n_tiers: int) -> int:
     return min(n_tiers - 1, int(gidx * n_tiers) // max(1, n_blocks))
 
 
+
+
+# =============================================================================
+# J-21 Syntax-to-World State Compiler（opt-in，默认不进主干）
+# -----------------------------------------------------------------------------
+# 统一结构化数据包 P={E,R,T,C,M}：实体 / 关系 / 时间约束 / 置信度 / 有效性掩码。
+# OP_131(编译器) → OP_129(语义槽) → OP_126(HWM 桥接) 职责分离，三者共享同一份
+# 解析结果（实体 ID、关系索引、置信度、时间范围），只做一次状态投影，避免重复
+# 解析投影。回滚：不要构造本类即可，SyntaxCompiler 默认路径完全不受影响。
+# =============================================================================
+@dataclass
+class WorldStatePacket:
+    """结构化世界状态包 P={E,R,T,C,M}。
+
+    E: [B, N, e_dim]  实体特征（通道内含实体 ID，例如 STATE_DIM 的 id16）。
+    R: [B, N, N]      关系邻接权重（关系索引由 argmax 得到，共享）。
+    T: [B, N, 2]      时间范围 [t_start, t_end]（共享）。
+    C: [B, N]         置信度（共享）。
+    M: [B, N]         有效性掩码（padding 槽为 0，共享）。
+    """
+
+    E: torch.Tensor
+    R: torch.Tensor
+    T: torch.Tensor
+    C: torch.Tensor
+    M: torch.Tensor
+
+
+class SyntaxWorldCompiler(nn.Module):
+    """J-21：把 P={E,R,T,C,M} 一次解析、三段消费的联合算子。
+
+    三段职责严格分离，且都读同一份 ``shared`` 解析结果：
+      1) OP_131 ``SyntaxCompiler``：产出逐块/逐层调度信号（schedule）；
+      2) OP_129 ``SemanticPlanningBottleneck``：产出语义槽 + 防坍缩诊断；
+         ``targets=None`` 时不计算辅助损失（推理路径），不做强制正交
+         （对象间可能强相关，正交正则会错误拆散相关槽）；
+      3) OP_126 ``SDSHWMBridge``：产出 S/R 双链增量。
+
+    opt-in：本类为独立类，主干默认不构造、不调用。回滚 = 不实例化即可。
+    """
+
+    def __init__(self, dim: int, n_blocks: int, e_dim: int = 16,
+                 s_dim: int = 128, r_dim: int = 128, sem: int = 64,
+                 n_slots: int = 8, rank: int = 64, state_dim: int = 54,
+                 n_tiers: int = 4, gate_init: float = 0.01,
+                 vlm_dim: int = 0) -> None:
+        super().__init__()
+        if min(dim, n_blocks, e_dim, s_dim, r_dim, sem, n_slots, rank, state_dim) <= 0:
+            raise ValueError("all dims must be positive")
+        self.dim = int(dim)
+        self.n_blocks = int(n_blocks)
+        self.e_dim = int(e_dim)
+        self.state_dim = int(state_dim)
+        self.vlm_dim = int(vlm_dim)
+
+        # 唯一一次解析投影：E + T + C -> 共享状态向量 [B,N,state_dim]。
+        self.shared_proj = nn.Linear(e_dim + 2 + 1, state_dim)
+
+        h = int(max(sem, state_dim // 2))
+        if h % 4:
+            h += 4 - h % 4  # SPB.slot_mix 的 num_heads=4 要求 hidden 可被 4 整除
+
+        # 延迟导入避免导入本模块时拉起整条依赖链；主干默认不构造本类。
+        try:
+            from spb import SemanticPlanningBottleneck
+            from sds_hwm_bridge import SDSHWMBridge
+        except ImportError:  # pragma: no cover
+            from .spb import SemanticPlanningBottleneck
+            from .sds_hwm_bridge import SDSHWMBridge
+
+        self.compiler = SyntaxCompiler(
+            state_dim, n_blocks, n_tiers=n_tiers, rank=rank,
+            vlm_dim=vlm_dim, gate_init=gate_init)
+        self.slots = SemanticPlanningBottleneck(
+            dim=state_dim, sem=sem, n_slots=n_slots, hidden=h,
+            use_tokens=False, s_dim=0, r_dim=0)
+        self.hwm = SDSHWMBridge(
+            s_dim=s_dim, r_dim=r_dim, state_dim=state_dim,
+            hidden=h, rank=rank, zero_init=True)
+
+    def _parse(self, packet: WorldStatePacket) -> Dict[str, torch.Tensor]:
+        """只做一次：实体 ID / 关系索引 / 置信度 / 时间范围 + 共享状态投影。"""
+        E, R, T, C, M = packet.E, packet.R, packet.T, packet.C, packet.M
+        if E.dim() != 3:
+            raise ValueError(f"E must be [B,N,e_dim], got {tuple(E.shape)}")
+        B, N, _ = E.shape
+        for name, x in (("R", R), ("T", T), ("C", C), ("M", M)):
+            if tuple(x.shape[:2]) != (B, N):
+                raise ValueError(
+                    f"{name} leading dims {tuple(x.shape[:2])} != {(B, N)}")
+        m = M.to(dtype=E.dtype).unsqueeze(-1)              # [B,N,1]
+        denom = m.sum(dim=1).clamp_min(1.0)                # [B,1]
+        # 共享解析结果（不再二次解析/投影）：
+        R_idx = R.argmax(dim=-1)                           # [B,N] 关系索引
+        conf = C                                           # [B,N] 置信度
+        time_range = T                                     # [B,N,2] 时间范围
+        x = torch.cat([E, T, C.unsqueeze(-1)], dim=-1)
+        x = x.to(dtype=self.shared_proj.weight.dtype)
+        states = self.shared_proj(x)                       # [B,N,state_dim] 唯一投影
+        pooled = (states * m).sum(dim=1) / denom           # [B,state_dim]
+        camera = (T * m).sum(dim=1) / denom                # [B,2]
+        camera = F.pad(camera, (0, 1))                     # [B,3]
+        event = (C.unsqueeze(-1) * m).sum(dim=1) / denom   # [B,1]
+        event = event.expand(-1, 8)                        # [B,8]
+        return {
+            "E": E, "R_idx": R_idx, "conf": conf, "T": time_range,
+            "states": states, "mask": m.squeeze(-1), "pooled": pooled,
+            "camera": camera, "event": event,
+        }
+
+    def forward(self, packet: WorldStatePacket,
+                targets: Optional[torch.Tensor] = None,
+                threshold: float = 0.0) -> Dict[str, object]:
+        """三段消费同一份共享解析；``targets=None`` 时 ``aux_loss`` 为 None。"""
+        P = self._parse(packet)
+        schedule = self.compiler(P["pooled"], sigma=None, vlm_intent=None,
+                                 threshold=threshold)
+        spb_out = self.slots(P["pooled"], targets=targets)
+        enc = SimpleNamespace(states=P["states"], mask=P["mask"],
+                              camera=P["camera"], event=P["event"])
+        d_s, d_r = self.hwm(enc)
+        return {
+            "schedule": schedule,
+            "slots": spb_out.tokens,
+            "confidence": spb_out.confidence,
+            "aux_loss": spb_out.loss,          # 无 target 时为 None（不算辅助损失）
+            "slot_diag": spb_out.diagnostics,  # slot_cosine_mean / cross_sample_var
+            "d_s": d_s,
+            "d_r": d_r,
+            "shared": {
+                "E_id": P["E"], "R_idx": P["R_idx"],
+                "C": P["conf"], "T": P["T"],
+            },
+        }
 
 
 def _selfcheck():

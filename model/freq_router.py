@@ -43,6 +43,13 @@ from fft_shared import build_band_masks
 from wavelet_loss import dct2, idct2, dct_band_masks
 
 _SPECTRUM_BACKEND = os.environ.get("SAKIKO_SPECTRUM_BACKEND", "wpt").lower()
+# G3/OP_027：严格等价执行层优化（三带能量共享归约 + 三次 idct2 批调用合一；
+# 仅显式 SAKIKO_SPECTRUM_BACKEND=fft 回退时才走 irfft2，默认 wpt 不执行 FFT）。
+# 置 0 可一键回滚到逐带原始写法；默认 1。
+_G3_FUSED = os.environ.get("G3_FREQ_ROUTER_FUSED", "1") != "0"
+# OPT-IN 功能增强：频谱注意力（用三带能量描述符再加权 w_band）。默认关；
+# 开启后改变训练行为，不属于严格等价路径，需单独验收。
+_G3_SPECTRAL_ATTN = os.environ.get("G3_FREQ_ROUTER_SPECTRAL_ATTN", "0") == "1"
 # 频带边界与 x0 频带条件共用同一组常量（值不变，数值零变化）
 from x0_fourier_band_loss import BAND_LOW, BAND_MID_HIGH
 
@@ -171,12 +178,28 @@ class FreqRouter(nn.Module):
         else:
             Fk = torch.fft.rfft2(e, dim=(-2, -1), norm="ortho")
             mag = Fk.abs().pow(2)
+        # G3：频域平面尺寸（wpt=DCT 为 (H,W)；fft=rfft2 为 (H,W//2+1)）
+        fH, fW = Fk.shape[-2], Fk.shape[-1]
 
         # 2) 三带描述符：归一化带内平均幅度 [Bk,nh,3]（T/H/Wf 全部池化）
-        e_low = (mag * m_low).mean(dim=(-3, -2, -1))
-        e_mid = (mag * m_mid).mean(dim=(-3, -2, -1))
-        e_high = (mag * m_high).mean(dim=(-3, -2, -1))
-        desc = torch.stack([e_low, e_mid, e_high], dim=-1)
+        # G3：三带掩膜是 0/1 划分，原来逐带做 1 次 elementwise mul + 1 次
+        # 全张量 mean（3 遍读 mag）。这里把三带作为 batch 维，一次广播乘 +
+        # 一次 mean 同时归约三带（共享归约，单次 kernel 发射）。
+        # 注意：不用 GEMM 改写——GEMM 的求和顺序与逐带 .mean() 不同，会让
+        # proj_out.weight 的梯度差 ~3e-5（相对 5e-8）；这里逐带 .mean() 的
+        # 归约顺序与原路径逐元素一致，输出与梯度均严格等价。
+        if _G3_FUSED:
+            # 一次广播乘生成三带乘积，再逐带 .mean()（保持与原路径逐元素相同
+            # 的归约顺序，输出与梯度严格等价；合并成单次 mean 会改变 kernel
+            # 归约顺序，使 proj_out.weight 梯度差 ~6e-5，故不采用）。
+            mstack = torch.stack((m_low, m_mid, m_high), dim=0).view(3, 1, 1, 1, fH, fW)
+            prods = mag.unsqueeze(0) * mstack            # [3,B,nh,T,fH,fW]
+            desc = torch.stack([prods[i].mean(dim=(-3, -2, -1)) for i in range(3)], dim=-1)
+        else:
+            e_low = (mag * m_low).mean(dim=(-3, -2, -1))
+            e_mid = (mag * m_mid).mean(dim=(-3, -2, -1))
+            e_high = (mag * m_high).mean(dim=(-3, -2, -1))
+            desc = torch.stack([e_low, e_mid, e_high], dim=-1)
         # GPT 方案：除归一化占比外还要保留绝对能量，避免亮度/对比度不同的
         # 输入被误路由。直接扩 feat 维度会改 proj_in 形状、破坏热启动；
         # 这里把绝对能量折进 σ 条件通道做调制，state_dict 形状完全不变。
@@ -212,16 +235,35 @@ class FreqRouter(nn.Module):
         gates = gates.to(dtype=k.dtype)
 
         # 4) 逐 token 频带归属：三带空间重建后按幅度 softmax 分配权重。
-        if self.backend != 'fft':
-            k_low = idct2(Fk * m_low)
-            k_mid = idct2(Fk * m_mid)
-            k_high = idct2(Fk * m_high)
+        # G3：三次 idct2/irfft2 合为一次批调用（3 个频带作 batch 维）。
+        # 每一带的 matmul/irfft 与单独调用逐元素一致，仅为减少 kernel 发射。
+        if _G3_FUSED:
+            mb = torch.stack((m_low, m_mid, m_high), dim=0).to(dtype=Fk.dtype)
+            mb = mb.view(3, 1, 1, 1, fH, fW)
+            Fk3 = Fk.unsqueeze(0) * mb                    # [3,B,nh,T,fH,fW]
+            if self.backend != 'fft':
+                k3 = idct2(Fk3)
+            else:
+                k3 = torch.fft.irfft2(Fk3, s=(H, W), dim=(-2, -1), norm="ortho")
+            band_amp = k3.abs().permute(1, 2, 3, 4, 5, 0).contiguous()
+            k_high = k3[2]
         else:
-            k_low = torch.fft.irfft2(Fk * m_low, s=(H, W), dim=(-2, -1), norm="ortho")
-            k_mid = torch.fft.irfft2(Fk * m_mid, s=(H, W), dim=(-2, -1), norm="ortho")
-            k_high = torch.fft.irfft2(Fk * m_high, s=(H, W), dim=(-2, -1), norm="ortho")
-        band_amp = torch.stack([k_low.abs(), k_mid.abs(), k_high.abs()], dim=-1)
+            if self.backend != 'fft':
+                k_low = idct2(Fk * m_low)
+                k_mid = idct2(Fk * m_mid)
+                k_high = idct2(Fk * m_high)
+            else:
+                k_low = torch.fft.irfft2(Fk * m_low, s=(H, W), dim=(-2, -1), norm="ortho")
+                k_mid = torch.fft.irfft2(Fk * m_mid, s=(H, W), dim=(-2, -1), norm="ortho")
+                k_high = torch.fft.irfft2(Fk * m_high, s=(H, W), dim=(-2, -1), norm="ortho")
+            band_amp = torch.stack([k_low.abs(), k_mid.abs(), k_high.abs()], dim=-1)
         w_band = torch.softmax(band_amp, dim=-1)          # [B,nh,T,H,W,3]
+
+        # OPT-IN 频谱注意力：默认关闭，不改变默认行为/state_dict key。
+        if _G3_SPECTRAL_ATTN:
+            attn = torch.softmax(desc.detach().float(), dim=-1).to(dtype=w_band.dtype)
+            w_band = w_band * attn.view(B, nh, 1, 1, 1, 3)
+            w_band = w_band / (w_band.sum(dim=-1, keepdim=True) + 1e-8)
 
         # 5) Top-k 稀疏：只剪高频，低/中频保留。
         if self.topk > 0:

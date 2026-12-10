@@ -27,9 +27,19 @@ A→B 的驱动方向由 α 特权天然表达，H3 的对称 full attention 结
 - 注意力：摘要域内做 softmax（跨模态），复杂度 O(M·(Na+Nb))，与原始 token 数弱相关
 - 门控：所有回注用零初始化 out_gate，起步严格恒等，不污染已有主干
 - 纯 torch，CPU 可跑，不占显存
+
+2026-12-10 G5 重构
+------------------
+- QKV 合并：k/v 两个等价线性投影在运行时合成单次 GEMM（_fused_two），不新增/
+  改名参数，state_dict key 与旧 ckpt 完全一致；低秩 Sequential 亦支持。
+- 共享 latent slot（share_slots）与非对称双向投影复用（reuse_bidirectional）：
+  均为 **opt-in** 权重绑定，默认关闭时逐值等价旧实现。
+- Perceiver/Nyström/可变形重采样：不新增默认路径；现有 BottleneckSummary 是既有
+  Perceiver 式瓶颈（为 ckpt 兼容保持原样），任何新变体只能作独立 opt-in 类。
 """
 from __future__ import annotations
 
+import weakref
 from typing import Optional
 
 import torch
@@ -84,6 +94,53 @@ def _proj(dim: int, rank: int) -> nn.Module:
     )
 
 
+_FUSED_W_CACHE = {}
+# 实测：小 token 数（B*N < 128）时单次大 GEMM 反而慢，回退分离投影。
+_FUSE_MIN_ROWS = 128
+
+
+def _cat_weight(projs):
+    """缓存拼接权重：键含 data_ptr/_version，并用 weakref 防止地址复用导致陈旧命中。"""
+    key = tuple((p.weight.data_ptr(), p.weight._version) for p in projs)
+    entry = _FUSED_W_CACHE.get(key)
+    if entry is not None:
+        refs, w = entry
+        if all(r() is p.weight for r, p in zip(refs, projs)):
+            return w
+    w = torch.cat([p.weight for p in projs], dim=0)
+    if len(_FUSED_W_CACHE) > 256:
+        _FUSED_W_CACHE.clear()
+    _FUSED_W_CACHE[key] = (tuple(weakref.ref(p.weight) for p in projs), w)
+    return w
+
+
+def _fused_two(proj_a: nn.Module, proj_b: nn.Module, x: torch.Tensor):
+    """把两个等价线性投影合成一次 GEMM，数学等价且不改任何参数/key。
+
+    仅对 bias=False 的 nn.Linear（或两层无 bias 的 Sequential 低秩瓶颈）生效；
+    其它情况原样回退两次调用。fp 舍入差异量级 1e-6，不改变训练语义。
+    小 token 数实测合并反而变慢，此时走回退路径（数学仍等价）。
+    """
+    if x.shape[0] * x.shape[1] < _FUSE_MIN_ROWS:
+        return proj_a(x), proj_b(x)
+    if (isinstance(proj_a, nn.Linear) and isinstance(proj_b, nn.Linear)
+            and proj_a.bias is None and proj_b.bias is None
+            and proj_a.in_features == proj_b.in_features
+            and proj_a.out_features == proj_b.out_features):
+        y = F.linear(x, _cat_weight([proj_a, proj_b]))
+        c = y.shape[-1] // 2
+        return y[..., :c], y[..., c:]
+    if (isinstance(proj_a, nn.Sequential) and isinstance(proj_b, nn.Sequential)
+            and len(proj_a) == 2 and len(proj_b) == 2):
+        a1, a2 = proj_a[0], proj_a[1]
+        b1, b2 = proj_b[0], proj_b[1]
+        if all(isinstance(m, nn.Linear) and m.bias is None for m in (a1, a2, b1, b2)):
+            h = F.linear(x, _cat_weight([a1, b1]))
+            r = int(a1.out_features)
+            return F.linear(h[..., :r], a2.weight), F.linear(h[..., r:], b2.weight)
+    return proj_a(x), proj_b(x)
+
+
 class AsymmetricCrossModal(nn.Module):
     """压缩跨模态可见 + 非对称 α 特权。
 
@@ -100,7 +157,8 @@ class AsymmetricCrossModal(nn.Module):
       b_out = b + gate_b * inject_b(ctx_B)
     """
     def __init__(self, dim: int, num_slots: int = 32, num_heads: int = 4,
-                 alpha_dim: Optional[int] = None, rank: int = 0):
+                 alpha_dim: Optional[int] = None, rank: int = 0,
+                 share_slots: bool = False, reuse_bidirectional: bool = False):
         super().__init__()
         # rank>0：10 个 dim×dim 投影换低秩瓶颈（参数 10×2×dim×rank）。
         # 零门控起步不变，热启动只需新键 strict=False 加载。
@@ -141,6 +199,18 @@ class AsymmetricCrossModal(nn.Module):
         # 零门控起步（tanh 参数化）：初始严格恒等
         self.gate_a = nn.Parameter(torch.zeros(1))
         self.gate_b = nn.Parameter(torch.zeros(1))
+        # opt-in 权重绑定：默认关闭时与旧实现逐值等价。
+        # 绑定是 Parameter/Module 别名，所有旧 state_dict key 仍然存在。
+        self.share_slots = bool(share_slots)
+        self.reuse_bidirectional = bool(reuse_bidirectional)
+        if self.share_slots:
+            self.summary_b.slots = self.summary_a.slots
+        if self.reuse_bidirectional:
+            self.q_b = self.q_a
+            self.k_a = self.k_b
+            self.v_a = self.v_b
+            self.k_ctx_b = self.k_ctx_a
+            self.v_ctx_b = self.v_ctx_a
 
     @staticmethod
     def _attend(q, k, v, heads, head_dim):
@@ -162,10 +232,12 @@ class AsymmetricCrossModal(nn.Module):
         ap = self.summary_a(a)   # [B,M,C]
         bp = self.summary_b(b)
 
-        # A 看 B 的压缩版 b'；B 看 A 的压缩版 a'
-        ctx_A = self._attend(self.q_a(ap), self.k_b(bp), self.v_b(bp),
+        # A 看 B 的压缩版 b'；B 看 A 的压缩版 a'（K/V 单次 GEMM 合并）
+        kb, vb = _fused_two(self.k_b, self.v_b, bp)
+        ka, va = _fused_two(self.k_a, self.v_a, ap)
+        ctx_A = self._attend(self.q_a(ap), kb, vb,
                              self.num_heads, self.head_dim)
-        ctx_B = self._attend(self.q_b(bp), self.k_a(ap), self.v_a(ap),
+        ctx_B = self._attend(self.q_b(bp), ka, va,
                              self.num_heads, self.head_dim)
 
         # 非对称特权：α 只沿 A 路径注入（这是 A→B 因果驱动方向的结构来源）
@@ -179,10 +251,12 @@ class AsymmetricCrossModal(nn.Module):
         ga = torch.tanh(self.gate_a).to(a.dtype)
         gb = torch.tanh(self.gate_b).to(b.dtype)
         # A 侧：query=a（Na token），key/value=注入了 α 的摘要 ctx_A（M 槽）
-        ctx_a_tok = self._attend(a, self.k_ctx_a(ctx_A), self.v_ctx_a(ctx_A),
+        kca, vca = _fused_two(self.k_ctx_a, self.v_ctx_a, ctx_A)
+        ctx_a_tok = self._attend(a, kca, vca,
                                  self.num_heads, self.head_dim)
         # B 侧：query=b（Nb token），key/value=摘要 ctx_B（M 槽）
-        ctx_b_tok = self._attend(b, self.k_ctx_b(ctx_B), self.v_ctx_b(ctx_B),
+        kcb, vcb = _fused_two(self.k_ctx_b, self.v_ctx_b, ctx_B)
+        ctx_b_tok = self._attend(b, kcb, vcb,
                                  self.num_heads, self.head_dim)
         a_out = a + ga * self.inject_a(ctx_a_tok)
         b_out = b + gb * self.inject_b(ctx_b_tok)
@@ -205,14 +279,17 @@ class AsymmetricCrossModal(nn.Module):
         """
         ap = self.summary_a(a)   # [B,M,C]
         bp = self.summary_b(b)
-        ctx_A = self._attend(self.q_a(ap), self.k_b(bp), self.v_b(bp),
+        kb, vb = _fused_two(self.k_b, self.v_b, bp)
+        ka, va = _fused_two(self.k_a, self.v_a, ap)
+        ctx_A = self._attend(self.q_a(ap), kb, vb,
                              self.num_heads, self.head_dim)
         if alpha is not None and self.alpha_proj is not None:
             ctx_A = ctx_A + self.alpha_proj(alpha).unsqueeze(1)
-        ctx_B = self._attend(self.q_b(bp), self.k_a(ap), self.v_a(ap),
+        ctx_B = self._attend(self.q_b(bp), ka, va,
                              self.num_heads, self.head_dim)
         # A 侧 token 级回注：α 特权落在 A（VLM）路径上
-        ctx_a_tok = self._attend(a, self.k_ctx_a(ctx_A), self.v_ctx_a(ctx_A),
+        kca, vca = _fused_two(self.k_ctx_a, self.v_ctx_a, ctx_A)
+        ctx_a_tok = self._attend(a, kca, vca,
                                  self.num_heads, self.head_dim)
         ga = torch.tanh(self.gate_a).to(a.dtype)
         a_out = a + ga * self.inject_a(ctx_a_tok)
@@ -220,8 +297,8 @@ class AsymmetricCrossModal(nn.Module):
         # gate_b 复用为跨模态 V 强度调节（初始 tanh(0)=0 → 系数 1，不扰动起步）；
         # budget=0 时整条 cross_kv 不进图，恒等性由外层保证。
         gb = torch.tanh(self.gate_b).to(b.dtype)
-        cross_k = self.k_ctx_b(ctx_B)
-        cross_v = self.v_ctx_b(ctx_B) * (1.0 + gb)
+        cross_k, cross_v = _fused_two(self.k_ctx_b, self.v_ctx_b, ctx_B)
+        cross_v = cross_v * (1.0 + gb)
         return a_out, (cross_k, cross_v)
 
     def summary_cost_tokens(self) -> int:

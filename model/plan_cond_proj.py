@@ -17,8 +17,11 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Tuple
 
+import os
+
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 try:
     from . import n3d_view as _n3d
@@ -58,9 +61,20 @@ class PlanConditionProjection(nn.Module):
         )
         self.out_s = nn.Linear(self.rank, out_s)
         self.out_r = nn.Linear(self.rank, out_r)
-        # 出口整体门：tanh(0)=0，接入首步无影响。
-        self.gate_s = nn.Parameter(torch.zeros(1))
-        self.gate_r = nn.Parameter(torch.zeros(1))
+        # 出口整体门：2026-12-04 由 zeros(1) 改为 1e-2（对齐 sds_hwm_bridge.gate）。
+        # 旧值 tanh(0)=0 → 起步恒等，但实测 step91 才涨到 ~3e-6，90 步几乎没开，
+        # 到 3000 步也约 1e-4，该分支等于白挂（nasr/sds_hwm 当时都修了初值，
+        # 唯独这里漏修）。1e-2 让分支从首步就有可测梯度。
+        # 注意：out_s/out_r 是默认随机初始化的 nn.Linear，故 delta 首步即有
+        # 约 1e-2 量级非零输出 —— 起步不再严格恒等。该改动按 fresh 从零起跑
+        # 设计（用户 2026-12-04 确认）；旧 ckpt 续训不在本次适用范围。
+        self.gate_s = nn.Parameter(torch.tensor(1e-2))
+        self.gate_r = nn.Parameter(torch.tensor(1e-2))
+        # G9：out_s/out_r 共享同一 h，合并为一次投影；参数名/key 不变。
+        # G9_PLAN_SPLIT_HEADS=1 回滚到两次独立 Linear。
+        self._fuse_heads = (
+            str(os.environ.get("G9_PLAN_SPLIT_HEADS", "0")).strip().lower()
+            in ("0", "false", "no", "off"))
         self._last: Dict[str, Any] = {}
 
     def _pool(self, plan: Any) -> Tuple[torch.Tensor, Dict[str, Any]]:
@@ -114,8 +128,17 @@ class PlanConditionProjection(nn.Module):
         _w = self.trunk[0].weight
         h = self.trunk(feat.to(device=_w.device, dtype=_w.dtype))
         gs, gr = torch.tanh(self.gate_s), torch.tanh(self.gate_r)
-        delta_s = self.out_s(h) * gs
-        delta_r = self.out_r(h) * gr
+        if self._fuse_heads:
+            # 单次 GEMM：cat([W_s;W_r]) 与 cat([b_s,b_r]) 后切分，严格等价。
+            w = torch.cat([self.out_s.weight, self.out_r.weight], dim=0)
+            b = torch.cat([self.out_s.bias, self.out_r.bias], dim=0)
+            d = F.linear(h, w, b)
+            ds = d[..., :self.out_s.out_features]
+            dr = d[..., self.out_s.out_features:]
+            delta_s, delta_r = ds * gs, dr * gr
+        else:
+            delta_s = self.out_s(h) * gs
+            delta_r = self.out_r(h) * gr
         diag.update(gate_s=float(gs.detach()), gate_r=float(gr.detach()),
                     has_parameters=True)
         self._last = diag
@@ -123,3 +146,41 @@ class PlanConditionProjection(nn.Module):
 
     def diagnostics(self) -> Dict[str, Any]:
         return dict(self._last)
+
+
+# ---------------------------------------------------------------------------
+# R2-G7 / OP_088：共享 trunk + 分链出口的显式 opt-in 变体
+# ---------------------------------------------------------------------------
+class SplitHeadPlanConditionProjection(PlanConditionProjection):
+    """``h=P_shared(z), ΔS=P_S(h), ΔR=P_R(h)`` 的显式分链出口版本（默认不实例化）。
+
+    为什么要分链：S 链（out_s=1536）与 R 链（out_r=2304）的通道空间不同，
+    出口**不合并、不共享参数、不做 cat-GEMM 融合**；只有上游 trunk 是共享的。
+    这里把基类 ``G9_PLAN_SPLIT_HEADS`` 的执行层融合强制关掉，并把 ``h`` 暴露
+    为 ``last_h`` 便于审计。相对 R2BASE 默认路径零改动：老代码不引用本类，
+    state_dict key / 构造签名 / forward 签名全部继承基类。
+    回滚：不使用本类即可（或继续用 ``PlanConditionProjection``）。
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._fuse_heads = False
+        self.last_h: Optional[torch.Tensor] = None
+
+    def forward(self, plan: Any) -> PlanProjectionOutput:
+        feat, diag = self._pool(plan)
+        _w = self.trunk[0].weight
+        h = self.trunk(feat.to(device=_w.device, dtype=_w.dtype))
+        gs, gr = torch.tanh(self.gate_s), torch.tanh(self.gate_r)
+        delta_s = self.out_s(h) * gs
+        delta_r = self.out_r(h) * gr
+        diag.update(gate_s=float(gs.detach()), gate_r=float(gr.detach()),
+                    has_parameters=True)
+        self._last = diag
+        self.last_h = h.detach()
+        return PlanProjectionOutput(delta_s=delta_s, delta_r=delta_r, diagnostics=diag)
+
+    @property
+    def head_spaces(self) -> Dict[str, int]:
+        """S/R 出口维度不同 —— 合并出口在数学上不成立，仅此一处显式记录。"""
+        return {"S": self.out_s.out_features, "R": self.out_r.out_features}

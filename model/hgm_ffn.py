@@ -50,6 +50,18 @@ except Exception:  # 作为顶层模块导入
     from hom3 import GRNND
 
 
+def _recursive_gate2(a: torch.Tensor, b: torch.Tensor,
+                     c: torch.Tensor):
+    """两级递归门控（严格等价：b=b*sigmoid(a); c=c*sigmoid(b)）。
+
+    集中一处，便于后续单点替换为预计算/融合实现；不改变默认语义，
+    更高阶的 gnConv 仍只在 opt-in 分支使用。
+    """
+    b = b * torch.sigmoid(a)
+    c = c * torch.sigmoid(b)
+    return b, c
+
+
 class HGMMixer(nn.Module):
     """零初始化高阶门控混合分支（独立残差出口）。
 
@@ -75,6 +87,8 @@ class HGMMixer(nn.Module):
             nn.init.zeros_(self.dw.bias)
         else:
             self.dw = None
+        # 预计算：DWConv 的 reshape/permute 计划按 (B,T,H,W,r) 缓存。
+        self._grid_plan_cache = {}
         self.grn = GRNND(r, eps=eps)
         self.out = nn.Linear(r, dim, bias=False)
         nn.init.zeros_(self.out.weight)      # 关键：增量起步严格为 0
@@ -99,13 +113,17 @@ class HGMMixer(nn.Module):
         r = self.rank
         a, b, c = self.inp(self.norm(xin)).chunk(3, dim=-1)
         if self.dw is not None and g is not None and g[0] * g[1] * g[2] == n:
-            T, H, W = g
-            ar = a.view(B, T, H, W, r).permute(0, 1, 4, 2, 3) \
-                  .reshape(B * T, r, H, W)
+            T, H, W = int(g[0]), int(g[1]), int(g[2])
+            key = (B, T, H, W, r)
+            plan = self._grid_plan_cache.get(key)
+            if plan is None:
+                plan = ((B, T, H, W, r), (0, 1, 4, 2, 3), (B * T, r, H, W),
+                        (B, T, r, H, W), (0, 1, 3, 4, 2), (B, n, r))
+                self._grid_plan_cache[key] = plan
+            ar = a.view(*plan[0]).permute(*plan[1]).reshape(*plan[2])
             ar = ar + self.dw(ar)
-            a = ar.view(B, T, r, H, W).permute(0, 1, 3, 4, 2).reshape(B, n, r)
-        b = b * torch.sigmoid(a)
-        c = c * torch.sigmoid(b)
+            a = ar.view(*plan[3]).permute(*plan[4]).reshape(*plan[5])
+        b, c = _recursive_gate2(a, b, c)
         h = self.grn(a + b + c)                    # gnConv 两级递归门控
         out = self.out(h)                          # 零初始化 -> 0
 

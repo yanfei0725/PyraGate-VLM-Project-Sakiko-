@@ -96,6 +96,10 @@ class OnlineLowRankDistill(nn.Module):
         self._handles: List[torch.utils.hooks.RemovableHandle] = []
         self._s_act: List[Optional[torch.Tensor]] = [None] * n
         self._t_act: List[Optional[torch.Tensor]] = [None] * n
+        # 预计算：默认关闭路径每次都新建零标量；复用同一个只读零张量。
+        # 不是 buffer/parameter，不进 state_dict；加法不原地修改，梯度行为不变。
+        self._zero = torch.zeros((), dtype=torch.float32)
+        self._n_layers = n
 
     # ------------------------------------------------------------ 挂接管理
     def attach(self, student_blocks: Sequence[nn.Module],
@@ -159,15 +163,15 @@ class OnlineLowRankDistill(nn.Module):
         """
         if not self.enabled:
             self._clear_acts()
-            return torch.zeros((), dtype=torch.float32), {}
+            return self._zero, {}
         if not self.has_teacher:
             raise RuntimeError(
                 "[ldistill] 未挂载教师模型：在线中间层蒸馏需要冻结教师同步前向。"
                 "当前离线 v_teacher 缓存模式不支持在线层蒸馏；"
                 "如需层对齐，请先 attach() 教师 block，不要把本 loss 当 0 跑。")
-        n = len(self.layer_indices)
+        n = self._n_layers
         parts: dict = {}
-        total = torch.zeros((), dtype=torch.float32)
+        total = self._zero
         any_finite = False
 
         for i in range(n):

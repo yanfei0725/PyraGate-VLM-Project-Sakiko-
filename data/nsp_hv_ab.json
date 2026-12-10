@@ -1,0 +1,58 @@
+{
+  "title": "NSPH-V + focal log-frequency loss: 20-step controlled A/B",
+  "date": "2026-12-09",
+  "context": "Parent training backbone (video diffusion, rectified flow, v-parameterization). SXPL runs in the FFN slots as a low-rank replacement. This study changes only the loss objective; the SXPL core is unchanged.",
+  "design": {
+    "type": "single-variable controlled A/B",
+    "start_ckpt": "same step for both runs",
+    "steps": 20,
+    "cadence": "log every 2 steps, 11 log points",
+    "steady_state": "drop first point (cold start) and last point (save); median of 9 points",
+    "identical_variables": ["checkpoint", "seed", "data ledger", "noise/time-step sequence", "micro-batch 1", "accum 4", "all other flags"],
+    "only_variable": "loss objective (NSPH-V + f-loss + w(t) ON vs OFF)",
+    "unique_variable_proof": "sigma sequences identical at all 11 logged points between the two runs"
+  },
+  "methods": {
+    "NSPH-V": {
+      "scale": "s(t) = sqrt(EMA[mean(v*^2) | sigma bin] + eps), 8 bins, decay 0.99, updated from target only (not prediction error)",
+      "error": "Pseudo-Huber rho_delta(r) = delta^2 (sqrt(1+(r/delta)^2)-1), delta=1, defined on normalized residual r=(v_theta-v*)/s(t); asymptotic linear for large r",
+      "noise_weight": "w(t) = clip(gamma/(SNR(t)+gamma), 0.25, 1.0), SNR proxy (1/sigma)^2, gamma=5",
+      "final": "L = E_t[ w(t) * mean(rho_delta(r)) ]"
+    },
+    "f-loss": {
+      "source": "Focal Log-Frequency Loss, arXiv:2609.02748 Eq.3",
+      "adaptation": "per-frame 2D FFT on x0-hat vs x0 (x0-hat = x_t - sigma*v_pred, no parameterization switch)",
+      "formula": "L_f = sum [ (1/max(sigma,0.1)^2) * (e/max(e).detach()) * log(1+e) ], e=|F_pred-F_target|",
+      "weight": 0.1
+    }
+  },
+  "results_steady_state_median": {
+    "gnorm": {"A_new": 8.556, "B_rollback": 10.196, "delta_pct": -16.1, "note": "stable gradient, expected from Pseudo-Huber large-error linearization"},
+    "cos_prediction": {"A_new": 0.7112, "B_rollback": 0.7131, "delta": -0.0019, "note": "prediction quality not degraded"},
+    "step_time_s": {"A_new": 11.06, "B_rollback": 11.15, "delta_pct": -0.8, "note": "parity"},
+    "peak_memory_GB": {"A_new": 16.5, "B_rollback": 16.5},
+    "OOM_NaN_skipped": {"A_new": [0, 0, 0], "B_rollback": [0, 0, 0]}
+  },
+  "mechanism_evidence": {
+    "high_noise_sigma_0p899": {"w": 0.799, "huber": 0.144},
+    "low_noise_sigma_0p200": {"w": 0.323, "huber": 0.266},
+    "scale_EMA_nsS": "1.347 -> 1.376 over training, persisted in checkpoint"
+  },
+  "per_step_gnorm": {
+    "step": [2878, 2880, 2882, 2884, 2886, 2888, 2890, 2892, 2894, 2896, 2897],
+    "A_new": [0.864, 8.556, 6.041, 12.961, 4.404, 8.802, 1.982, 10.582, 10.487, 1.366, 0.956],
+    "B_rollback": [3.975, 12.938, 2.768, 16.271, 16.549, 10.196, 8.679, 8.155, 11.185, 2.580, 3.765],
+    "sigma_mean": [0.309, 0.396, 0.402, 0.899, 0.461, 0.499, 0.430, 0.200, 0.855, 0.258, 0.561]
+  },
+  "honest_boundaries": [
+    "loss values are NOT comparable across groups (different metric definitions); do not claim loss reduction",
+    "20 steps is transient, not proof of better final quality or convergence speed",
+    "gradient-norm reduction is causal (single variable) but its effect on final convergence is unproven",
+    "semantic control / generation quality require counterfactual test + fixed-noise eval + human visual review"
+  ],
+  "figures": [
+    "assets/chart_ab_gnorm.svg",
+    "assets/chart_noise_adaptation.svg"
+  ],
+  "all_values_measured": true
+}

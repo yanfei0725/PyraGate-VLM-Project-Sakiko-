@@ -1,9 +1,9 @@
-# 模型卡 · PyraGate-VLM（Sakiko 3.653B SDS 主干）
+# 模型卡 · PyraGate-VLM（Sakiko 2.615B SDS 主干，v3.4）
 
-> Model card — 中文为主，关键术语附英文。最后更新：2026-12-08 · 架构 v3.0 / 实测阶段 v3.1 / 语义链修复 v3.2 · License: BUSL-1.1
+> Model card — 中文为主，关键术语附英文。最后更新：2026-12-11 · 架构 v3.0 / 诊断 v3.1 / 语义修复 v3.2 / 条件链 v3.3 / FFN 与频域口径 v3.4 · License: BUSL-1.1
 >
-> 版本口径：v3.0 架构快照；v3.1 全模块接线与训练诊断；**v3.2 语义条件链修复与训练稳定性工程**。
-> **画质尚未达标，未收敛，权重未发布**。v3.2 完整口径见 [`V3_2_RELEASE_NOTES.md`](V3_2_RELEASE_NOTES.md)，评测见 §6 / §8。
+> 版本口径：v3.0 架构快照 3.653B；v3.4 真实 ckpt 全参数 **2,615,125,364（2.615B）**。
+> **画质尚未达标，未收敛，权重未发布**。v3.2 完整口径见 [`V3_2_RELEASE_NOTES.md`](V3_2_RELEASE_NOTES.md)，v3.4 变更见 [`CHANGELOG.md`](../CHANGELOG.md)。
 
 ## 1. 模型概述
 
@@ -12,8 +12,8 @@
 | 模型名 | PyraGate-VLM 主干（架构代号 **Sakiko**） |
 | 架构 | **SDS 单-双-单**：共享 stem 8 层（3072）→ 非对称双链核心 12 层 → 共享 tail 8 层 |
 | 双链核心 | S 链 Structure（dim 1536，JointAttention）+ R 链 Rendering（dim 2304，SpatialAttention）；低秩跨链通信 rank=256，每 2 层耦合一次 |
-| 参数量 | **3.653B**（meta device 精确统计 3,652,972,704） |
-| 隐层 | stem/tail dim 3072 · 24 heads · FFN HG-ConvGLU-S（空间 depthwise + GLU 门控） |
+| 参数量 | v3.4 真实 ckpt **2.615B（2,615,125,364）**；v3.0 快照 3.653B（3,652,972,704） |
+| 隐层 | stem/tail dim 3072 · 24 heads · FFN 槽位 v3.4 为 SXPL/DPLCore 6.425M/块 + 四层叠加回填；旧 HG-ConvGLU-S 可回滚 |
 | 注意力 | 2+1D 时空分解（S 链 joint / R 链 spatial）+ 可选 GSA 门控混合；3D RoPE（t/h/w 分频，实数 fp32 表） |
 | 条件注入 | 教师式 AdaLN：共享两层 embedder + 每块 (1,6,dim) 零初始化表；可选 VLM 北大桥（4096→3072）per-token CrossAttn |
 | 计划条件 | `plan_cond_proj` 从统一 `WorldStateEncoding` 只读派生几何（`n3d_view`），零初始化 S/R 双出口注入；默认关 |
@@ -21,6 +21,13 @@
 | 目标范式 | 流匹配（Flow Matching）速度场预测，20 步采样对齐教师 |
 | 语言/实现 | Python / 纯 PyTorch（无 diffusers、flash-attn 硬依赖） |
 | License | **BUSL-1.1**（Business Source License 1.1；Change License: GPL-3.0-or-later，Change Date: 2030-01-01） |
+
+### v3.4 关键口径
+
+- **FFN 槽位**：16 块原 4× SwiGLU FFN（75.553M/块）→ SXPL 同维传播（6.425M/块）；四层叠加回填为 SwiGLU low-rank（+18.87M/块）、ParallelMultiCore（every 4）、R2 joint（every 4）、PL-X 四组件（every 8，默认开且零起步，`|PLX(x)|max=0`）。PL-X 实测慢约 21%（优化器/分组扫描），尚无端到端 A/B。
+- **频域**：生成主干无 FFT，统一 DCT / WPT / LWT；J19 由 rFFT 改 1D DCT-II（`PYRAGATE_J19_SIGNAL=fft` 可回滚），实测不更快不省显存。唯一 FFT 在可选训练损失 f-loss（per-frame 2D FFT），不在生成路径。
+- **前沿目标**：NSPH-V + focal log-frequency 的 20 步单变量 A/B：gnorm 8.556 vs 10.196（-16.1%），cos / 步时 / 峰值显存持平；loss 数值跨组不可比，不宣称画质提升。对比图见 [gnorm](../assets/chart_loss_ab_gnorm_steps.svg)、[steady](../assets/chart_loss_ab_steady.svg)、[noise](../assets/chart_loss_noise_adapt.svg)。
+- **仍不达标**：step54 能出视频但仍是彩色马赛克；HX7 projection 与 PAE 均冻结恒等；默认 b=2/a=1 OOM，step50 用 micro-batch=1/accum=2。
 
 ## 2. 结构示意
 

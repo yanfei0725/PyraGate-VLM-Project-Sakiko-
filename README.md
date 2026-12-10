@@ -4,15 +4,15 @@
 
 纯 PyTorch 实现的视频流匹配 DiT 主干。无 diffusers / flash-attn 硬依赖，可在纯 CPU 上实例化与自检；GPU 前向与训练管线已在 AMD Radeon RX 7900 XT（ROCm 7.2.1，Windows）上实测。
 
-> **版本口径**：v3.0 = 架构快照（3.653B SDS 主干）；v3.1 = 全模块接线 + 训练/诊断实测阶段；**v3.2 = 语义条件链修复与训练稳定性工程**（2026-12-08）。**画质仍未达标**，详见 [`docs/V3_2_RELEASE_NOTES.md`](docs/V3_2_RELEASE_NOTES.md) 与下方「诚实边界」。
+> **版本口径**：v3.0 = 架构快照（3.653B SDS 主干）；v3.1 = 全模块接线与训练诊断；v3.2 = 语义条件链修复与训练稳定性；v3.3 = L2 token 条件 / 结构化字段槽位 / 死模块清理（2026-12-08）；**v3.4（本次同步）= SXPL 低秩 FFN 替换 + 四个容量回填 + HELIOS-X/PAE/投影接线 + 频域口径澄清 + 前沿训练目标**（2026-12-11）。**权重未发布，画质仍未达标**。
 >
-> v3.2 要点：修复语义注入器零初始化梯度死锁（gate 与 proj 互锁、训练 2202 步仍精确为 0）；UMT5-XXL Enhanced 多层语义 token + 双向 refiner；自研 iSARA-BSA 语义对齐权重沿革 0.05→0.18→0.20（CLI flag 字面 `--repa-weight`，非社区 REPA）；EMA 默认关改 Adafactor+LR Decay+Raw；X3D 热路径真实复用 A/B 省 1.22s/采样（9.3%）；VAE tiled 提速 1.67×。**权重未发布**。
+> v3.4 要点：主干 FFN 从 75.553M/块降到 6.425M/块（SXPL 同维传播），再用 SwiGLU low-rank backfill / ParallelMultiCore / R2 joint / PL-X 四层叠加补回容量；PL-X 默认开但 `tanh(out_gate)` 零起步（实测 step0 `|PLX(x)|max=0`）。生成主干**无 FFT**，统一用 DCT / WPT / LWT；J19 残差已由 rFFT 改为 1D DCT-II（`PYRAGATE_J19_SIGNAL=fft` 可回滚）。可选 f-loss 训练目标含一个 per-frame 2D FFT，详见 §「频域口径」。新目标 NSPH-V + focal log-frequency 的 20 步单变量 A/B 见 §「前沿训练目标」。**当前模型全参数量以真实 ckpt 实测 2,615,125,364（2.615B）为准**，v3.0 的 3.653B 是改造前快照。
 
 ## 模型概览（v3.0）
 
-- **规模**：3.653B（meta device 精确统计 3,652,972,704）。**SDS 单-双-单**拓扑：共享 stem 8 层（dim 3072）→ 非对称双链核心 12 层 → 共享 tail 8 层。
+- **规模**：当前真实 ckpt 全参数 **2.615B（2,615,125,364）**；v3.0 架构快照为 3.653B（3,652,972,704）。**SDS 单-双-单**拓扑：共享 stem 8 层（dim 3072）→ 非对称双链核心 12 层 → 共享 tail 8 层。
 - **双链核心**：S 链（Structure，dim 1536，JointAttention）+ R 链（Rendering，dim 2304，SpatialAttention）；低秩跨链通信 rank=256，每 2 层耦合一次（12 层共 6 组双向通信）。
-- **FFN**：HG-ConvGLU-S（空间 depthwise 卷积 + GLU 门控；R 链额外挂时间算子，`gate_temporal` 零初始化 → 起步严格恒等）。
+- **FFN（v3.4 现状）**：16 个 enc/dec 块的原 4× 扩张 SwiGLU FFN（75.553M/块）已替换为 SXPL/DPLCore 同维结构化传播（6.425M/块，`no_ffn_expansion=True`）。容量由四个**叠加**组件补回，详见下节；旧 HG-ConvGLU-S 仍可由 `ffn_type=hg/swiglu` 回滚。
 - **条件注入**：教师式 AdaLN——共享两层 embedder + 每块 `(1,6,dim)` 零初始化小表（替代逐块 `Linear(dim, 6dim)`，省 ~1.45B 参数）。
 - **注意力**：2+1D 时空分解；3D RoPE 按 t/h/w 三段分频，实数 fp32 共享表（batch 广播、无逐样本循环）。
 - **输出头**：`FullGatedTokenHead`（77.27M，可训练 22.39M）+ 速度场主头 + 时序辅助头 + DDT 式高频细节残差头（均零门控起步，初始严格恒等）。
@@ -32,6 +32,42 @@
 | `asp_compiler.py` | 真 prompt → `ASPPlan` 编译与注入 | `tools/sample_video.py` | `--asp-plan` |
 
 `arch_boundaries.py` 提供边界契约校验：生产消费者计数（`n_unwired`）、开关默认值、null 契约、侧车契约。
+
+## FFN 槽位与容量回填（v3.4）| FFN slot and capacity backfill
+
+EN: `_SXPLFFN` (`ffn_type=sxpl`) replaces the original 4× SwiGLU FFN in all 16 encoder/decoder blocks. One block's FFN drops from **75.553M to 6.425M** params, flipping FFN:attn from 2:1 to 1:6. Four **additive** components restore capacity (not alternatives):
+
+| # | Component | Placement | Contribution | Rollback |
+|---|---|---|---|---|
+| 0 | SXPL / DPLCore (main body) | 6.425M/block, all 16 | `y = core(x, grid)` | `ffn_type=hg/swiglu` |
+| 1 | SwiGLU low-rank backfill | +18.87M/block, all 16 | `y += exp_up(silu(exp_gate(x))·exp_down(x))` | `PYRAGATE_SXPL_FFN_EXPAND=0` |
+| 2 | ParallelMultiCore | every 4 blocks | `y += W_o[αA(H)+βB(H)+γC(H)]` | `PYRAGATE_MULTICORE_EVERY=0` |
+| 3 | R2 joint J15/18/19/23 | every 4 blocks | four zero-init residual operators; J19 = frequency-aware detail reconstruction | `PYRAGATE_R2_JOINT_EVERY=0` |
+| 4 | PL-X four components | every 8 blocks (2 of 16), default-on | `y += tanh(out_gate)·damping·(multi_rate + cross_mem + rank_expand)` | `PYRAGATE_PLX_EVERY=0` / `PYRAGATE_PLX=0` |
+
+PL-X starts at exact identity via `out_gate=zeros(1)`; measured step-0 `|PLX(x)|max = 0.0`, and `PYRAGATE_PLX_ZEROSTART=0` restores the old non-identity behavior. **Honest cost**: enabling PL-X slowed the parent stack ~21% (new params entering the optimizer plus group scanning; the operator itself is only 1.64 ms/block). No end-to-end 20-step A/B has been run on PL-X.
+
+中文：SXPL 是同维结构化传播，不做 FFN 的 4× 扩张；单块 FFN 从 75.553M 降到 6.425M，所以要补的是 **FFN 前馈容量**，而不是给 SXPL 补容量。上表四行回填与 SXPL 主体是叠加关系。PL-X 默认开但零起步，实测不扰动父 ckpt；~21% 步速代价来自优化器与参数扫描，尚未做端到端 A/B，不宣称提速。
+
+## 频域口径：生成主干无 FFT | No FFT in the generation backbone
+
+EN: The frequency representation of the generation path uses **DCT / WPT / LWT**, not FFT. `SAKIKO_SPECTRUM_BACKEND` defaults to `wpt`; the J19 residual formerly ran `torch.fft.rfft` and was switched on 2026-12-11 to 1-D DCT-II (`dct1_seq`), rollback `PYRAGATE_J19_SIGNAL=fft`. DCT was **not** measured faster or more memory-efficient — the benefit is semantic consistency and removing complex backward, not a speed/memory win. The only FFT in the project is inside the **optional training objective** `f_loss` (`model/x0_fourier_band_loss.py`): a per-frame 2-D FFT of `x0_hat` vs `x0`. The precise claim is therefore: **no FFT in the generation backbone; the optional frequency loss uses a 2-D FFT.**
+
+中文：生成主干**没有 FFT**，频域表征统一走 DCT / WPT / LWT；J19 已从 rFFT 换成 1D DCT-II，且实测没有更快或更省显存，收益只是口径一致、去掉复数反向。唯一例外是**训练损失** f-loss 里的一层 per-frame 2D FFT，它不在生成路径上。不能笼统说“全项目零 FFT”。
+
+## 前沿训练目标（v3.4）| Frontier training objectives
+
+| Objective | Mechanism | Measured effect |
+|---|---|---|
+| **NSPH-V** (Noise-Scaled Pseudo-Huber V-Loss) | σ-bucket target-only EMA scale + Pseudo-Huber + bounded SNR weight | strict 20-step single-variable A/B: gnorm **8.556 vs 10.196 (-16.1%)** |
+| **f-loss** (Focal Log-Frequency) | per-frame 2-D FFT, `e=\|F_pred−F_target\|`, focus by detached error envelope | included in the A/B; emphasizes high-frequency structure |
+| **Soft-Min-SNR** | smooth σ-dependent weighting | paired with the above in the same recipe |
+
+Same checkpoint, seed, σ sequence, 11 log points, median of 9: cos **0.7112 vs 0.7131**, step time **11.06 vs 11.15 s**, peak memory **16.5 GB** — all unchanged. Loss values are **not comparable across groups** because NSPH-V changes the metric definition; the result supports a gradient-norm change only, **not** a claim of better video quality.
+
+![Per-step grad norm A/B](assets/chart_loss_ab_gnorm_steps.svg)
+![Steady-state A/B summary](assets/chart_loss_ab_steady.svg)
+![Noise adaptation](assets/chart_loss_noise_adapt.svg)
 
 ## v3.1 实测状态（2026-12-03）
 
@@ -57,7 +93,13 @@
 | `model/uvit3d.py` | 向后兼容垫片（24 行，`sys.modules` 指向 `sakiko`，与 `sakiko` 同一模块实例） |
 | `model/helios_sds.py` | SDS 核心：`LowRankCrossComm` / `SDSCoreBlock` / `SDSMerge` / `SDSUnify` |
 | `model/helios_full.py` | HELIOS 完整双螺旋：`CrossStrandInterface` / `UnifiedX0Head` |
-| `model/hg_convglu.py` | HG-ConvGLU FFN（SDS / HELIOS 默认） |
+| `model/hg_convglu.py` | HG-ConvGLU FFN（旧路径，可由 `ffn_type=hg` 回滚） |
+| `model/plx.py` | PL-X 四组件：多速率状态 / 跨深度记忆 / 自适应阻尼 / 选择性容量；默认开、零起步 |
+| `model/multi_core.py` / `model/dpl.py` / `model/dpl_x.py` | ParallelMultiCore 三核并行与 DPL 传播核（SXPL 的本地实现） |
+| `model/helios_x/` | HELIOS-X：核心残差旁路 C1/C2/C4、GCF2、PAE（B timeline + C video_cond）、functional projection、UEIR、world state；PAE/projection 冻结，不训练 |
+| `model/helios_x_bridge.py` / `helios_x_ext_bridge.py` | HELIOS-X 与主模型/采样端的接线桥 |
+| `model/comfy_compat.py` | ComfyUI fork 缺 `comfy_aimdo` / `comfy_kitchen` 时的最小导入桩（回滚 `PYRAGATE_COMFY_STUB=0`） |
+| `model/reversible_main.py` / `hetero_reversible.py` | 异构可逆主干与省激活反向；与 block checkpoint 互斥 |
 | `model/full_gated_head.py` | 完整门控输出头（通道频域 / 头尺度 / 组掩码 / 时域调制 / Sobel / 金字塔等） |
 | `model/text_cross_attn.py` | 文本 cross-attn、低秩线性、tier context tokens、σ 滑动 adapter |
 | `model/vlm_bridge.py` | VLM 接入：北大桥（4096→3072）+ 多尺度分层注入器 |
@@ -124,6 +166,8 @@ Paths for data / checkpoints / teacher weights are supplied at runtime via CLI a
 4. **GSA 为骨架实现**：门控源当前用条件向量，可换 per-token 特征；与 2+1D 的对照需真消融。
 5. **VAE 仅路径配置**：解码 / tiled decode 属部署链，不在本骨架内。
 6. 部署侧机制（调度 / 缓存 / 校验链 / 输出后处理）见技术白皮书，不在本仓库代码范围内。
+7. **v3.4 仍未证明能力**：HELIOS-X 线路最高 ckpt 为 step54，可出视频但画面仍是彩色马赛克；这证明链路通，不证明模型学到了语义或运动。HX7 projection 仅完成严格配对校准与 plan/pins 产物，**仍是恒等、冻结、未训练、未 A/B 出图**；PAE B/C 已接线但同样冻结零 delta。
+8. **显存仍有缺口**：默认 b=2/a=1 在实测中 OOM，step50 稳定 ckpt 使用 micro-batch=1 / accum=2 的等价配置；权重常驻约 4.3GB，纯前向激活净增约 1.8GB，峰值来自全尺寸激活在线共存而非单个模块。三次省中间张量改写实测零峰值收益。
 
 ## 架构对照
 
@@ -147,11 +191,11 @@ Paths for data / checkpoints / teacher weights are supplied at runtime via CLI a
 
 ```bibtex
 @software{pyragate_vlm_sakiko_v3,
-  title   = {PyraGate-VLM (Project Sakiko): a 3.653B SDS single-dual-single
+  title   = {PyraGate-VLM (Project Sakiko): a 2.615B SDS single-dual-single
              3D DiT backbone for video flow matching},
   author  = {{yanfei0725}},
   year    = {2026},
-  version = {3.2},
+  version = {3.4},
   license = {BUSL-1.1},
   url     = {https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-}
 }

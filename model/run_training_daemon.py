@@ -39,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # Python312 拉起，sys.executable 会指向无 ROCm 的解释器 → import torch 失败 →
 # 子进程假死 → daemon 反复拉起形成套娃链（2026-11-22 实测事故）。故优先固定
 # 到与 train_backbone 同目录下的已知 venv python。
-_VENV_PY = os.environ.get("PYRAGATE_PYTHON", "")
+_VENV_PY = r"K:\ComfyUI-rocm\venv\Scripts\python.exe"
 if os.path.isfile(_VENV_PY):
     PY = _VENV_PY
 else:

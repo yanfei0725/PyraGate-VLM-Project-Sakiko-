@@ -68,6 +68,8 @@ class HGConvGLU(nn.Module):
         self.adaptive = bool(adaptive)
         self.dual_act = bool(dual_act)
         self.needs_grid = self.spatial or self.temporal
+        # 预计算：grid -> reshape/permute 计划缓存，避免逐 token step 重建形状元组。
+        self._grid_plan_cache = {}
 
         cb = max(1, round(self.dim * self.cb_ratio))
         if self.adaptive and layer_idx is not None and total_layers:
@@ -127,27 +129,35 @@ class HGConvGLU(nn.Module):
         if not self.needs_grid:
             return g
         B, N, Cw = g.shape
-        T, H, W = grid
+        T, H, W = int(grid[0]), int(grid[1]), int(grid[2])
         if T * H * W != N:
             raise ValueError(f"HGConvGLU grid {grid} -> {T*H*W} != token N {N}")
+        key = (B, T, H, W, Cw)
+        plan = self._grid_plan_cache.get(key)
+        if plan is None:
+            plan = ((B, T, H, W, Cw), (0, 1, 4, 2, 3),
+                    (B * T, Cw, H, W), (B, T, Cw, H, W),
+                    (B, T, Cw, H, W), (0, 2, 1, 3, 4),
+                    (0, 1, 3, 4, 2), (B, N, Cw))
+            self._grid_plan_cache[key] = plan
         # token 顺序与 uvit3d patchify 一致：view(B,T,H,W,C) 行优先。
-        g4 = g.view(B, T, H, W, Cw).permute(0, 1, 4, 2, 3)  # [B,T,Cw,H,W]
+        g4 = g.view(*plan[0]).permute(*plan[1])  # [B,T,Cw,H,W]
         if (self.gate_spatial is not None
                 and os.environ.get("SAKIKO_DISABLE_DEPTHWISE") != "1"):
             # 2026-12-03 NaN 定位：ROCm + expandable_segments + depthwise conv
             # 的 bf16 回退路径疑似产生 NaN。该开关只绕过前向，权重与 ckpt 完全不变。
-            gs = self.gate_spatial(g4.reshape(B * T, Cw, H, W))
-            gs = gs.view(B, T, Cw, H, W)
+            gs = self.gate_spatial(g4.reshape(*plan[2]))
+            gs = gs.view(*plan[3])
             g4 = g4 + gs
         if self.gate_temporal is not None:
-            g4_t = g4.permute(0, 2, 1, 3, 4)  # [B,T,Cw,H,W] -> [B,Cw,T,H,W]
-            gt = self.gate_temporal(g4_t)      # Conv3d 需要通道在第 2 维
-            gt = gt.permute(0, 2, 1, 3, 4)      # 回到 [B,T,Cw,H,W]
+            g4_t = g4.permute(*plan[5])  # [B,T,Cw,H,W] -> [B,Cw,T,H,W]
+            gt = self.gate_temporal(g4_t)  # Conv3d 需要通道在第 2 维
+            gt = gt.permute(*plan[5])      # 回到 [B,T,Cw,H,W]
             if self.temporal_gate is not None:
                 g4 = g4 + torch.tanh(self.temporal_gate) * gt
             else:
                 g4 = g4 + gt
-        return g4.permute(0, 1, 3, 4, 2).reshape(B, N, Cw)
+        return g4.permute(*plan[6]).reshape(*plan[7])
 
     def forward(self, x: torch.Tensor,
                 t_cond: Optional[torch.Tensor] = None,
@@ -233,3 +243,106 @@ def build_hg_convglu(dim: int, hidden_dim: Optional[int] = None,
                          adaptive=True, layer_idx=layer_idx,
                          total_layers=total_layers, dual_act=dual_act)
     raise ValueError(f"未知 HG-ConvGLU 版本: {version} (期望 S/ST/A)")
+
+
+# ----------------------------------------------------------------------
+# J-09 Factorized Higher-Order Interaction Core（opt-in，独立类，默认不进主干）
+# ----------------------------------------------------------------------
+class FactorizedHigherOrderCore(nn.Module):
+    """J-09 分解式高阶交互核：Y = W_o[ Σ_{r=1..R} Π_{k=1..K} U_{r,k}(X) ]。
+
+    与 HGConvGLU 的关系：K=2、act="silu" 时每秩为 ``silu(U1)⊙U2``，
+    即当前 GLU 门控的 2 阶近似；K=3 为低秩三阶交互；``spatial_cond=True``
+    时其中一个因子经过 3x3 DWConv（空间条件高阶）。
+
+    本类为**新增 opt-in 独立类**：不注册到任何主干、不改 HGConvGLU 默认路径。
+    ``zero_init=True``（默认）时 W_o 零初始化 -> 起步输出严格为 0，
+    作为残差分支接入时恒等；回滚 = 不实例化，或保持 W_o=0。
+
+    Args:
+        dim: 输入/输出通道。
+        rank: 交互秩 R。
+        order: 阶数 K（>=1）。
+        inner: 每个因子的宽度（默认 dim）。
+        act: 因子激活；"none" 严格按公式连乘，"silu"/"tanh" 得到门控式交互。
+        spatial_cond: 是否给第 0 个因子加空间 3x3 DWConv（需 grid）。
+        bias: U / W_o 线性层是否带 bias。
+        zero_init: W_o 是否零初始化（opt-in 残差安全）。
+    """
+
+    def __init__(self, dim: int, rank: int = 4, order: int = 2,
+                 inner: Optional[int] = None, act: str = "silu",
+                 spatial_cond: bool = False, bias: bool = False,
+                 zero_init: bool = True):
+        super().__init__()
+        self.dim = int(dim)
+        self.rank = max(1, int(rank))
+        self.order = max(1, int(order))
+        self.inner = int(inner) if inner is not None else self.dim
+        self.act = str(act)
+        if self.act not in ("none", "silu", "tanh"):
+            raise ValueError(f"act must be none|silu|tanh, got {self.act!r}")
+        self.spatial_cond = bool(spatial_cond)
+        # R 组、每组 K 个因子投影 U_{r,k}: dim -> inner。
+        self.factors = nn.ModuleList([
+            nn.ModuleList([
+                nn.Linear(self.dim, self.inner, bias=bias)
+                for _ in range(self.order)
+            ]) for _ in range(self.rank)
+        ])
+        if self.spatial_cond:
+            self.spatial = nn.Conv2d(self.inner, self.inner, kernel_size=3,
+                                     padding=1, groups=self.inner, bias=False)
+            nn.init.zeros_(self.spatial.weight)  # 残差式 -> 起步严格恒等
+        else:
+            self.spatial = None
+        self.w_o = nn.Linear(self.inner, self.dim, bias=bias)
+        if zero_init:
+            nn.init.zeros_(self.w_o.weight)
+            if self.w_o.bias is not None:
+                nn.init.zeros_(self.w_o.bias)
+
+    def extra_repr(self) -> str:
+        return (f"dim={self.dim} R={self.rank} K={self.order} "
+                f"inner={self.inner} act={self.act} spatial={self.spatial_cond}")
+
+    def forward(self, x: torch.Tensor,
+                grid: Optional[Tuple[int, int, int]] = None) -> torch.Tensor:
+        if x.dim() == 5:
+            B, T, H, W, C = x.shape
+            N = T * H * W
+            xin = x.reshape(B, N, C)
+            g = (T, H, W)
+        elif x.dim() == 3:
+            B, N, C = x.shape
+            xin = x
+            g = tuple(int(v) for v in grid) if grid is not None else None
+        else:
+            raise ValueError("FactorizedHigherOrderCore 输入须为 [B,N,C] 或 [B,T,H,W,C]")
+        if self.spatial is not None:
+            if g is None or g[0] * g[1] * g[2] != N:
+                raise ValueError("spatial_cond=True 需有效 grid=(T,H,W) 且 T*H*W==N")
+            T, H, W = g
+
+        total = None
+        for r in range(self.rank):
+            prod = None
+            for k in range(self.order):
+                u = self.factors[r][k](xin)
+                if self.spatial is not None and k == 0:
+                    ur = u.view(B, T, H, W, self.inner).permute(0, 1, 4, 2, 3)
+                    ur = ur.reshape(B * T, self.inner, H, W)
+                    ur = ur + self.spatial(ur)
+                    u = ur.reshape(B, T, self.inner, H, W).permute(0, 1, 3, 4, 2)
+                    u = u.reshape(B, N, self.inner)
+                if k < self.order - 1:
+                    if self.act == "silu":
+                        u = F.silu(u)
+                    elif self.act == "tanh":
+                        u = torch.tanh(u)
+                prod = u if prod is None else prod * u
+            total = prod if total is None else total + prod
+        out = self.w_o(total)
+        if x.dim() == 5:
+            out = out.reshape(B, T, H, W, C)
+        return out

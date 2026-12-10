@@ -11,7 +11,7 @@
   7. 参数量零新增（in_attn 开关不改参数）
 
 运行：
-  "/k/ComfyUI-rocm/venv/Scripts/python.exe" selftest_crossmodal_attn.py
+  python selftest_crossmodal_attn.py
 """
 import os
 os.environ["HIP_VISIBLE_DEVICES"] = ""

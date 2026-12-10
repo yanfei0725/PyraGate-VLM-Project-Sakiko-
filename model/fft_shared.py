@@ -9,6 +9,12 @@ FreqFormer 路由描述符原本各自对同一张量做一次 ``torch.fft.rfft2
 一次 FFT 算完后缓存，所有下游消费方共用同一组 ``x0hat / 掩膜 / 分量 / 占比 /
 低频 IFFT / 相位角``，杜绝重复 FFT 占显存、耗算力。
 
+★ 2026-12-11 澄清（避免再误读）：默认 ``SAKIKO_SPECTRUM_BACKEND=wpt``，
+x0_fourier_band_loss 直接 early-return 到 wavelet_loss，**本缓存默认配置下不会被调用**；
+只有显式设 ``SAKIKO_SPECTRUM_BACKEND=fft`` 回退旧行为时才走这里。
+模型里唯一默认真执行 rFFT 的是 R2-J19 残差旁路（sakiko.py，沿 token 维），
+与本文件的空间 rfft2 频域损失是两件事。
+
 形状与频带口径（与 ``x0_fourier_band_loss.py`` 完全一致）
 ---------------------------------------------------------
 - 输入 ``x0``: 5D ``[B, C, T, H, W]``；rfft2 只作用于最后两维 ``(H, W)``，

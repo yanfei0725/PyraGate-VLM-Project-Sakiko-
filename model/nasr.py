@@ -114,12 +114,22 @@ class NASRRouter(nn.Module):
         # 不能让 warmup 静默恒为 0（开了 NASR 却完全无注入）：未给外部步号时
         # 用内部单调计数兜底，并在 diagnostics 里显式写出 step_source。
         self._local_step = 0
+        # 路由统计缓存：先验与 warmup 只依赖标量/分组，逐 step 重算是浪费。
+        self._prior_cache: Dict[tuple, Dict[str, Dict[str, float]]] = {}
+        self._warm_cache: Dict[int, float] = {}
 
     # ---- 先验：σ 分层 + 任务类型（可核对，不含学习参数） ----
     def _base_prior(self, sigma: float, task: str) -> Dict[str, Dict[str, float]]:
+        key = (float(sigma), str(task), self.groups)
+        hit = self._prior_cache.get(key)
+        if hit is not None:
+            # 返回副本，保持"每次返回新 dict"的原语义，防止调用方改写污染缓存。
+            return {c: dict(v) for c, v in hit.items()}
         if task == "uncond":
             # 严格 Null：不注入任何语义，不给"低置信度兜底"留口子。
-            return {c: {g: 0.0 for g in self.groups} for c in ("s", "r")}
+            out = {c: {g: 0.0 for g in self.groups} for c in ("s", "r")}
+            self._prior_cache[key] = out
+            return {c: dict(v) for c, v in out.items()}
         s_hi = sigma                       # 高噪声：全局语义优先
         s_lo = 1.0 - sigma                 # 低噪声：局部视觉优先
         base = {
@@ -132,12 +142,23 @@ class NASRRouter(nn.Module):
                   "state": 0.30 + 0.30 * s_hi, "spb": 0.35 + 0.30 * s_hi,
                   "plan": 0.30 + 0.30 * s_hi},
         }
-        return {c: {g: base[c].get(g, 0.0) for g in self.groups} for c in ("s", "r")}
+        out = {c: {g: base[c].get(g, 0.0) for g in self.groups} for c in ("s", "r")}
+        self._prior_cache[key] = out
+        return {c: dict(v) for c, v in out.items()}
 
     def warmup_scale(self, step: int) -> float:
+        key = int(step)
+        hit = self._warm_cache.get(key)
+        if hit is not None:
+            return hit
         if self.warmup_steps <= 0:
-            return 1.0
-        return float(min(1.0, max(0.0, step / self.warmup_steps)))
+            v = 1.0
+        else:
+            v = float(min(1.0, max(0.0, step / self.warmup_steps)))
+        if len(self._warm_cache) >= 4096:
+            self._warm_cache.clear()
+        self._warm_cache[key] = v
+        return v
 
     @torch.no_grad()
     def forward(self, *, sigma: float,
@@ -221,3 +242,81 @@ class NASRRouter(nn.Module):
 
     def diagnostics(self) -> Dict[str, Any]:
         return dict(self._last)
+
+
+# ----------------------------------------------------------------------
+# OP_083 opt-in：预算路由 b_i = Budget(u_i, c_i, sigma, r_i)（非 MoE）
+# ----------------------------------------------------------------------
+class NASRBudgetRouter(nn.Module):
+    """预算路由（opt-in，非 MoE，不改 NASRRouter 默认行为）。
+
+    b_i = Budget(u_i, c_i, sigma, r_i)：按效用 / 置信度 / 噪声 / 可靠性为每条链
+    的分组分配注入预算；组内 softmax 保证 Σ_i b_i = budget[chain]，并逐组夹到
+    caps[chain] 以内（方案禁止把 gate 上限设为 1）。**不引入专家 dispatch**。
+
+    不实例化即回滚：默认 NASRRouter 路由逻辑与 state_dict 完全不变。
+
+    输入：
+        u: [B,G] 或 [G] 效用；c: 置信度；r: 可靠性；sigma: 标量或 [B]。
+    输出：
+        dict(weights={chain:{group: tensor[B]}}, budget=..., diagnostics=...)
+    """
+
+    def __init__(self, groups: Sequence[str] = NASR_GROUPS,
+                 budget: Optional[Mapping[str, float]] = None,
+                 caps: Optional[Mapping[str, float]] = None,
+                 hidden: int = 32) -> None:
+        super().__init__()
+        self.groups = tuple(groups)
+        if not self.groups:
+            raise ValueError("groups must be non-empty")
+        self.budget = dict({"s": 0.35, "r": 0.25} if budget is None else budget)
+        self.caps = dict({"s": 0.35, "r": 0.25} if caps is None else caps)
+        for chain in ("s", "r"):
+            b, c = float(self.budget[chain]), float(self.caps[chain])
+            if not 0.0 < b <= c:
+                raise ValueError("budget must be in (0, cap]")
+            if not 0.0 < c < 1.0:
+                raise ValueError("cap must be in (0,1)")
+        h = max(8, int(hidden))
+        self.mlp = nn.ModuleDict({
+            ch: nn.Sequential(nn.Linear(4, h), nn.SiLU(), nn.Linear(h, 1))
+            for ch in ("s", "r")
+        })
+
+    def extra_repr(self) -> str:
+        return f"groups={len(self.groups)} budget={self.budget}"
+
+    @staticmethod
+    def _as_bg(x, name: str, G: int) -> torch.Tensor:
+        t = torch.as_tensor(x)
+        if t.dim() == 1:
+            t = t.view(1, -1)
+        if t.shape[-1] != G:
+            raise ValueError(f"{name} last dim {t.shape[-1]} != groups {G}")
+        return t
+
+    def forward(self, u, c, sigma, r):
+        G = len(self.groups)
+        u = self._as_bg(u, "u", G)
+        c = self._as_bg(c, "c", G)
+        r = self._as_bg(r, "r", G)
+        sig = torch.as_tensor(sigma).to(device=u.device, dtype=u.dtype).view(-1, 1)
+        B = u.shape[0]
+        if sig.numel() == 1:
+            sig = sig.expand(B, 1)
+        weights: Dict[str, Dict[str, torch.Tensor]] = {}
+        diag: Dict[str, Any] = {}
+        for chain in ("s", "r"):
+            feats = torch.stack([u, c, sig.expand_as(u), r], dim=-1)   # [B,G,4]
+            raw = self.mlp[chain](feats).squeeze(-1)                   # [B,G]
+            noise = ((0.5 + 0.5 * sig) if chain == "s"
+                     else (1.5 - 0.5 * sig))
+            score = (u * c * r * noise) * torch.sigmoid(raw)
+            score = torch.clamp(score, min=1e-6)
+            alloc = float(self.budget[chain]) * torch.softmax(score, dim=-1)
+            alloc = torch.clamp(alloc, max=float(self.caps[chain]))
+            weights[chain] = {g: alloc[:, i] for i, g in enumerate(self.groups)}
+            diag[chain] = {"sum": alloc.sum(dim=-1), "budget": self.budget[chain]}
+        return {"weights": weights, "budget": dict(self.budget),
+                "diagnostics": diag}

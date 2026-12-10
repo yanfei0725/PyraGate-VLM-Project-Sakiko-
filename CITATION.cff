@@ -2,16 +2,16 @@ cff-version: 1.2.0
 message: >-
   If you use this software, please cite it using the metadata from this file.
 title: >-
-  PyraGate-VLM (Project Sakiko): a 3.653B SDS single-dual-single 3D DiT
+  PyraGate-VLM (Project Sakiko): a 2.615B SDS single-dual-single 3D DiT
   backbone for video flow matching
 type: software
-version: "3.2"
-date-released: "2026-12-08"
+version: "3.4"
+date-released: "2026-12-11"
 license: BUSL-1.1
 authors:
   - alias: yanfei0725
 repository-code: "https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-"
-url: "https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v3.2"
+url: "https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-"
 keywords:
   - video generation
   - diffusion transformer
@@ -22,15 +22,17 @@ keywords:
   - PyTorch
   - ROCm
 abstract: >-
-  A pure-PyTorch 3.653B backbone for video flow-matching generation built on an
+  A pure-PyTorch 2.615B backbone (v3.4, measured from a real checkpoint;
+  the v3.0 architecture snapshot was 3.653B) for video flow-matching generation built on an
   SDS (single-dual-single) topology: 8 shared stem layers (dim 3072), a
   12-layer asymmetric dual-chain core, and 8 shared tail layers. The dual core
   pairs an S strand (Structure, dim 1536, joint attention) with an R strand
   (Rendering, dim 2304, spatial attention), exchanging information through a
   rank-256 low-rank cross-strand path coupled every two layers. Feature
-  extraction uses teacher-style AdaLN conditioning and an HG-ConvGLU-S FFN
-  (spatial depthwise convolution plus a GLU gate), with an additional
-  zero-initialized temporal operator on the R strand. Output heads are fully
+  extraction uses teacher-style AdaLN conditioning; since v3.4 the original
+  SwiGLU FFN slots are replaced by low-rank SXPL/DPLCore with four additive
+  capacity backfills (SwiGLU low-rank, ParallelMultiCore, R2 joint, PL-X).
+  Output heads are fully
   gated and start as exact identities. Geometry is held in a single world-state
   encoding and exposed read-only through a parameter-free view, so plan
   conditioning, dual-prior task dispatch, partial sidecars, and ASP compilation

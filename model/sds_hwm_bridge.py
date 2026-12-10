@@ -22,10 +22,12 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any, Dict, Optional, Tuple
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 __all__ = ["SDSHWMBridge", "encode_state_summary"]
 
@@ -101,7 +103,20 @@ class SDSHWMBridge(nn.Module):
             for head in (self.to_s, self.to_r):
                 nn.init.zeros_(head.weight)
                 nn.init.zeros_(head.bias)
+        # G9：双出口共享 h，合并为单次投影；零张量按 (B,device,dtype) 缓存。
+        # G9_SDS_FUSE=0 回滚。以上参数名/key 均不变。
+        self._fuse = str(os.environ.get("G9_SDS_FUSE", "1")).strip().lower() \
+            not in ("0", "false", "no", "off")
+        self._zero_cache: dict = {}
         self._last: Dict[str, Any] = {}
+
+    def _zeros(self, b: int, tail: tuple, dev, dt) -> torch.Tensor:
+        key = (b, tuple(tail), str(dev), str(dt))
+        t = self._zero_cache.get(key)
+        if t is None:
+            t = torch.zeros(b, *tail, device=dev, dtype=dt)
+            self._zero_cache[key] = t
+        return t
 
     def forward(self, enc: Any) -> Tuple[torch.Tensor, torch.Tensor]:
         summary, coverage = encode_state_summary(enc, self.hidden)
@@ -110,13 +125,13 @@ class SDSHWMBridge(nn.Module):
 
         camera = getattr(enc, "camera", None)
         if camera is None:
-            camera = torch.zeros(b, 3, device=dev, dtype=dt)
+            camera = self._zeros(b, (3,), dev, dt)
         else:
             camera = camera.reshape(b, -1)[:, :3].to(device=dev, dtype=dt)
 
         event = getattr(enc, "event", None)
         if event is None:
-            event = torch.zeros(b, 8, device=dev, dtype=dt)
+            event = self._zeros(b, (8,), dev, dt)
         else:
             event = event.reshape(b, -1).to(device=dev, dtype=dt)
             if event.shape[-1] < 8:
@@ -133,8 +148,15 @@ class SDSHWMBridge(nn.Module):
 
         h = self.norm(self.trunk(x))
         g = torch.tanh(self.gate).to(dt)
-        d_s = self.to_s(h) * g
-        d_r = self.to_r(h) * g
+        if self._fuse:
+            w = torch.cat([self.to_s.weight, self.to_r.weight], dim=0)
+            bb = torch.cat([self.to_s.bias, self.to_r.bias], dim=0)
+            d = F.linear(h, w, bb)
+            d_s = d[..., :self.s_dim] * g
+            d_r = d[..., self.s_dim:] * g
+        else:
+            d_s = self.to_s(h) * g
+            d_r = self.to_r(h) * g
         if self.training:
             with torch.no_grad():
                 self._last = {
