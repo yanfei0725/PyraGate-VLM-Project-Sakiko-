@@ -35,11 +35,15 @@ from nextgen.config import NextGenConfig                      # noqa: E402
 from nextgen.p5.model import NextGenDualStrand                # noqa: E402
 from nextgen.training.mupa_nsh import MUPANSH                 # noqa: E402
 from nextgen.training.isara_native import NextGenISARA, isara_enabled  # noqa: E402
+from nextgen.training.teacher_targets import TeacherTargetStore  # noqa: E402
 from nextgen.resource_guard import RamGuard, apply_gpu_cap  # noqa: E402
 
 DS1 = _ROOT / "model" / "latents_pool_b2_20261203"
 TEXT_EMB = _ROOT / "model" / "text_emb_umt5_4096_2200_ssc"
 REPA_CACHE = _ROOT / "cache" / "repa_dino_b2_20261204"
+# B2/B3 两套池子布局不同：B3 的文本在 model/text_pool_b3_*（同 key "text_emb"），
+# REPA 在 cache/repa_dino_b3_*。默认仍是 B2，--data-dir/--text-dir/--repa-cache 覆盖。
+DATA_LABEL = "latents_pool_b2_20261203"
 D_REPA = 384                     # DINOv2 repa cache feature dim (feature (3,256,384))
 SEED = 20261212
 
@@ -90,7 +94,7 @@ def build_sampler(ledger_path, max_passes, seed):
     counts = load_ledger(ledger_path, files, max_passes)
     sampler = PassLimitedSampler(files, counts, max_passes, seed=seed,
                                  ledger_path=ledger_path, save_every=50,
-                                 dataset="latents_pool_b2_20261203")
+                                 dataset=DATA_LABEL)
     return sampler
 
 
@@ -197,6 +201,7 @@ def load_ckpt(path, model, isara, opt, device):
 
 
 def main():
+    global DS1, TEXT_EMB, REPA_CACHE, DATA_LABEL
     ap = argparse.ArgumentParser()
     ap.add_argument("--steps", type=int, default=2000)
     ap.add_argument("--until-step", type=int, default=0)
@@ -208,6 +213,12 @@ def main():
                     help="rolling ckpt retention; each ckpt ~7GB")
     ap.add_argument("--resume", default="")
     ap.add_argument("--ledger", default="")
+    ap.add_argument("--data-dir", default=str(DS1),
+                    help="latent 池目录（B2: latents_pool_b2_20261203 / B3: latents_pool_b3_20261204）")
+    ap.add_argument("--text-dir", default=str(TEXT_EMB),
+                    help="文本嵌入目录（B2: text_emb_umt5_4096_2200_ssc / B3: text_pool_b3_20261204）")
+    ap.add_argument("--repa-cache", default=str(REPA_CACHE),
+                    help="REPA DINOv2 特征缓存目录")
     ap.add_argument("--max-passes", type=int, default=2)
     ap.add_argument("--checkpoint-every", type=int, default=2,
                     help="block checkpoint stride; 1=every layer (lower activation memory)")
@@ -218,6 +229,18 @@ def main():
                     help="full=iREPA+TRD+GPA+CREPA; lite=iREPA+TRD (cheaper); off=disabled")
     ap.add_argument("--huber-delta", type=float, default=1.0,
                     help="MUPA 真Huber δ；>1 拓宽二次区，补 velocity 幅度（默认1=原口径）")
+    # ---- 离线教师蒸馏（残差旁支）：教师模型不进显存，只读预生成 target ----
+    ap.add_argument("--teacher-targets", default="",
+                    help="离线教师 target 根目录（含 video/{stem}.pt 与/或 semantic.pt）；"
+                         "空=纯 NSPH-V，不启用蒸馏")
+    ap.add_argument("--teacher-window", type=int, default=1000,
+                    help="λ 退火窗口（相对接入步）；窗口结束后教师彻底退场")
+    ap.add_argument("--teacher-lam", type=float, default=0.15,
+                    help="蒸馏项峰值权重 λ_max，余弦退火到 0")
+    ap.add_argument("--teacher-video-w", type=float, default=1.0,
+                    help="画面教师（WAN2.2）在蒸馏项内的相对权重")
+    ap.add_argument("--teacher-sem-w", type=float, default=0.3,
+                    help="语义教师（URSA-0.6B）在蒸馏项内的相对权重")
     ap.add_argument("--sigma-schedule", choices=["legacy", "balanced"], default="legacy",
                     help="legacy=原40/15/20/25；balanced=提高高噪档占比，补sigma=1幅度")
     ap.add_argument("--gpu-frac", type=float, default=0.86,
@@ -228,6 +251,15 @@ def main():
                     help="abort if this process RSS exceeds N GB")
     args = ap.parse_args()
     assert torch.version.hip, "Windows ROCm box only"
+
+    # ---- 数据源绑定（B2 / B3 两套池子）：必须在 build_sampler / load_one 之前生效 ----
+    DS1 = Path(args.data_dir)
+    TEXT_EMB = Path(args.text_dir)
+    REPA_CACHE = Path(args.repa_cache)
+    DATA_LABEL = DS1.name
+    for _p, _n in ((DS1, "latent"), (TEXT_EMB, "text"), (REPA_CACHE, "repa")):
+        if not _p.exists():
+            raise SystemExit(f"[prod][fatal] {_n} 目录不存在: {_p}")
 
     # ---- hard resource caps: never crash the host ----
     apply_gpu_cap(args.gpu_frac)
@@ -268,6 +300,25 @@ def main():
                          f"续训时 --steps 必须是目标总步数（如从2000续到5000传 --steps 5000）")
     log_switches(cfg, args, opt_name, model)
 
+    # ---- 离线教师蒸馏（残差旁支）：教师模型不加载，只读预生成 target ----
+    teacher = None
+    if args.teacher_targets:
+        teacher = TeacherTargetStore(
+            args.teacher_targets, window=args.teacher_window, start_step=start_step,
+            lam_max=args.teacher_lam, video_w=args.teacher_video_w,
+            sem_w=args.teacher_sem_w, device=device)
+        if not teacher.enabled:
+            print(f"[prod][teacher] WARN 目录无可用 target，已关闭: {args.teacher_targets}",
+                  flush=True)
+            teacher = None
+        else:
+            print(f"[prod][teacher] video={teacher.has_video} "
+                  f"semantic={teacher.has_semantic} window={args.teacher_window} "
+                  f"lam_max={args.teacher_lam} start_step={start_step}"
+                  f"（λ 按相对步余弦退火，窗口结束即退场）", flush=True)
+    else:
+        print("[prod][teacher] off（纯 NSPH-V，无蒸馏项）", flush=True)
+
     sampler = build_sampler(ledger, args.max_passes, args.seed)
     dts, losses = [], []
     t_start = time.perf_counter()
@@ -297,6 +348,7 @@ def main():
         t0 = time.perf_counter()
         opt.zero_grad(set_to_none=True)
         total_loss = None
+        distill_info = dict(lam=0.0, video=0.0, sem=0.0, active=False)
         # 修正 gradient accumulation：旧写法把 xt/sigma/text 全在循环外生成，
         # accum>1 时等于「同一批数据重复 accum 次」，而且 total_loss 是求和没除
         # accum，梯度整体放大 accum 倍。accum=1（生产默认）时无害，但这是个真 bug。
@@ -331,6 +383,23 @@ def main():
                                      trd_weight=1.0, warmup=50,
                                      level=args.isara_level)
                 loss = loss + is_loss
+            # ---- 离线教师蒸馏项（残差旁支）----
+            # 教师 target 按文件 stem 对齐当前 micro-batch，不是按 step 乱取；
+            # λ 已乘在蒸馏项内，NSPH-V 基础目标不受影响。
+            if teacher is not None:
+                _stems = [Path(_fp).stem for _fp in _files]
+                _s_view = _sigma.detach().float().reshape(
+                    -1, *([1] * (_xt.dim() - 1))).to(_xt.dtype)
+                _x0s = _xt - _s_view * v
+                _vt = teacher.video_targets(_stems, device, _x0s.dtype)
+                _stg = teacher.semantic_targets(_stems, device, torch.float32)
+                _ss = None
+                if _stg is not None:
+                    _ps = info.get("flc", {}).get("pra_state")
+                    if torch.is_tensor(_ps):
+                        _ss = _ps.float().reshape(_ps.shape[0], -1)
+                _dl, distill_info = teacher.distill_loss(step, _x0s, _vt, _ss, _stg)
+                loss = loss + _dl
             loss = loss / args.accum
             total_loss = loss if total_loss is None else total_loss + loss
         total_loss.backward()
@@ -349,7 +418,11 @@ def main():
                 vr = float(torch.linalg.vector_norm(v.float()).item()) / max(
                     float(torch.linalg.vector_norm(target.float()).item()), 1e-8)
             print(f"[step {step}] loss={step_loss:.6f} dt={dt:.3f}s "
-                  f"isara_trd={trd_now:.5f} amp={vr:.3f} sigma={sigma_v:.3f}", flush=True)
+                  f"isara_trd={trd_now:.5f} amp={vr:.3f} sigma={sigma_v:.3f}"
+                  + (f" t_lam={distill_info.get('lam', 0.0):.4f}"
+                     f" t_vid={distill_info.get('video', 0.0):.4f}"
+                     f" t_sem={distill_info.get('sem', 0.0):.4f}"
+                     if teacher is not None else ""), flush=True)
         if args.save_every > 0 and (step + 1) % args.save_every == 0 and step + 1 < until:
             save_ckpt(out / f"ckpt/backbone_step{step + 1}.pt",
                       model, isara, opt, step + 1, cfg, args, step_loss)
