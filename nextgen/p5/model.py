@@ -15,20 +15,39 @@ from torch.utils.checkpoint import checkpoint
 
 from ..config import NextGenConfig
 from .block import DualStrandBlock
-from .ops import RMSNorm, sanitize
+from .ops import RMSNorm, sanitize, sanitize_hard
+
+
+def _pos_enc_mode() -> str:
+    """PYRAGATE_NG_POS_ENC=sincos(默认) | legacy(回滚到无 sin/cos 的线性 ramp)。
+
+    审查发现：旧实现 `e = pos * div` 根本没有 sin/cos，得到的是单调线性 ramp，
+    且 div 从 1 衰减到 ~0.01，绝大多数维度对位置几乎不敏感（高频项全为 0）。
+    这不是位置编码，是位置斜坡。默认改为标准 sin/cos，legacy 仅供复现旧 ckpt。
+    """
+    v = str(os.environ.get("PYRAGATE_NG_POS_ENC", "sincos")).strip().lower()
+    return "legacy" if v in {"legacy", "0", "false", "no", "off"} else "sincos"
+
+
+_POS_ENC = _pos_enc_mode()
 
 
 def _build_3d_sincos(f: int, h: int, w: int, d: int, device, dtype) -> torch.Tensor:
     """轻量 3D 正弦位置编码，避免 [F,H,W,D] 可学习表占用上百 MB。
 
     三个轴各占 d//3 维，拼接后补齐到 d；输出严格 [f,h,w,d]。
+    每个轴内部前一半维度用 sin、后一半用 cos，频率按 10000^(-2i/dim) 几何衰减。
     """
     def axis_emb(length: int, dim: int) -> torch.Tensor:
         pos = torch.arange(length, device=device, dtype=torch.float32)
         half = max(1, dim // 2)
-        div = torch.exp(torch.arange(0, half * 2, 2, device=device, dtype=torch.float32)
-                        * (-math.log(10000.0) / (half * 2)))
-        e = pos[:, None] * div[None, :]
+        div = torch.exp(torch.arange(0, half, device=device, dtype=torch.float32)
+                        * (-math.log(10000.0) / max(half, 1)))
+        ang = pos[:, None] * div[None, :]                      # [L, half]
+        if _POS_ENC == "legacy":
+            e = ang                                            # 旧行为：线性 ramp
+        else:
+            e = torch.cat([torch.sin(ang), torch.cos(ang)], dim=-1)  # [L, 2*half]
         if e.shape[-1] < dim:
             e = torch.cat([e, e.new_zeros(length, dim - e.shape[-1])], dim=-1)
         return e[..., :dim]
@@ -83,6 +102,11 @@ class NextGenDualStrand(nn.Module):
         self.amfr = AMFR(cfg) if getattr(cfg, "amfr_on", True) else None
         # P2 WGA 条件入口：WorldCondition [B,4,d] -> 主干条件 d
         self.world_cond_proj = nn.Linear(4 * d, d, bias=False) if d > 0 else None
+        # 零参数世界状态代理：生产训练无观测流，用 token 统计顶替 P2 WorldState。
+        # 默认关——world_cond_proj 在已有 ckpt 里是「从未被调用」的初始化权重，
+        # 直接打开等于往训练好的模型里注入一个随机投影，必须先从头训才开。
+        _wc_env = str(os.environ.get("PYRAGATE_NG_WORLD_COND", "0")).strip().lower()
+        self.world_cond_stats = _wc_env in {"1", "stats", "on", "true", "yes"}
         self.final_norm = RMSNorm(d)
         self.out_proj = nn.Linear(d, cfg.in_channels * pt * ph * pw, bias=False)
         self.pt, self.ph, self.pw = pt, ph, pw
@@ -121,7 +145,8 @@ class NextGenDualStrand(nn.Module):
             self.last_anomaly = max(self.last_anomaly, bad)
             if bad > self.nan_halt_ratio:
                 raise RuntimeError(f"[nextgen] NAN-HALT at {name}: ratio={bad:.3f}")
-        return sanitize(t)
+        # 关键出口用 sanitize_hard：即便 PYRAGATE_NG_SANITIZE=minimal 也真清洗
+        return sanitize_hard(t)
 
     def patchify(self, x: torch.Tensor) -> tuple[torch.Tensor, int, int, int]:
         b, c, f, h, w = x.shape
@@ -188,6 +213,29 @@ class NextGenDualStrand(nn.Module):
                 if wc.dim() == 3 and wc.shape[0] == b and wc.shape[1] == 4:
                     cond = cond + self.world_cond_proj(wc.reshape(b, -1))
                     world_cond_used = True
+
+        # 零参数世界状态代理（PYRAGATE_NG_WORLD_COND=stats 开启）。
+        #
+        # 为什么不直接送 P2 的 WorldCondition：WGA 的输入是 WorldState，需要
+        # 结构化观测流（geometry 三容器 / entities 位姿速度 / relations）。训练数据
+        # 只有 latent + text + repa，没有观测流。空 WorldState 走 _features 会得到
+        # 全零 → 四个 Linear(bias=False) 输出全零 → cond 增量为 0，等于没接。
+        # 所以"送电"必须给真信号，否则只是让 world_cond_proj 看起来被调用。
+        #
+        # 这里用已 patchify 的 token 统计出 4 个语义槽位，零新增参数：
+        #   slot0 全局外观（mean）/ slot1 显著内容（amax）/
+        #   slot2 时间运动（相邻帧差的 mean）/ slot3 空间异质性（std）
+        # 走模型里已存在但生产训练从未调用过的 world_cond_proj，让它真正拿到梯度。
+        if getattr(self, "world_cond_stats", False) and self.world_cond_proj is not None:
+            _zf = z.view(b, nf, z.shape[1] // nf, z.shape[-1]).float()
+            _mean = _zf.mean(dim=(1, 2))
+            _max = _zf.amax(dim=(1, 2))
+            _dyn = (_zf[:, 1:] - _zf[:, :-1]).mean(dim=(1, 2)) if nf > 1 \
+                else torch.zeros_like(_mean)
+            _std = _zf.std(dim=(1, 2), unbiased=False)
+            _wc = torch.stack([_mean, _max, _dyn, _std], dim=1).to(z.dtype)  # [B,4,d]
+            cond = cond + self.world_cond_proj(_wc.reshape(b, -1))
+            world_cond_used = True
 
         # block 需要 4D [B,F,N,D]；N = nh*nw
         z4 = z.view(b, nf, nh * nw, z.shape[-1])

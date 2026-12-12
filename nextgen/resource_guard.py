@@ -30,11 +30,12 @@ class RamGuard:
     """
 
     def __init__(self, sys_frac: float = 0.88, rss_cap_gb: float = 22.0,
-                 warn_frac: float = 0.80, every: int = 5):
+                 warn_frac: float = 0.80, every: int = 5, min_free_gb: float = 2.0):
         self.sys_frac = float(sys_frac)
         self.rss_cap_gb = float(rss_cap_gb)
         self.warn_frac = float(warn_frac)
         self.every = max(1, int(every))
+        self.min_free_gb = float(min_free_gb)
         self._warned = False
         try:
             import psutil
@@ -47,15 +48,24 @@ class RamGuard:
             return
         vm = self.p.memory_info().rss / 1e9
         import psutil
-        sys_used = psutil.virtual_memory().percent / 100.0
-        if sys_used >= self.sys_frac or vm >= self.rss_cap_gb:
+        mem = psutil.virtual_memory()
+        # 判定口径修正：Windows 会主动把空闲页填进 standby/cache，`used%` 长期
+        # 停在 90%+ 并不代表会 thrash（实测 96% 时仍有 14GB available）。
+        # 真正会拖死主机的是「可用物理内存见底」，所以主判据改成 avail 下限；
+        # used% 仅作为「连 available 都算不出来」时的兜底。
+        avail_gb = mem.available / 1e9
+        sys_used = mem.percent / 100.0
+        low_free = avail_gb < self.min_free_gb
+        hard = (sys_used >= 0.985) or low_free or (vm >= self.rss_cap_gb)
+        if hard:
             gc.collect()
             torch.cuda.empty_cache()
             raise SystemExit(
-                f"[guard][ABORT] step={step} {tag}: host RAM used={sys_used:.1%} "
-                f"(cap {self.sys_frac:.0%}), process RSS={vm:.2f}GB "
-                f"(cap {self.rss_cap_gb}GB). Stopped cleanly to protect the host.")
-        if sys_used >= self.warn_frac and not self._warned:
+                f"[guard][ABORT] step={step} {tag}: available={avail_gb:.2f}GB "
+                f"(floor {self.min_free_gb}GB), used={sys_used:.1%}, "
+                f"process RSS={vm:.2f}GB (cap {self.rss_cap_gb}GB). "
+                f"Stopped cleanly to protect the host.")
+        if (sys_used >= self.warn_frac or avail_gb < 2 * self.min_free_gb) and not self._warned:
             self._warned = True
-            print(f"[guard][warn] host RAM {sys_used:.1%} (cap {self.sys_frac:.0%}), "
+            print(f"[guard][warn] available={avail_gb:.2f}GB used={sys_used:.1%} "
                   f"RSS {vm:.2f}GB", flush=True)

@@ -113,28 +113,37 @@ class DualStrandBlock(nn.Module):
         h_msg, new_a, new_b = self.hcsa(zn, s_sum, r_sum, prev_a, prev_b)
 
         # 块内事件证据：R 提议，S 提交；H^event 跨块持续（不是新 WorldState）
-        extra = torch.zeros_like(zn)
+        # 审查发现：旧写法先 zeros_like(zn) 再连加，白写 446M 元素/步（72 次 × 6.2M），
+        # 且每个 term 多一次全尺寸 add。改成「首个 term 起算」，省一次清零 + 一次 add。
+        _terms = []
         if self.event_on and h_event is not None:
             g_ev, h_event, _types = self.event_submit(r_sum, s_sum, s_sum, h_event)
             ev_msg = self.event_read(g_ev).view(b, 1, 1, d)
-            extra = extra + torch.tanh(self.event_gain) * ev_msg * zn
+            _terms.append(torch.tanh(self.event_gain) * ev_msg * zn)
         # 多速率状态：fast/medium/slow 不同 cadence
         if self.multirate_on and mr_states is not None:
             mr_msg, mr_states = self.multirate(zn, mr_states, step)
-            extra = extra + torch.tanh(self.mr_gain) * mr_msg
+            _terms.append(torch.tanh(self.mr_gain) * mr_msg)
         # Strang 对称分裂作用在 R 摘要，保持仿射族闭合
         if self.strang_on:
             r_sum = self.strang(r_sum)
         # 多轴交叉项 + 共享算子基
         if self.coupling_on:
-            extra = extra + self.coupling(zn)
+            _cp = self.coupling(zn)
+            # coupling 默认返回 [B,F,N,1] 的 scale，需乘 zn；回滚模式返回全尺寸已乘好
+            _terms.append(_cp * zn if _cp.shape[-1] == 1 else _cp)
         if self.opbasis_on:
-            extra = extra + self.opbasis(zn, s_sum, r_sum)
+            _terms.append(self.opbasis(zn, s_sum, r_sum))
+        extra = _terms[0] if _terms else None
+        for t in _terms[1:]:
+            extra = extra + t
 
         # SCOB 三路联合通道算子
         ffn = self.scob(zn, sigma, s_sum, r_sum)
 
-        delta = ffn + self.s_gain * s_out + self.r_gain * r_out + self.h_gain * h_msg + extra
+        delta = ffn + self.s_gain * s_out + self.r_gain * r_out + self.h_gain * h_msg
+        if extra is not None:
+            delta = delta + extra
         if self.attn is not None:
             delta = delta + 0.1 * self.attn(zn)
 

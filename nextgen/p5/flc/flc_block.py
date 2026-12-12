@@ -52,24 +52,28 @@ class FLCBlock(nn.Module):
                 bank: torch.Tensor, dsg: torch.Tensor,
                 amfr_vec: Optional[torch.Tensor] = None
                 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        delta = torch.zeros_like(z)
+        # 审查发现：旧写法 zeros_like(z) + 连续全尺寸 add，白写 446M 元素/步。
+        # 改成收集 term、首个 term 起算，省一次清零和一次 add。
         # ACR：跨深度稀疏检索（写/读锚点）
         acr_delta, bank = self.acr.step(z, bank)
-        delta = delta + acr_delta
+        _terms = [acr_delta]
         # 当前层压缩摘要（代理 S/R 状态），不做同步
         pooled = z.mean(dim=(1, 2))
         s_sum, r_sum = self.s_proj(pooled), self.r_proj(pooled)
         # STR：时空关系进入状态更新
         if self.str_core is not None:
-            delta = delta + self.str_core(z, s_sum, r_sum)
+            _terms.append(self.str_core(z, s_sum, r_sum))
         # DSG：双链生成状态（不是第二个 PWIS）
         if self.dsg is not None:
             dsg_delta, dsg = self.dsg(z, s_sum, r_sum, cond, dsg)
-            delta = delta + dsg_delta
+            _terms.append(dsg_delta)
         # SGO：选定阶段的空间算子
         if self.sgo is not None:
-            delta = delta + self.sgo(z)
+            _terms.append(self.sgo(z))
         # MFR：细节阶段多尺度形成，运动来自 DSG
         if self.mfr is not None:
-            delta = delta + self.mfr(z, dsg, amfr_vec)
+            _terms.append(self.mfr(z, dsg, amfr_vec))
+        delta = _terms[0]
+        for t in _terms[1:]:
+            delta = delta + t
         return sanitize(z + delta), bank, dsg

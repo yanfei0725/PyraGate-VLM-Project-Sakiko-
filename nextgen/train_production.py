@@ -148,6 +148,36 @@ def save_ckpt(path, model, isara, opt, step, cfg, args, loss):
     print(f"[prod] ckpt saved step={step} -> {path}", flush=True)
 
 
+def trim_host_memory(tag: str = "") -> None:
+    """把已释放但仍被进程工作集扣住的页还给操作系统。
+
+    7GB ckpt 用 torch.load 读进来后即使 `del`，CPython + 分配器也不会把内存还给
+    OS，RSS 会一直停在 ~8.4GB；Windows 上这会直接把 available 压到 1~2GB，
+    让 resource_guard 误判成危险状态（实测 available=1.31GB 而 RSS 里 7GB 是死的）。
+    EmptyWorkingSet 是官方 API，只回收「已不再使用」的页，不会影响活对象。
+    """
+    import gc
+    gc.collect()
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
+        psapi.EmptyWorkingSet.restype = wintypes.BOOL
+        ok = psapi.EmptyWorkingSet(k32.GetCurrentProcess())
+        try:
+            import psutil
+            a = psutil.virtual_memory().available / 1e9
+            print(f"[prod] trim_host_memory{(' ' + tag) if tag else ''}: "
+                  f"EmptyWorkingSet={bool(ok)} available={a:.2f}GB", flush=True)
+        except ImportError:
+            pass
+    except Exception as e:
+        print(f"[prod][warn] trim_host_memory skipped: {e}", flush=True)
+
+
 def load_ckpt(path, model, isara, opt, device):
     ck = torch.load(path, map_location="cpu", weights_only=False)
     model.load_state_dict(ck["model"], strict=True)
@@ -158,7 +188,10 @@ def load_ckpt(path, model, isara, opt, device):
             opt.load_state_dict(ck["optimizer"])
         except Exception as e:
             print(f"[prod][warn] optimizer state skip: {e}", flush=True)
-    return int(ck.get("step", 0)), ck.get("config"), ck.get("args")
+    out = (int(ck.get("step", 0)), ck.get("config"), ck.get("args"))
+    del ck
+    trim_host_memory("after-load-ckpt")
+    return out
 
 
 def main():
