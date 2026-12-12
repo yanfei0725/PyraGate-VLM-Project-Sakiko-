@@ -21,20 +21,53 @@ from ..config import NextGenConfig
 from .scan import parallel_affine_scan, parallel_affine_scan_bidir, compose_affine
 
 
+import os as _os_san
+
+# BEMA-X 2.4F：中间态 sanitize 的 NanToNumBackward0 占 backward 12.7%（最大单项）。
+# full（默认）：每处都 nan_to_num；minimal：中间态直接透传，只在关键出口
+# sanitize_hard 真清洗。实测 loss 一直有限时 minimal 安全，且回滚一键。
+_SAN_MODE = str(_os_san.environ.get("PYRAGATE_NG_SANITIZE", "full")).strip().lower()
+
+# FMA 形状融合：`a*b + c` 用 torch.addcmul 合成一个 kernel（PyTorch eager 下
+# 每个 `*` 和 `+` 都是独立 kernel + 一次全尺寸读写）。回滚 PYRAGATE_NG_FMA=0。
+_FMA_ON = str(_os_san.environ.get("PYRAGATE_NG_FMA", "1")).strip().lower() \
+    not in {"0", "false", "no", "off"}
+
+
 def sanitize(t: torch.Tensor) -> torch.Tensor:
-    """廉价清洗；posinf/neginf 显式 0，否则平方再次溢出。"""
+    """廉价清洗；posinf/neginf 显式 0，否则平方再次溢出。
+
+    PYRAGATE_NG_SANITIZE=minimal 时中间态直接透传（省 NanToNumBackward0 节点），
+    关键出口由 sanitize_hard 兜底。默认 full 保持原行为。
+    """
+    if _SAN_MODE in {"minimal", "off", "0", "false", "no"}:
+        return t
+    return torch.nan_to_num(t, nan=0.0, posinf=0.0, neginf=0.0)
+
+
+def sanitize_hard(t: torch.Tensor) -> torch.Tensor:
+    """关键出口无条件清洗（不受 minimal 影响）。"""
     return torch.nan_to_num(t, nan=0.0, posinf=0.0, neginf=0.0)
 
 
 class RMSNorm(nn.Module):
+    """RMSNorm。2026-12-12（BEMA-X 2.4D）：默认走 fused F.rms_norm，
+    避免 x.pow(2) 物化整个 [.., d] 平方中间张量（微基准 0.79ms vs 2.335ms）。
+    回滚 PYRAGATE_NG_RMSNORM_LEGACY=1 走旧逐元素实现。"""
+
     def __init__(self, dim: int, eps: float = 1e-6):
         super().__init__()
         self.weight = nn.Parameter(torch.ones(dim))
         self.eps = eps
+        import os as _os
+        self.legacy = str(_os.environ.get("PYRAGATE_NG_RMSNORM_LEGACY", "0")).strip().lower() in {
+            "1", "true", "yes", "on"}
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        rms = torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + self.eps)
-        return x * rms * self.weight
+        if self.legacy:
+            rms = torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + self.eps)
+            return x * rms * self.weight
+        return F.rms_norm(x, (x.shape[-1],), self.weight, self.eps)
 
 
 class SpatialBlockProp(nn.Module):
@@ -53,6 +86,12 @@ class SpatialBlockProp(nn.Module):
         # x: [B*F, N, D] -> 沿 N 轴做 3 点加权
         left = F.pad(x[:, :-1, :], (0, 0, 1, 0))    # x[n-1]
         right = F.pad(x[:, 1:, :], (0, 0, 0, 1))    # x[n+1]
+        if _FMA_ON:
+            # `x*w1 + left*w0 + right*w2 + b` 是 3 mul + 3 add = 6 个 kernel；
+            # addcmul 链只要 3 个（b + x*w1 -> + left*w0 -> + right*w2）。
+            out = torch.addcmul(self.b, x, self.w[:, 1])
+            out = torch.addcmul(out, left, self.w[:, 0])
+            return torch.addcmul(out, right, self.w[:, 2])
         return x * self.w[:, 1] + left * self.w[:, 0] + right * self.w[:, 2] + self.b
 
 
@@ -152,7 +191,12 @@ class BMASD(nn.Module):
 
         if self.bidir:
             fwd, rev = parallel_affine_scan_bidir(a, b_w, chunk=self.chunk, dim=1)
-            R = self.wf * fwd + self.wb * rev + self.wc * (fwd * rev)
+            if _FMA_ON:
+                # wf*fwd + wb*rev + wc*(fwd*rev)：6 个 kernel -> 4 个
+                R = torch.addcmul(self.wf * fwd, self.wb, rev)
+                R = torch.addcmul(R, self.wc, fwd * rev)
+            else:
+                R = self.wf * fwd + self.wb * rev + self.wc * (fwd * rev)
         else:
             R = parallel_affine_scan(a, b_w, chunk=self.chunk, dim=1)
         out = self.to_c(R) + self.to_d(u)
@@ -289,7 +333,7 @@ class HCSA(nn.Module):
         b_b = self.to_b(cat)                            # [B,ds]
         if prev_a is not None and self.double_buffer:
             new_a = a_b * prev_a
-            new_b = a_b * prev_b + b_b
+            new_b = torch.addcmul(b_b, a_b, prev_b) if _FMA_ON else a_b * prev_b + b_b
         else:
             new_a, new_b = a_b, b_b
         msg = self.read(new_b).view(b, 1, 1, -1).expand_as(z)

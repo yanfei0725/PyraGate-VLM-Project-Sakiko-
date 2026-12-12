@@ -10,6 +10,10 @@ from .ops import (
     RMSNorm, SASO, BMASD, HCSA, SCOB, CrossStrandComm, SpatialAttention, sanitize,
 )
 
+# FMA 形状融合（与 ops.py 共用 PYRAGATE_NG_FMA 开关）
+_FMA_ON = str(__import__("os").environ.get("PYRAGATE_NG_FMA", "1")).strip().lower() \
+    not in {"0", "false", "no", "off"}
+
 
 class DualStrandBlock(nn.Module):
     """单个 SXPL-X 块。
@@ -82,7 +86,8 @@ class DualStrandBlock(nn.Module):
         c = self.cond_proj(cond).view(b, 1, 1, d)
         scale = torch.tanh(self.scale(c))
         shift = self.shift(c)
-        zn = sanitize(zn * (1.0 + scale) + shift)
+        zn = sanitize(torch.addcmul(shift, zn, 1.0 + scale) if _FMA_ON
+                      else zn * (1.0 + scale) + shift)
 
         # S 结构链 / R 时空链（异构）
         s_out, s_sum = self.saso(zn)

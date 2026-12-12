@@ -22,6 +22,10 @@ import torch.nn as nn
 
 from .ops import sanitize
 
+# FMA 形状融合（与 ops.py 共用 PYRAGATE_NG_FMA 开关）
+_FMA_ON = str(__import__("os").environ.get("PYRAGATE_NG_FMA", "1")).strip().lower() \
+    not in {"0", "false", "no", "off"}
+
 
 class MultiRateState(nn.Module):
     """三速率状态容器。每个 block 调用 tick()，按 cadence 决定是否更新对应速率。"""
@@ -51,14 +55,20 @@ class MultiRateState(nn.Module):
         b, f, n, d = z.shape
         g = torch.tanh(self.gain)
         pooled = self.to_state(self.norm(z).mean(dim=(1, 2)))  # [B,ds]
-        msg = torch.zeros(b, f, n, d, device=z.device, dtype=z.dtype)
+        # 旧写法先 zeros 再连加：多一次全尺寸清零 + 一次全尺寸 add。
+        # 改成从第一个 term 起算（msg 只被 3 个 cadence 累加）。
+        msg = None
         states = dict(states)
         for k, cad in self.CADENCE.items():
             if step % cad == 0:
                 update = torch.tanh(pooled)          # 真实更新：全量
-                states[k] = states[k] + g * update
+                states[k] = (torch.addcmul(states[k], g, update) if _FMA_ON
+                             else states[k] + g * update)
             # 每速率都读（即使本步未更新），保证持续影响
-            msg = msg + self.read[k](states[k]).view(b, 1, 1, d)
+            _r = self.read[k](states[k]).view(b, 1, 1, d)
+            msg = _r if msg is None else msg + _r
+        if msg is None:
+            msg = torch.zeros(b, f, n, d, device=z.device, dtype=z.dtype)
         return sanitize(g * msg), states
 
 
@@ -85,13 +95,13 @@ class StrangSplit(nn.Module):
     def _affine_apply(half, h):
         # 不能命名 _apply：会遮蔽 nn.Module._apply(fn)，导致 .to(device) 崩溃
         a, b = half
-        return a * h + b
+        return torch.addcmul(b, a, h) if _FMA_ON else a * h + b
 
     @staticmethod
     def _compose(h2, h1):
         a2, b2 = h2
         a1, b1 = h1
-        return a2 * a1, a2 * b1 + b2
+        return a2 * a1, (torch.addcmul(b2, a2, b1) if _FMA_ON else a2 * b1 + b2)
 
     def forward(self, h: torch.Tensor) -> torch.Tensor:
         """h: [B,ds] -> 对称分裂后的状态 [B,ds]。严格保持同一仿射族。"""
@@ -122,13 +132,31 @@ class AxialCoupling(nn.Module):
         self.gain = nn.Parameter(torch.zeros(1))
 
     def forward(self, z: torch.Tensor) -> torch.Tensor:
+        """返回 [B,F,N,1] 的逐 token 缩放因子（不是全尺寸 [B,F,N,d]）。
+
+        2026-12-12（BEMA-X 2.4A/2.5）：原实现内部 `out = out + (u*v).mean*z`
+        会做 K 次全尺寸 [B,F,N,d] 累加（满宽 4 个 pair 各 222.95MB）。本模块
+        本质是 `g * (Σ_k scale_k) * z`，所以只累加 [B,F,N,1] 的 scale，由调用方
+        乘一次 z。严格等价、省 K-1 次全尺寸临时张量。
+        回滚 PYRAGATE_NG_COUPLING_SCALE=0 返回旧的 [B,F,N,d]。
+        """
         if not self.on:
             return torch.zeros_like(z)
         g = torch.tanh(self.gain)
-        out = torch.zeros_like(z)
-        # 每个轴对：投影成两组低秩特征，逐元素积再读回，避免完整关系矩阵
+        import os as _os
+        _scale_mode = str(_os.environ.get("PYRAGATE_NG_COUPLING_SCALE", "1")).strip().lower() not in {
+            "0", "false", "no", "off"}
+        if not _scale_mode:
+            out = torch.zeros_like(z)
+            for k, proj in self.pairs.items():
+                p = proj(z)
+                u, v = p.chunk(2, dim=-1)
+                out = out + (u * v).mean(dim=-1, keepdim=True) * z
+            return sanitize(g * out)
+        scale = None
         for k, proj in self.pairs.items():
             p = proj(z)
             u, v = p.chunk(2, dim=-1)
-            out = out + (u * v).mean(dim=-1, keepdim=True) * z
-        return sanitize(g * out)
+            s = (u * v).mean(dim=-1, keepdim=True)          # [B,F,N,1]
+            scale = s if scale is None else scale + s
+        return g * scale                                     # caller multiplies by z
