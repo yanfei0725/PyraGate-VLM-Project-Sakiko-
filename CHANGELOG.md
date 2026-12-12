@@ -2,6 +2,26 @@
 
 All notable changes to PyraGate-VLM are documented here.
 
+## [3.7.1] - 2026-12-13
+
+WPT odd-size reconstruction fix, plus the first publication of the AMFR basis package and the residual teacher distillation stack. No weights.
+
+### Fixed
+- **WPT could not reconstruct any odd token size — a real bug, not a config issue.** `node_wpt.synthesize_leaves` called `ilwt2(*planes)` without `orig_h/orig_w`; it was the only one of seven `ilwt2` call sites missing them (`amfr.py`, `synthesis.py`, `dtcwt.py`, `wpt.py` all passed them). `lwt2` replicate-pads an odd dimension up to even before halving, so 30 → 15 → pad 16 → 8; on the way back `ilwt2` restores 16 while the parent `ll` from the previous level is 15, raising `The size of tensor a (16) must match the size of tensor b (15)`. It hid because the B2 pool is 28×48 (all even, both levels 14/7 and 24/12), so the branch was unreachable; the B3 pool is 30×44 → token 15×22 with an odd height and hits it on the first decomposition. New `_dim_at(orig, lv)` (ceil iteration matching `lwt2`'s pad-then-halve convention); every synthesis level now passes the parent's true size.
+  - Verified by `nextgen/tests/test_wpt_odd_20261213.py`: round-trip on 14×24 / 28×48 / 8×8 / **15×22** / **30×44** / 7×9 / 13×17 all ~1e-7, synthesized shape returns exactly to the input H×W, `levels=1` and a partial-leaf subset (`['L','V','LL']`) also pass, even sizes show no regression.
+  - **Honest boundary**: on odd sizes the padded row is dropped at crop time. Haar is orthogonal so the error spreads across the four subbands, making this *approximately* invertible (~1e-7, fp32 rounding level), **not bit-exact**. That is the intrinsic cost of pad-and-crop and is stated in the test header.
+
+### Added
+- `nextgen/p6/amfr/` (12 files), first publication: Haar LWT (odd-size safe, arbitrary dtype, non-contiguous), DCT, DT-CWT, lifting, node-batched WPT with a single host sync per call, DP basis selection, synthesis, VAE-facing helper. `p5/model.py` calls into this package; it had never been published.
+- `nextgen/training/{teacher,teacher_full,teacher_targets,mctlp}.py`: residual-branch teacher distillation. Curriculum windows are **relative to the resume step** (`start_step` + `window`), not absolute global steps — resuming at step 5000 previously made the teacher leave on the first batch. Targets are aligned by file stem, λ anneals as `λ_max·0.5·(1+cos(πu))`, and the teacher is never resident in GPU memory (loaded per call, freed immediately): measured overhead **+0.01 GB** and no step-time change.
+- `nextgen/train_production.py`: `--data-dir` / `--text-dir` / `--repa-cache` so a second latent pool can be trained without editing source; `--teacher-targets`, `--teacher-window` (default 1000), `--teacher-lam`, `--teacher-video-w`, `--teacher-sem-w`.
+
+### Measured
+- B2 2600→5000, b=4, accum=1, `ckpt_every=1`, iSARA full: **2.068 s/step**, peak **14.43 GB**, 85.4 min.
+- B3 5000→ (15×22 tokens, only possible after the fix): **2.23 s/step**, peak **14.42 GB**.
+
+中文要点：WPT 合成漏传 `orig_h/orig_w`（7 个调用点里唯一漏的），奇数尺寸必然崩，B2 全偶数所以藏了很久；新增 `_dim_at` 逐层裁回真实尺寸，7 种尺寸实测 ~1e-7；奇数尺寸是**近似可逆**不是逐位可逆，已在测试头注释写明。同批首次公开 AMFR 基包（12 文件）与教师蒸馏栈（4 文件，窗口改为相对续训步）；训练入口加 `--data-dir/--text-dir/--repa-cache`。B2 阶段 2.068 s/step、14.43 GB；B3 修复后 2.23 s/step、14.42 GB。
+
 ## [3.7] - 2026-12-13
 
 Fusion pass, six-phase production profile, and one **correction of a wrong conclusion** published the day before. No weights. **Visual quality still below target.**
