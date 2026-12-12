@@ -189,21 +189,25 @@ RSS 上限不变。
 | cat 是瓶颈？ | **否**，580 次 / 0.15 GB | 实测证伪 |
 | profiler device_us 可信？ | **否**，视图算子 31 µs/次地板值，约 4× 放大 | 实测证伪 |
 | sanitize 规模 | 1,685 次 / 5.52 G 元素每步 | 实测 |
-| sanitize minimal A/B（b4, 20 步） | **20.903s → 18.411s（-11.9%）**，peak 14.53→14.33GB | 实测 |
+| sanitize minimal A/B（健康态, b4, 16 步） | **2.353s → 2.155s（-8.4%）** | 实测 |
 | SNOR CUDA 6 bug | 已按契约重写 | 源码审查（本机无 nvcc） |
 | 3D PE 无 sin/cos | 已修，带 legacy 回滚 | 源码审查 + 实测 |
 | 零张量浪费 | 已修（2 处 × 446M 元素/步） | 源码审查 |
 | guard 误报 | 已修（used% → available 下限） | 实测 |
-| **kernel launch 延迟** | **76.8 µs/次（正常 3–8 µs）** | 实测，见 §7 |
+| 8.7× 变慢根因 | **宿主内存枯竭**（launch 延迟是症状） | 实测，见 §7 |
 
-### 5.1 sanitize A/B（b4 / 20 步 / 同 ckpt step2000 / 唯一变量）
+### 5.1 sanitize A/B
+
+**健康态重测**（b4 / 16 步 / 同 ckpt step2000 / 唯一变量，`available≈14.8GB`）：
 
 | 配置 | median_dt | peak_alloc |
 |---|---|---|
-| `PYRAGATE_NG_SANITIZE=full` | 20.903 s | 14.53 GB |
-| `PYRAGATE_NG_SANITIZE=minimal` | 18.411 s | 14.33 GB |
+| `PYRAGATE_NG_SANITIZE=full` | 2.353 s | 14.53 GB |
+| `PYRAGATE_NG_SANITIZE=minimal` | 2.155 s | 14.33 GB |
 
-**-11.9%，且无 NaN**（20 步 loss 有限、ckpt 正常落盘）。
+**-8.4%**，无 NaN。此前在宿主内存枯竭状态下测到的 -11.9%（20.9→18.4s）不可信——
+病态下各阶段权重会失真，必须在健康态复测。
+
 结论：`minimal` 有真实收益但**不足以作为默认**——`minimal` 让 `sanitize()` 变成恒等，
 只有 `_check_nan` 出口还有 `sanitize_hard` 兜底。建议保留 `full` 为默认，
 把 `minimal` 作为"确定数值稳定后的加速档"。
@@ -226,48 +230,71 @@ RSS 上限不变。
 
 ---
 
-## 7. 本机 kernel launch 延迟塌陷（本轮最重要的环境结论）
+## 7. 8.7× 变慢的归因：我第一版结论是错的，这里改正
 
 ### 7.1 现象
 
-同一份代码、同一 ckpt、同一配置，端到端步速从 21:40 的 **2.358 s** 掉到 **20.6 s**（8.7×）。
+同一份代码、同一 ckpt、同一配置，端到端步速从 21:40 的 **2.358 s** 掉到 **20.6 s**（8.7×），
+之后又自己恢复到 **2.34 s**。
 
-### 7.2 逐项排除
+### 7.2 第一版错误结论（已推翻）
 
-| 假设 | 检验 | 结果 |
+当时测到 `z.add_(1.0)`（1024 元素）**76.8 µs/op**（正常 3–8 µs），
+又因为 `272,000 × 76.8 µs ≈ 20.9 s` 与实测精确吻合，就判定"launch 延迟塌陷是根因"。
+
+**这是错的。** 判据看起来严密，但它把相关当成了因果。
+
+### 7.3 推翻它的证据
+
+| 时刻 | 宿主 available | launch 延迟 | 步速 |
+|---|---|---|---|
+| 21:40 | 充足 | — | 2.358 s |
+| 23:21 | 1.3–6.5 GB | **76.8 µs** | 20.9–21.3 s |
+| 23:26 | 14.8 GB | **2.4 µs** | 2.343 s |
+
+`available` 与 launch 延迟、步速三者同步变化。而且：
+
+* 持续 12 秒 bf16 4096³ matmul：**74–76 TFLOPS 全程平稳，无降频**；
+* 512 MB copy：**631 GB/s**，正常；
+* `PYRAGATE_NG_TRIM=0/1` 各 6 步：**2.346 s vs 2.343 s**，trim 不是原因。
+
+所以 **launch 延迟是宿主内存压力的症状，不是根因**。HIP/WDDM 在宿主内存紧张时
+提交路径本身会退化；`available` 一旦回到 15 GB，延迟和步速同时恢复。
+
+### 7.4 由此确认的两件事
+
+**(a) 生产配置的真实分解（ckpt_every=1，纯 perf_counter）**
+
+| 阶段 | 耗时 |
+|---|---|
+| forward | 496 ms |
+| backward | 1628 ms |
+| optimizer | 193 ms |
+| iSARA | 7 ms |
+| pipeline | 8 ms |
+| **TOTAL** | **2332 ms** |
+| peak_alloc | 14.53 GB |
+
+**2.33 s/step，优化成果完整保留**，且略优于此前的 2.358 s。
+
+**(b) `ckpt_every=2` 不是 OOM，是静默溢出到宿主内存**
+
+| 配置 | peak_alloc | 步速 |
 |---|---|---|
-| 我的代码改动导致 | `PYRAGATE_NG_POS_ENC=legacy` 4 步 | **20.624 s** vs sincos 20.647 s → 完全一致，**排除** |
-| 宿主内存压力 | guard 修好后 available 9.83 GB | 仍然 20.6 s → **排除** |
-| 性能退化发生在我改动之前？ | `outputs/ng_prod_ab/profile_v3.log`（22:01，改动前） | 已是 fwd 1988ms / bwd 9037ms → **确认** |
-| GPU 算力降级 | 4096³ bf16 matmul | **78.2 TFLOPS**（7900XT 密集 bf16 峰值 ~103）→ 正常 |
-| 显存带宽降级 | 512MB copy | **631 GB/s** → 正常 |
-| kernel launch 延迟 | 2000 次 `z.add_(1.0)`（1024 元素） | **76.8 µs/op**（正常 3–8 µs）→ **塌陷 10–20×** |
+| ckpt_every=1 | 14.53 GB | **2.33 s** |
+| ckpt_every=2 | **25.86 GB**（卡只有 19.98 GiB） | **18.7 s** |
 
-### 7.3 定量吻合
-
-`272,000 launch × 76.8 µs ≈ 20.9 s`，与实测 `median_dt=20.903s` 精确吻合。
-（launch 数来自此前的 Kernel Census：~29.2 万 launch/步。）
-
-**结论：当前这台机器的 GPU 提交路径（HIP/WDDM ioctl）已经降级，
-每一步的时间几乎全部是 launch 开销，不是计算。算力和带宽都没问题，重启可恢复。**
-
-### 7.4 由此得到的架构结论（比环境问题更重要）
-
-这个模型是 **launch-bound，不是 compute-bound**：
-
-* 健康状态下 5–8 µs/launch × 27 万 ≈ 1.4–2.2 s/step，占 2.358 s 的 **60–90%**；
-* 因此**减少 kernel 数量**是唯一高杠杆方向，FLOPs 和带宽都不是瓶颈；
-* Gradient Algebra Graph 的 A/D 类（重复逐元素表达式、`a*b+c` 未融合）恰好直接命中这一点；
-* 反过来说，"砍通道/换注意力/降精度"这类减 FLOPs 的手段在这个模型上收益必然有限。
+之前"隔层 CK 物理不可行"的结论是在 allocator cap 下测到 OOM 得出的。
+真实失败模式是 **spill**——比报错更坏，因为它不报错、只是悄悄慢 8 倍。
+这也解释了为什么当时 `ckpt_every=2` 看起来"能跑但很慢"。
 
 ---
 
 ## 8. 下一步（按优先级）
 
-1. **重启机器恢复 launch 延迟**，重测 2.358 s 基线，否则后续所有 A/B 都不可信。
+1. 任何 A/B 之前先记录 `available`，低于 3 GB 的结果一律作废（本轮就吃了这个亏）。
 2. 元素链融合（A/D 类）：把 `a*b+c` 改 `torch.addcmul`，先挑 3 个最热的 chain 做单点 A/B。
-   launch-bound 前提下这是最高杠杆项。
-3. `sanitize` 保持默认 `full`，`minimal` 作为稳定后的加速档（-11.9%）。
+3. `sanitize` 保持默认 `full`，`minimal` 作为稳定后的加速档（健康态实测 -8.4%）。
 4. SNOR HIP 侧 P0：去掉 INE partial 上不必要的 `atomicAdd`（每槽位单写入者），8 组归约改分层。
 5. NV 侧编译 + parity + Sanitizer（本机做不了）。
-6. 下次从头训练时启用：文本 cross-attention、World Condition 送电。
+6. 下次从头训练时启用：文本 cross-attention、`PYRAGATE_NG_WORLD_COND=stats`。

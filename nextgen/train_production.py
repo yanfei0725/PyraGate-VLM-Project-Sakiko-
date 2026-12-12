@@ -156,7 +156,9 @@ def trim_host_memory(tag: str = "") -> None:
     让 resource_guard 误判成危险状态（实测 available=1.31GB 而 RSS 里 7GB 是死的）。
     EmptyWorkingSet 是官方 API，只回收「已不再使用」的页，不会影响活对象。
     """
-    import gc
+    import gc, os as _os
+    if str(_os.environ.get("PYRAGATE_NG_TRIM", "1")).strip().lower() in {"0", "false", "no", "off"}:
+        return
     gc.collect()
     try:
         import ctypes
