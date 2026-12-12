@@ -2,6 +2,59 @@
 
 All notable changes to PyraGate-VLM are documented here.
 
+## [3.7] - 2026-12-13
+
+Fusion pass, six-phase production profile, and one **correction of a wrong conclusion** published the day before. No weights. **Visual quality still below target.**
+
+### Added
+- `nextgen/tests/test_fusion_20261213.py` — asserts the fusion pass is **bit-exactly** equal to the legacy path (`fused == legacy`, all diffs 0). The ~1e-7 gap to a serial reference is Hillis-Steele float reassociation and exists in legacy too; using it as the criterion was the earlier mistake.
+- Six-phase production profile (3.49B, mb=2, accum=1, `ckpt_every=1`, `perf_counter` + `synchronize`, no `torch.profiler`): forward 496 ms, backward **1628 ms (70.5%)**, optimizer 193 ms, isara 7 ms, pipeline 8 ms = **2332 ms/step**, peak 14.53 GB.
+
+### Changed
+- **Fusion pass, all default-on with explicit rollback flags**: parallel-affine scan now uses `addcmul` and drops the dead last-round `a` update (`PYRAGATE_NG_SCAN_FUSED=0`); the 4-direction stencil went from 8 kernels to 1 pad + 4 views (`PYRAGATE_NG_STENCIL_FUSED=0`); `addcmul` replaces `a*x+b` in block / ops / multirate (`PYRAGATE_NG_FMA=0`). Measured all-fused vs all-legacy **2.279 → 2.260 s (-0.83%)**, cumulative **2.333 → 2.260 s (-3.1%)**. Kept because the direction is consistently positive and the code is strictly simpler — not because it changes the picture.
+
+### Fixed
+- **Gradient accumulation never re-sampled for `accum>1`**: every micro-step reused the same batch, so accum=2 trained on half the intended data. Now each sub-step re-samples `_lats/_txts/_files/_x0/_text/_sigma/_xt/_target`. Verified both paths: accum=1 2.391 s, accum=2 8.738 s.
+- 3-D positional encoding had no `sin/cos` (linear ramp); fixed in 3.6, effect measured here on the same checkpoint: first-step amp 0.288 → 0.476.
+- `nextgen/resource_guard.py` false positives: judged on `percent` (96.3% used while 14.1 GB was actually available). Now judges on `available < 2 GB`, with `trim_host_memory()` (EmptyWorkingSet, `PYRAGATE_NG_TRIM`) after checkpointing: available 1.97 → 8.44 GB.
+
+### Corrected
+- **The 8.7x slowdown was NOT launch latency.** The previous entry blamed a launch-latency collapse (76.8 µs/launch x 272k launches ≈ 20.9 s, matching to the decimal). Three-state control plus a sustained 12 s bf16 matmul holding 74–76 TFLOPS **disproved** it: the cause is **host memory exhaustion** — `available` 1.3–6.5 GB gives 20.9–21.3 s/step, and after freeing host memory the same run is 2.343 s. Launch latency is a symptom, not the cause.
+- **`ckpt_every=2` is a silent spill, not an OOM**: peak 25.86 GB on a 19.98 GiB card, 18.7 s/step. The earlier "physically infeasible / OOM" wording was wrong — it runs, it just spills.
+
+中文要点：融合 pass 全开 −0.83%、累计 −3.1%（判据为逐位相等）；六阶段 2332 ms/step、峰值 14.53 GB；**纠正** 8.7 倍变慢真因是宿主内存枯竭而非 launch 延迟；`ckpt_every=2` 是静默 spill 不是 OOM；梯度累积未重采样是真 bug。
+
+## [3.6] - 2026-12-12
+
+Gradient-algebra audit, 3-D positional-encoding fix, CUDA backend correctness rewrite. No weights.
+
+### Added
+- `docs/AUDIT_ROUND_20261212_GRAD_SNOR_SAKIKO.md` — the round's authoritative record, including the self-correction in §7.
+- `nextgen/tests/gradient_algebra_graph.py` — per-node FLOPs / bytes / layout / kernel, plus the five BEMA-X problem classes A–E (262 nodes).
+- `nextgen/tests/attrib_cat_sanitize.py` — Python-level call-site attribution for `torch.cat` / `nan_to_num` / `zeros_like` (uses `sys._getframe`, not `traceback.extract_stack`, which was two orders of magnitude slower).
+
+### Falsified
+- **`torch.cat` is not a bottleneck**: 580 calls, 75.4 M elements, ~0.15 GB copied per step. The profiler's 636 ms for it is an artefact — view-only ops (detach/t/transpose/as_strided) each report a ~31 µs per-event floor on this ROCm build, inflating the whole `device_us` table ~4x. Absolute attribution must not use it.
+- **Real finding instead**: `sanitize()` runs 1,685 times per step over 5.52 G elements, and its backward is `eq+abs+2*mul` (4x the traffic). `PYRAGATE_NG_SANITIZE=minimal` measured **-11.9%** (b4, 20 steps, same checkpoint) but makes `sanitize()` the identity, leaving only the `_check_nan` exits as a safety net — kept `full` as default on purpose.
+
+### Fixed
+- **3-D positional encoding had no `sin/cos`**: `_build_3d_sincos` computed `e = pos * div`, a monotone linear ramp whose high-frequency terms are ~0, so the model could not distinguish spatiotemporal positions. Now standard sin/cos, rollback `PYRAGATE_NG_POS_ENC=legacy`. Same checkpoint, step 2000: amp 0.288 → 0.476; loss 0.7465 → 0.8866, i.e. direction fixed, scale not yet recalibrated.
+- **SNOR CUDA backend rewritten** (companion repo, source-level only): six independent correctness bugs — grid launched `workers` CTAs per block so every block was written 256/512x per step; element offset used the global block id so every parameter after the first was out of bounds; state pointers came from `self.state[p].get(...)` which is `None` on step 1; recalibration overwrote itself via an all-zero partial buffer; `float*` was assumed for bf16 params; weight decay was absent from the signature entirely. This machine has no `nvcc`, so this is a source-level fix cross-checked against `SHARED_NUMERICAL_CONTRACT.md`, **not a compiled-and-tested binary**.
+
+## [3.5] - 2026-12-12
+
+NextGen full-width dual-strand backbone + execution-paradigm optimization. No weights.
+
+### Added
+- `nextgen/` — full-width dual-strand backbone: depth 36, hidden 2304, 18 heads, 48 latent channels, **3,490,451,583 params (3.4905B)**, within the 3.5B budget.
+- `docs/EXECUTION_PARADIGM_20261212.md` + three measured SVG charts under `assets/`.
+
+### Fixed
+- **`operator_basis` batch-alignment bug**: `einsum("...kd,bk->...d")` produced no batch dim, so PyTorch contracted `α` across samples — every sample shared one global operator mix and per-sample state conditioning **never took effect in ~2000 trained steps**. Fixed to a per-batch contraction (`w_eff=einsum("bk,krd->brd")`), verified `diff=0` against an explicit per-sample reference, rollback `PYRAGATE_NG_OPBASIS_LEGACY=1`.
+
+### Changed
+- End-to-end single-variable A/B, same checkpoint, real b2 data (`b=4 / accum=1`): `5.628` (legacy opbasis) → `3.197` (per-batch opbasis, **-43.2%**) → `2.721` (SCOB joint three-way `cat` → sliced projections, -14.9%) → `2.731` (STR merge four-way `cat` → sliced adds, equivalent but **zero speed gain**, kept only for the 2 GB saving) → `2.705` (redundant inter-layer `sanitize` removed, -1%). Final measured **2.705 s/step, peak 14.61 GB**.
+
 ## [3.4] - 2026-12-11
 
 Code and documentation sync from the production tree. **No weights published; visual quality still below target.** Parameter count is now **2,615,125,364 (2.615B)** measured from a real checkpoint (the v3.0 snapshot was 3.653B).
