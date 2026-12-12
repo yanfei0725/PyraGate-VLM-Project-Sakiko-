@@ -297,17 +297,41 @@ def main():
         t0 = time.perf_counter()
         opt.zero_grad(set_to_none=True)
         total_loss = None
+        # 修正 gradient accumulation：旧写法把 xt/sigma/text 全在循环外生成，
+        # accum>1 时等于「同一批数据重复 accum 次」，而且 total_loss 是求和没除
+        # accum，梯度整体放大 accum 倍。accum=1（生产默认）时无害，但这是个真 bug。
+        # 现在每个 micro-step 重新采样数据与 sigma，并把 loss 除以 accum。
         for _a in range(args.accum):
-            v, info = model(xt, sigma, text_emb=text, return_info=True)
-            mupa_out = loss_fn(v.float(), target.float(), sigma)
+            if _a > 0:
+                _lats, _txts, _files = [], [], []
+                for _ in range(args.micro_batch):
+                    _f = sampler.next_file()
+                    _lat, _txt, _fp = load_one(_f, device)
+                    _lats.append(_lat); _txts.append(_txt); _files.append(_fp)
+                _x0 = torch.cat(_lats, dim=0)
+                _text = torch.stack(_txts).unsqueeze(1).expand(-1, 4, -1).contiguous()
+                _r = random.Random(step * 31 + _a).random()
+                if _r < cuts[0]: _sv = random.Random(step * 37 + _a).uniform(0.0, 0.3)
+                elif _r < cuts[1]: _sv = random.Random(step * 41 + _a).uniform(0.3, 0.7)
+                elif _r < cuts[2]: _sv = random.Random(step * 43 + _a).uniform(0.7, 0.95)
+                else: _sv = random.Random(step * 47 + _a).uniform(0.95, 1.0)
+                _sigma = torch.full((_x0.shape[0],), _sv, device=device,
+                                    dtype=torch.float32)
+                _xt, _target = straight_path(_x0, torch.randn_like(_x0), _sigma)
+            else:
+                _x0, _text, _sigma, _xt, _target = x0, text, sigma, xt, target
+                _files = files
+            v, info = model(_xt, _sigma, text_emb=_text, return_info=True)
+            mupa_out = loss_fn(v.float(), _target.float(), _sigma)
             loss = mupa_out.total
             if isara_enabled():
-                is_loss, _st = isara(info, x0, text, sigma, files[0],
+                is_loss, _st = isara(info, _x0, _text, _sigma, _files[0],
                                      str(REPA_CACHE), step,
                                      weight=args.isara_weight,
                                      trd_weight=1.0, warmup=50,
                                      level=args.isara_level)
                 loss = loss + is_loss
+            loss = loss / args.accum
             total_loss = loss if total_loss is None else total_loss + loss
         total_loss.backward()
         torch.cuda.synchronize(device)
