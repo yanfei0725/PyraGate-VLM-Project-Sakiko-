@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="440" viewBox="0 0 900 440" font-family="Segoe UI, Microsoft YaHei, sans-serif">
+<rect width="900" height="440" fill="#E8DFCA"/>
+<text x="30" y="38" font-size="19" font-weight="700" fill="#171717">opbasis batch-alignment bug &amp; fix | 算子基 batch 对齐 bug 与修复</text>
+<text x="30" y="58" font-size="12" fill="#B92727">one-hot probe: α=[[1,0],[0,1]]; ops[b,n,k]=100b+10n+k. correct per-batch vs actual legacy output</text>
+<text x="870" y="38" font-size="10" text-anchor="end" fill="#77766F">RX 7900 XT · 2026-12-12</text>
+
+<!-- table header -->
+<text x="30" y="100" font-size="13" font-weight="700" fill="#171717">case</text>
+<text x="330" y="100" font-size="13" font-weight="700" fill="#171717">expected (per-batch)</text>
+<text x="600" y="100" font-size="13" font-weight="700" fill="#171717">legacy actual</text>
+
+<!-- row b=0 -->
+<text x="30" y="140" font-size="12" fill="#171717">b=0, n=[0,1,2]</text>
+<text x="330" y="140" font-size="12" fill="#2E7D32">[0, 10, 20]</text>
+<text x="600" y="140" font-size="12" fill="#B92727">[1, 21, 41]</text>
+
+<!-- row b=1 -->
+<text x="30" y="168" font-size="12" fill="#171717">b=1, n=[0,1,2]</text>
+<text x="330" y="168" font-size="12" fill="#2E7D32">[101, 111, 121]</text>
+<text x="600" y="168" font-size="12" fill="#B92727">[201, 221, 241]</text>
+
+<text x="30" y="200" font-size="11" fill="#B92727">legacy = ops[b,n,k=0] + ops[b,n,k=1]: α summed across batch → all samples share one global gate.</text>
+
+<!-- metrics -->
+<text x="30" y="240" font-size="14" font-weight="700" fill="#171717">numerical equivalence (fused vs explicit per-batch reference)</text>
+<rect x="360" y="222" width="0.001" height="20" fill="#2E7D32"/>
+<text x="30" y="272" font-size="12" fill="#2E7D32">fused  vs ref  max_abs_diff = 0.00000000</text>
+<text x="30" y="294" font-size="12" fill="#B92727">legacy vs ref  max_abs_diff = 6.04687500</text>
+<text x="30" y="316" font-size="12" fill="#2E7D32">d(op_up) cosine(fused, ref) = 0.99999505</text>
+
+<text x="30" y="352" font-size="14" font-weight="700" fill="#171717">memory per layer (single operator)</text>
+<text x="30" y="380" font-size="12" fill="#2E7D32">fused  peak 3549 MB   (w_eff = [B,r,d] ≈ 1.3 MB)</text>
+<text x="30" y="402" font-size="12" fill="#B92727">legacy peak 5553 MB   (ops = [B,F,N,K,d] ≈ 893 MB)</text>
+<text x="30" y="428" font-size="11" fill="#77766F">fused removes the [B,F,N,K,d] intermediate entirely; numerically identical to explicit per-batch math.</text>
+</svg>

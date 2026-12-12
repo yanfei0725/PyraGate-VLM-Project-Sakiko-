@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420" font-family="Segoe UI, Microsoft YaHei, sans-serif">
+<rect width="900" height="420" fill="#E8DFCA"/>
+<text x="30" y="38" font-size="19" font-weight="700" fill="#171717">Per-step phase breakdown | 单步六阶段拆解</text>
+<text x="30" y="58" font-size="12" fill="#B92727">real b2 · b4a1 · SNOR+BLAPO · iSARA lite · ckpt-every=1 · pure perf_counter (no profiler)</text>
+<text x="870" y="38" font-size="10" text-anchor="end" fill="#77766F">RX 7900 XT · 2026-12-12</text>
+
+<!-- scale: 0..2000ms -> width 560 (x from 300) -->
+<text x="30" y="108" font-size="13" font-weight="700" fill="#171717">after optimization (total 2696 ms)</text>
+
+<!-- forward 575 -->
+<rect x="300" y="92" width="161.0" height="24" fill="#2E7D32"/>
+<text x="470" y="109" font-size="12" fill="#2E7D32">575 ms · 21.3%</text>
+<text x="300" y="132" font-size="10" fill="#555">forward (backbone: opbasis/BMASD/SCOB)</text>
+
+<!-- backward 1900 -->
+<rect x="300" y="148" width="532.0" height="24" fill="#B92727"/>
+<text x="841" y="165" font-size="12" fill="#B92727">1900 ms · 70.5%</text>
+<text x="300" y="188" font-size="10" fill="#555">backward (grad + ckpt recompute ≈575ms)</text>
+
+<!-- optimizer 192 -->
+<rect x="300" y="204" width="53.8" height="24" fill="#77766F"/>
+<text x="362" y="221" font-size="12" fill="#77766F">192 ms · 7.1%</text>
+<text x="300" y="244" font-size="10" fill="#555">optimizer (SNOR-BLAPO)</text>
+
+<!-- isara 11.5 -->
+<rect x="300" y="260" width="3.2" height="24" fill="#8A8A82"/>
+<text x="312" y="277" font-size="12" fill="#8A8A82">11.5 ms</text>
+<text x="300" y="300" font-size="10" fill="#555">iSARA lite (iREPA+TRD)</text>
+
+<!-- pipeline 17 -->
+<rect x="300" y="316" width="4.8" height="24" fill="#8A8A82"/>
+<text x="314" y="333" font-size="12" fill="#8A8A82">17 ms</text>
+<text x="300" y="356" font-size="10" fill="#555">pipeline (data load) · gradient 0 (fused in SNOR)</text>
+
+<text x="30" y="392" font-size="11" fill="#B92727">before: forward 724 / backward 2245 / opt 193 / total 3193 ms. backward is the only remaining lever.</text>
+<text x="30" y="408" font-size="11" fill="#77766F">peak_alloc 14.61 GB. Kernel census: ~292k launches/step, 329 kernel types, aten::copy_ dominates layout traffic.</text>
+</svg>

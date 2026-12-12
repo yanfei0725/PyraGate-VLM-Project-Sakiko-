@@ -4,7 +4,9 @@
 
 纯 PyTorch 实现的视频流匹配 DiT 主干。无 diffusers / flash-attn 硬依赖，可在纯 CPU 上实例化与自检；GPU 前向与训练管线已在 AMD Radeon RX 7900 XT（ROCm 7.2.1，Windows）上实测。
 
-> **版本口径**：v3.0 = 架构快照（3.653B SDS 主干）；v3.1 = 全模块接线与训练诊断；v3.2 = 语义条件链修复与训练稳定性；v3.3 = L2 token 条件 / 结构化字段槽位 / 死模块清理（2026-12-08）；**v3.4（本次同步）= SXPL 低秩 FFN 替换 + 四个容量回填 + HELIOS-X/PAE/投影接线 + 频域口径澄清 + 前沿训练目标**（2026-12-11）。**权重未发布，画质仍未达标**。
+> **版本口径**：v3.0 = 架构快照（3.653B SDS 主干）；v3.1 = 全模块接线与训练诊断；v3.2 = 语义条件链修复与训练稳定性；v3.3 = L2 token 条件 / 结构化字段槽位 / 死模块清理（2026-12-08）；v3.4 = SXPL 低秩 FFN 替换 + 四个容量回填 + HELIOS-X/PAE/投影接线 + 频域口径澄清 + 前沿训练目标（2026-12-11）；**v3.5（本次同步）= NextGen 满宽双链主干（3.4905B）+ 执行范式优化（opbasis batch-alignment bug 修复 + 三处 layout 融合），真实步速 5.628→2.705 s/step（−51.9%）**（2026-12-12）。**权重未发布，画质仍未达标**。
+>
+> v3.5 要点：新增 `nextgen/` 满宽 3.4905B 双链主干（depth36 / hidden2304 / 48 通道），真实 b2 数据 `b=4/a=1` 端到端实测 **2.705 s/step、峰值 14.61 GB**。发现并修复了 `operator_basis` 的 **batch 对齐 bug**（原 `einsum("...kd,bk->...d")` 输出无 `b`，α 被跨 batch 求和 → per-sample 状态条件从未生效），同时融合双 einsum 消除每层 ~893 MB 中间张量，单此一项端到端 −43.2%。另做 SCOB joint 三路拆分（−14.9%）、STR merge 四路拆分（等效、省显存、无速度收益）、层间冗余 sanitize 去除（−1%）。六阶段 profiling 显示 backward 占 70.5%，forward 已榨干。完整报告见 [docs/EXECUTION_PARADIGM_20261212.md](docs/EXECUTION_PARADIGM_20261212.md)。
 >
 > v3.4 要点：主干 FFN 从 75.553M/块降到 6.425M/块（SXPL 同维传播），再用 SwiGLU low-rank backfill / ParallelMultiCore / R2 joint / PL-X 四层叠加补回容量；PL-X 默认开但 `tanh(out_gate)` 零起步（实测 step0 `|PLX(x)|max=0`）。生成主干**无 FFT**，统一用 DCT / WPT / LWT；J19 残差已由 rFFT 改为 1D DCT-II（`PYRAGATE_J19_SIGNAL=fft` 可回滚）。可选 f-loss 训练目标含一个 per-frame 2D FFT，详见 §「频域口径」。新目标 NSPH-V + focal log-frequency 的 20 步单变量 A/B 见 §「前沿训练目标」。**当前模型全参数量以真实 ckpt 实测 2,615,125,364（2.615B）为准**，v3.0 的 3.653B 是改造前快照。
 
@@ -48,6 +50,24 @@ EN: `_SXPLFFN` (`ffn_type=sxpl`) replaces the original 4× SwiGLU FFN in all 16 
 PL-X starts at exact identity via `out_gate=zeros(1)`; measured step-0 `|PLX(x)|max = 0.0`, and `PYRAGATE_PLX_ZEROSTART=0` restores the old non-identity behavior. **Honest cost**: enabling PL-X slowed the parent stack ~21% (new params entering the optimizer plus group scanning; the operator itself is only 1.64 ms/block). No end-to-end 20-step A/B has been run on PL-X.
 
 中文：SXPL 是同维结构化传播，不做 FFN 的 4× 扩张；单块 FFN 从 75.553M 降到 6.425M，所以要补的是 **FFN 前馈容量**，而不是给 SXPL 补容量。上表四行回填与 SXPL 主体是叠加关系。PL-X 默认开但零起步，实测不扰动父 ckpt；~21% 步速代价来自优化器与参数扫描，尚未做端到端 A/B，不宣称提速。
+
+## NextGen 满宽主干 + 执行范式优化（v3.5）| NextGen full-width backbone & execution-paradigm optimization
+
+EN: `nextgen/` is a full-width dual-strand backbone — depth 36, hidden 2304, 18 heads, 48 latent channels, **3,490,451,583 params (3.4905B)**, within the 3.5B budget. On real b2 latent data with `b=4 / accum=1`, SNOR-BLAPO optimizer, iSARA lite and `checkpoint-every=1`, the measured step time is **2.705 s (peak 14.61 GB)** after four single-variable optimizations.
+
+| optimization | step time | Δ | note |
+|---|---|---|---|
+| baseline | 5.628 s | — | buggy opbasis |
+| **opbasis fused** | 3.197 s | **−43.2%** | fixes batch-alignment bug + removes `[B,F,N,K,d]` ≈893 MB/layer |
+| SCOB joint split | 2.721 s | −14.9% | removes `[B,F,N,3d]` ≈669 MB/layer |
+| STR merge split | 2.731 s | ~0 | equivalent, −2 GB, no speed gain (honest) |
+| layer sanitize removed | 2.705 s | −1% | idempotent duplicate |
+
+**The bug:** `operator_basis.py` computed `y = einsum("...kd,bk->...d", ops, alpha)`. The output subscript has no `b`, so PyTorch contracts α across the batch — every sample shared one global gate, and the per-sample state condition never took effect during the 2000-step run. The fix contracts α into the basis first: `w_eff = einsum("bk,krd->brd")`, then `y = einsum("b...r,brd->b...d")`. It is numerically identical to explicit per-batch math (`max_abs_diff = 0.0`) and eliminates the 893 MB intermediate.
+
+**Phase breakdown (pure `perf_counter`, not `torch.profiler`):** forward 575 ms / **backward 1900 ms (70.5%)** / optimizer 192 ms / iSARA 11.5 ms / pipeline 17 ms. Forward is exhausted; backward is the only remaining lever. Interleaved `checkpoint-every=2` is **measured infeasible** (OOM at gpu-frac 0.86/0.90/0.95 — the non-checkpointed layers' activations exceed 20 GB). Full report: [docs/EXECUTION_PARADIGM_20261212.md](docs/EXECUTION_PARADIGM_20261212.md).
+
+中文：`nextgen/` 是满宽双链主干——depth 36、hidden 2304、18 头、48 通道，**3,490,451,583 参数（3.4905B）**，在 3.5B 预算内。真实 b2 数据 `b=4/a=1` + SNOR-BLAPO + iSARA lite + `checkpoint-every=1`，四项单变量优化后实测 **2.705 s/step、峰值 14.61 GB**。上表四项中，opbasis 一项就贡献 −43.2%：它同时修掉了 batch 对齐 bug 并消除了每层 ~893 MB 的 `[B,F,N,K,d]` 中间张量。bug 根因是 `einsum("...kd,bk->...d")` 输出没有 `b`，α 被跨 batch 收缩求和，per-sample 状态条件在 2000 步训练中从未生效；修复后与显式 per-batch 数学逐元素相等（diff=0）。六阶段拆解显示 backward 占 70.5%，forward 已榨干；隔层 checkpoint 实测物理不可行（三种 gpu-frac 全 OOM）。完整报告见 [docs/EXECUTION_PARADIGM_20261212.md](docs/EXECUTION_PARADIGM_20261212.md)。
 
 ## 频域口径：生成主干无 FFT | No FFT in the generation backbone
 
