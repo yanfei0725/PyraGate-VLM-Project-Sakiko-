@@ -15,7 +15,7 @@ from torch.utils.checkpoint import checkpoint
 
 from ..config import NextGenConfig
 from .block import DualStrandBlock
-from .ops import RMSNorm, sanitize, sanitize_hard
+from .ops import RMSNorm, sanitize, sanitize_hard, sigma_b
 
 
 def _pos_enc_mode() -> str:
@@ -86,8 +86,45 @@ class NextGenDualStrand(nn.Module):
         )
 
         self.blocks = nn.ModuleList([
-            DualStrandBlock(cfg) for _ in range(cfg.depth)
+            DualStrandBlock(cfg, layer_idx=_i, total_depth=cfg.depth)
+            for _i in range(cfg.depth)
         ])
+        # #45 正交初始化（Hodge 正交块初始化的可用形式）：
+        # 对 2D Linear 权重做行正交化，保证早期前向不衰减、反向不爆炸。
+        # 不用 torch.linalg.qr（本机无 LAPACK）；用 Gram-Schmidt，并对规模设上限
+        # （2304x2304 的 O(n^3) 跑不动），超限的层跳过并计数上报。
+        try:
+            from ..improvements import on as _on45, orthonormalize_rows
+            if _on45("NG_INIT_ORTHO", "1"):
+                _n_orth = _n_skip = 0
+                for _m in self.modules():
+                    if isinstance(_m, nn.Linear) and _m.weight.dim() == 2:
+                        _ok, _new = orthonormalize_rows(_m.weight.data)
+                        if _ok:
+                            _m.weight.data.copy_(_new)
+                            _n_orth += 1
+                        else:
+                            _n_skip += 1
+                print(f"[impr] init_ortho applied={_n_orth} skipped(too_large)={_n_skip}",
+                      flush=True)
+        except Exception as _e:  # noqa: BLE001
+            print(f"[impr][warn] init_ortho skipped: {_e}", flush=True)
+        # R1 分组系数（用户 v2 方案 §二.1）：实测随机初始化下注入强度随深度衰减
+        # 约 7.7×（B_l 1.28 -> 0.166），深层支路并未死，但贡献偏弱。这里按 4 个
+        # 深度段给 alpha 不同的初始化（1.0/1.15/1.30/1.45），把深层有效残差抬回
+        # 可控区间；alpha 仍是可学习参数且有非零下界，不是硬编码常数。
+        # 回滚：PYRAGATE_NG_IDENTITY_RESIDUAL=0（此时 block 不建 alpha_a）。
+        if getattr(cfg, "identity_residual_on", True):
+            _stage_targets = (1.0, 1.15, 1.30, 1.45)
+            for _i, _blk in enumerate(self.blocks):
+                if getattr(_blk, "alpha_a", None) is None:
+                    continue
+                _st = min(len(_stage_targets) - 1,
+                          _i * len(_stage_targets) // max(1, cfg.depth))
+                _lo, _hi = _blk.alpha_min, _blk.alpha_max
+                _frac = (_stage_targets[_st] - _lo) / max(_hi - _lo, 1e-6)
+                _frac = min(max(_frac, 1e-3), 1.0 - 1e-3)
+                _blk.alpha_a.data.fill_(math.log(_frac / (1.0 - _frac)))
         # FLC-300：每个 block 挂一个 FLC 组合器；状态（锚点 bank / DSG state）
         # 在 block 间显式传递，和 HCSA 双缓冲同构，兼容 gradient checkpoint。
         from .flc.flc_config import build_spec
@@ -107,6 +144,11 @@ class NextGenDualStrand(nn.Module):
         # 直接打开等于往训练好的模型里注入一个随机投影，必须先从头训才开。
         _wc_env = str(os.environ.get("PYRAGATE_NG_WORLD_COND", "0")).strip().lower()
         self.world_cond_stats = _wc_env in {"1", "stats", "on", "true", "yes"}
+        # 2026-12-14 S3R：统一共享低秩空间残差，只在中后段放一个位置（不逐层堆叠）。
+        # 零初始化门控 => 旧 ckpt 严格加载后首步逐位等价；PYRAGATE_NG_S3R=0 回滚。
+        from .s3r import SharedSpatioResidual
+        self.s3r = SharedSpatioResidual(cfg)
+        self.s3r_at = min(cfg.depth - 1, max(1, cfg.depth // 2))  # 中后段单点
         self.final_norm = RMSNorm(d)
         self.out_proj = nn.Linear(d, cfg.in_channels * pt * ph * pw, bias=False)
         self.pt, self.ph, self.pw = pt, ph, pw
@@ -124,6 +166,18 @@ class NextGenDualStrand(nn.Module):
         # iSARA tap: expose encoder feature [B,N,D] for the native iSARA loss.
         # Default ON; NEXTGEN_ISARA=0 rolls back to no tap (zero cost when off).
         self.isara_tap_on = os.environ.get("NEXTGEN_ISARA", "1").strip().lower() not in {
+            "0", "false", "no", "off"}
+        # 2026-12-15 iREPA 对齐层修复：末层 tap 让中段主干拿不到布局监督。
+        # 默认取中段 block（depth//2）；PYRAGATE_NG_ISARA_TAP=last 回滚旧末层 tap，
+        # PYRAGATE_NG_ISARA_TAP_LAYER=N 可指定层号。不新增参数，旧 ckpt 严格兼容。
+        _tap_mode = str(os.environ.get("PYRAGATE_NG_ISARA_TAP", "mid")).strip().lower()
+        self.isara_tap_mid = _tap_mode != "last"
+        self.isara_tap_layer = max(0, min(
+            int(cfg.depth) - 1,
+            int(os.environ.get("PYRAGATE_NG_ISARA_TAP_LAYER", str(int(cfg.depth) // 2)))))
+        # Dispersive Loss tap: 独立于 iSARA 的同一 z 视图 [B,N,D]。
+        # 默认开；PYRAGATE_NG_DISP=0 关闭（零成本，仅一次字典引用）。
+        self.disp_tap_on = os.environ.get("PYRAGATE_NG_DISP", "1").strip().lower() not in {
             "0", "false", "no", "off"}
 
     def _use_ckpt(self, layer: int) -> bool:
@@ -198,7 +252,10 @@ class NextGenDualStrand(nn.Module):
             cond = self.text_proj(text_emb).mean(dim=1)
         else:
             cond = torch.zeros(b, z.shape[-1], device=z.device, dtype=z.dtype)
-        cond = sanitize(self.sigma_mlp(sigma.view(b, 1).to(z.dtype)) + cond)
+        # sigma 形状归一（2026-12-13）：原来写死 sigma.view(b, 1)，b>1 时传标量
+        # 会直接 RuntimeError: shape '[2, 1]' is invalid for input of size 1，
+        # 导致 batch>1 采样根本跑不起来。统一走 ops.sigma_b（b==1 逐位一致）。
+        cond = sanitize(self.sigma_mlp(sigma_b(sigma, b, z.dtype)) + cond)
 
         # P2 WGA 条件真正进入主干：只接四类压缩条件，不把完整 WorldState 变 token。
         world_cond_used = False
@@ -264,12 +321,13 @@ class NextGenDualStrand(nn.Module):
             # 否则 bf16 模型在 GPU 上 Linear(amfr_vec) 报 dtype 不匹配（CPU fp32 测不出）。
             amfr_vec = (self.amfr.selector.decision_vector(x)
                         .view(1, -1).expand(b, -1).to(z4.dtype))
+        isara_tap_mid = None  # 中段对齐 tap（仅命中指定层时赋值，零额外显存）
         for i, blk in enumerate(self.blocks):
             use_ckpt = self._use_ckpt(i)
             if use_ckpt:
                 z4, prev_a, prev_b, h_event, mr_states = checkpoint(
                     blk, z4, sigma, cond, prev_a, prev_b, h_event, mr_states, i,
-                    use_reentrant=False)
+                    use_reentrant=False, preserve_rng_state=False)
             else:
                 z4, prev_a, prev_b, h_event, mr_states = blk(
                     z4, sigma, cond, prev_a, prev_b, h_event, mr_states, step=i)
@@ -278,7 +336,8 @@ class NextGenDualStrand(nn.Module):
                 flc_blk = self.flc_blocks[i]
                 if use_ckpt:
                     z4, bank, dsg = checkpoint(
-                        flc_blk, z4, cond, bank, dsg, amfr_vec, use_reentrant=False)
+                        flc_blk, z4, cond, bank, dsg, amfr_vec,
+                        use_reentrant=False, preserve_rng_state=False)
                 else:
                     z4, bank, dsg = flc_blk(z4, cond, bank, dsg, amfr_vec)
             # 只清洗不同步；同步检查留给最终输出一次
@@ -287,6 +346,13 @@ class NextGenDualStrand(nn.Module):
             # 回滚 PYRAGATE_NG_LAYER_SANITIZE=1 恢复逐层清洗。
             if self.sanitize_on and getattr(self, "layer_sanitize", False):
                 z4 = sanitize(z4)
+            # 2026-12-14 S3R：统一共享低秩残差，只在中后段调用一次。
+            # gate 零初始化 => 此步逐位等价；关闭时 forward 直接恒等返回。
+            if i == self.s3r_at:
+                z4 = self.s3r(z4, nh, nw)
+            # 中段 iREPA tap：保留 3D 展开前的 token 视图，供关系对齐使用。
+            if self.isara_tap_mid and i == self.isara_tap_layer:
+                isara_tap_mid = z4.reshape(b, nf * nh * nw, z4.shape[-1])
         z = z4.reshape(b, nf * nh * nw, z.shape[-1])
         # iSARA encoder tap: detach-free view of [B,N,D] before final_norm so
         # gradients flow into the backbone through the projection loss.
@@ -329,8 +395,18 @@ class NextGenDualStrand(nn.Module):
                 stability_note="a=sigmoid(.)+1e-4, new_a=a*prev_a => spectral radius < 1")
             info = dict(amfr=amfr_info, world_cond_used=world_cond_used,
                         last_anomaly=self.last_anomaly, flc=flc_info,
-                        gaps=gaps_info, enabled=self.cfg.enabled_report())
+                        gaps=gaps_info, enabled=self.cfg.enabled_report(),
+                        s3r=self.s3r.report(), s3r_at=self.s3r_at)
             info["isara_tap"] = isara_tap
+            # 2026-12-15：中段 tap 优先；旧末层 tap 保留供回滚/对照。
+            info["isara_tap_mid"] = isara_tap_mid if self.isara_tap_mid else None
+            info["isara_tap_layer"] = self.isara_tap_layer if self.isara_tap_mid else -1
+            # Dispersive tap: 与 isara_tap 同源 z，但独立开关，回滚 iSARA 仍可用。
+            info["disp_tap"] = z if self.disp_tap_on else None
+            # #9/#43 正则只取最后一层（全局正则不应按层累加 36 次）
+            _reg = getattr(self.blocks[-1], "_last_reg_aux", None)
+            if _reg:
+                info["reg"] = _reg
             return y, info
         return y
 

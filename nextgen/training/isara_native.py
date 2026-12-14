@@ -13,6 +13,12 @@ Design:
     teacher cache format [F,P,D]).
 
 Defaults ON with explicit rollback: NEXTGEN_ISARA=0 disables entirely.
+
+2026-12-15 iREPA 口径修复（全部默认走新路径，保留 env 回滚）：
+  * 学生侧不再 spatial z-score（PYRAGATE_NG_ISARA_STUDENT_ZSCORE=1 回滚）；
+  * (T,H,W) 网格子采样替代 1D 池化（PYRAGATE_NG_ISARA_GRID_CAP 调 token 上限）；
+  * 优先中段 tap（PYRAGATE_NG_ISARA_TAP=last 回滚）；
+  * step>=PYRAGATE_NG_ISARA_STOP(默认12000) 后早停对齐（=0 回滚）。
 """
 from __future__ import annotations
 
@@ -80,6 +86,18 @@ class NextGenISARA(nn.Module):
         self.sara_text_align = nn.Linear(int(text_dim), self.d_repa, bias=False)
         self.on = True
         self.last_stats: dict = {}
+        # 2026-12-15 iREPA 三处口径修复（均默认走新路径，环境可回滚）：
+        # 1) 学生侧只做 L2（TRD 内部已有 F.normalize），不再减空间均值；
+        # 2) 用 (T,H,W) 网格子采样替代 1344→256 + grid=(1,16,16)；
+        # 3) 优先取中段 tap；到 stop_step 后关闭对齐，避免与去噪目标长期争梯度。
+        self.student_zscore = os.environ.get(
+            "PYRAGATE_NG_ISARA_STUDENT_ZSCORE", "0").strip().lower() in {"1", "true", "yes", "on"}
+        self.use_mid_tap = os.environ.get(
+            "PYRAGATE_NG_ISARA_TAP", "mid").strip().lower() != "last"
+        self.grid_cap = int(os.environ.get("PYRAGATE_NG_ISARA_GRID_CAP", "336") or 336)
+        # HASTE 在 400K 训练的 100K/250K 早停；本仓总步数 15K，保守取 12K。
+        # 0 = 不早停（显式回滚）。
+        self.stop_step = int(os.environ.get("PYRAGATE_NG_ISARA_STOP", "12000") or 0)
 
     # -- methods expected by the ported loss kernels ------------------------
     def conv_project(self, tap: torch.Tensor, grid):
@@ -113,12 +131,18 @@ class NextGenISARA(nn.Module):
         """
         if not self.on or not isara_enabled() or str(level).strip().lower() == "off":
             return x0.new_zeros((), dtype=torch.float32), dict(enabled=False)
+        # 对齐早停：到点后完全退出，不再与 flow-matching 去噪目标争梯度。
+        if self.stop_step > 0 and int(step) >= self.stop_step:
+            return x0.new_zeros((), dtype=torch.float32), dict(
+                enabled=False, early_stopped=True, stop_step=self.stop_step)
         level = str(level).strip().lower()
-        tap = model_out_info.get("isara_tap")
+        tap = model_out_info.get("isara_tap_mid") if self.use_mid_tap else None
+        if tap is None:  # 旧模型/回滚路径没有中段 tap
+            tap = model_out_info.get("isara_tap")
         if tap is None:
             raise RuntimeError("[isara][fatal] nextgen forward 未暴露 isara_tap")
         from isara.dataset_repa import target_path, load_target
-        from isara.irepa_proj import align_tokens
+        from isara.irepa_proj import align_tokens, subsample_grid
         from isara.sara_router import or_pair_weights
         from isara.combined_loss import trd_loss as _trd_loss
 
@@ -136,21 +160,21 @@ class NextGenISARA(nn.Module):
             # nextgen patchify pads frames to a multiple of pt; use padded T.
             Tg = max(1, tap.shape[1] // (Hg * Wg))
         grid = (Tg, Hg, Wg)
-        # Memory cap: full tap N=1344 with a 2304->384 conv unfold allocates
-        # [B*T, 2304*9, H*W] ~ 500MB+ and the TRD relation matrix [B,N,N].
-        # Pool the tap to <=256 tokens (teacher DINO has P=256) before conv.
-        if tap.shape[1] > 256:
-            Bn, Nn, Dn = tap.shape
-            # adaptive average pool over the token axis -> exactly 256 tokens.
-            tap = F.adaptive_avg_pool1d(tap.transpose(1, 2), 256).transpose(1, 2)
-            grid = (1, 16, 16)   # 1*16*16 = 256 == tap.shape[1]
+        # 2026-12-15：按原 (T,H,W) 网格做确定性子采样（默认 ≤336 token），
+        # 不再 adaptive_avg_pool1d 到 256 并强制 grid=(1,16,16)。
+        # 后者把 3D 时空布局压成单帧，直接抹掉 iREPA 要监督的空间对比度。
+        # PYRAGATE_NG_ISARA_GRID_CAP=256 可回到旧 token 数（但仍保留 3D 网格）。
+        tap, grid = subsample_grid(tap, grid, cap=self.grid_cap)
         stu_conv, _ = self.conv_project(tap, grid)
         tea_main = tea[0:1] if tea.ndim == 3 else tea
         stu_raw, tea_raw = align_tokens(stu_conv, tea_main, x0, self.patch_size)
 
         w = self.saliency(stu_raw.detach(), tea_raw.detach(), text_emb)
         W = or_pair_weights(w)
-        s = self.spatial_zscore(stu_raw)
+        # iREPA 官方口径：spatial z-score 只作用于 teacher；学生侧保留原始
+        # 空间对比度，由 trd_loss 内部的 F.normalize(dim=-1) 完成归一化。
+        # PYRAGATE_NG_ISARA_STUDENT_ZSCORE=1 回滚旧的学生侧 z-score。
+        s = self.spatial_zscore(stu_raw) if self.student_zscore else stu_raw.float()
         t = self.spatial_zscore(tea_raw).detach()
         trd = _trd_loss(s, t, W)
 

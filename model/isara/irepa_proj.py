@@ -31,6 +31,40 @@ def spatial_zscore(feat: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
     return (f - f.mean(dim=1, keepdim=True)) / (f.std(dim=1, keepdim=True) + eps)
 
 
+def subsample_grid(feat: torch.Tensor, grid, cap: int = 336) -> tuple:
+    """按原始 (T,H,W) 网格做确定性子采样，不再压成单帧 (1,16,16)。
+
+    输入 feat=[B,N,C]，N=T*H*W。返回 (sub[...,C], (T2,H2,W2))。
+    使用 linspace 取锚点而不是 adaptive_avg_pool：均值池化会把 patch 间
+    对比度抹平，而 iREPA 的结论恰恰是空间对比度决定生成质量。
+    无参数、无 GPU->CPU 同步、无随机性。
+    """
+    B, N, C = feat.shape
+    T, H, W = (int(grid[0]), int(grid[1]), int(grid[2]))
+    if N != T * H * W:
+        raise ValueError(f"[irepa] N={N} 与 grid={grid} 不符")
+    cap = max(1, int(cap))
+    if N <= cap:
+        return feat, (T, H, W)
+    # 优先保住时间维：先按 cap/T 分配空间锚点，只有空间削到 1 仍超限时才削 T。
+    T2 = T
+    H2 = max(1, min(H, int(round((float(cap) * H / max(1, T * W)) ** 0.5))))
+    W2 = max(1, min(W, int(round((float(cap) * W / max(1, T * H)) ** 0.5))))
+    while T2 * H2 * W2 > cap and H2 > 1:
+        H2 -= 1
+    while T2 * H2 * W2 > cap and W2 > 1:
+        W2 -= 1
+    while T2 * H2 * W2 > cap and T2 > 1:
+        T2 -= 1
+    dev = feat.device
+    it = torch.linspace(0, T - 1, T2, device=dev).round().long()
+    ih = torch.linspace(0, H - 1, H2, device=dev).round().long()
+    iw = torch.linspace(0, W - 1, W2, device=dev).round().long()
+    x = feat.reshape(B, T, H, W, C)
+    sub = x[:, it, :, :, :][:, :, ih, :, :][:, :, :, iw, :]
+    return sub.reshape(B, T2 * H2 * W2, C), (T2, H2, W2)
+
+
 def align_tokens(stu: torch.Tensor, tea: torch.Tensor, x0, patch_size) -> tuple:
     """把学生/教师 token 对齐到同一长度；沿用原 REPA 的插值契约。"""
     B, N, D = stu.shape
