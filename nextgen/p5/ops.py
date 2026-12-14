@@ -21,6 +21,23 @@ from ..config import NextGenConfig
 from .scan import parallel_affine_scan, parallel_affine_scan_bidir, compose_affine
 
 
+def sigma_b(sigma: torch.Tensor, b: int, dtype=None) -> torch.Tensor:
+    """把 sigma 归一成 [b, 1]，支持标量/单元素/逐样本三种输入。
+
+    2026-12-13：原来各处写死 `sigma.view(b, 1)`，b>1 时传标量直接
+    RuntimeError: shape '[2, 1]' is invalid for input of size 1，
+    导致 batch>1 采样跑不起来。这里统一处理，且 b==1 时与旧行为逐位一致。
+    """
+    s = sigma.reshape(-1)
+    n = s.numel()
+    if n == 1:
+        s = s.expand(b)
+    elif n != b:
+        raise ValueError(f"sigma 元素数 {n} 既不是 1 也不等于 batch {b}")
+    s = s.view(b, 1)
+    return s if dtype is None else s.to(dtype)
+
+
 import os as _os_san
 
 # BEMA-X 2.4F：中间态 sanitize 的 NanToNumBackward0 占 backward 12.7%（最大单项）。
@@ -64,10 +81,25 @@ class RMSNorm(nn.Module):
             "1", "true", "yes", "on"}
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # 2026-12-15：weight 可被提升为 FP32 主副本（BF16 下 |w|~1 的 ULP=0.0078
+        # 远大于单步更新 ~1e-4，norm gain 永久冻结）。入口 cast 回激活 dtype，
+        # 保持 fused rms_norm 路径；未提升时逐位不变。
+        w = self.weight if self.weight.dtype == x.dtype else self.weight.to(x.dtype)
         if self.legacy:
             rms = torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + self.eps)
-            return x * rms * self.weight
-        return F.rms_norm(x, (x.shape[-1],), self.weight, self.eps)
+            return x * rms * w
+        return F.rms_norm(x, (x.shape[-1],), w, self.eps)
+
+
+class LayerNormFP32(nn.LayerNorm):
+    """LayerNorm，允许 weight/bias 以 FP32 主副本存储，前向入口 cast 回 x.dtype。"""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        w = self.weight if self.weight.dtype == x.dtype else self.weight.to(x.dtype)
+        b = None
+        if self.bias is not None:
+            b = self.bias if self.bias.dtype == x.dtype else self.bias.to(x.dtype)
+        return F.layer_norm(x, self.normalized_shape, w, b, self.eps)
 
 
 class SpatialBlockProp(nn.Module):
@@ -262,7 +294,7 @@ class SCOB(nn.Module):
             return torch.zeros_like(x)
         if not self.joint_on:
             h = self.down(self.norm(x))
-            sg = self.sigma_gate(sigma.view(b, 1).to(x.dtype)).view(b, 1, 1, -1)
+            sg = self.sigma_gate(sigma_b(sigma, b, x.dtype)).view(b, 1, 1, -1)
             stg = self.state_gate(torch.cat([s_state, r_state], -1)).view(b, 1, 1, -1)
             h = h * torch.sigmoid(sg + stg)
             return sanitize(self.up(F.silu(h)))
@@ -291,7 +323,7 @@ class SCOB(nn.Module):
         au = self.au(cat)  # [B,k]
         # R13-37 Γ_S(τ)：噪声强度 σ 调制状态系数（默认路径，不再是回滚专属）。
         if self.sigma_mod_on:
-            tau = sigma.view(b, 1).to(cat.dtype).clamp(0.0, 1.0)
+            tau = sigma_b(sigma, b, cat.dtype).clamp(0.0, 1.0)
             gs = torch.sigmoid(self.gamma_sigma(tau))  # [B,k] 有界调制
             ag = ag * gs
             au = au * gs
@@ -391,7 +423,23 @@ class SpatialAttention(nn.Module):
         k = k.view(b * f, n_pad // w, w, self.num_heads, hd).permute(0, 1, 3, 2, 4)
         v = v.view(b * f, n_pad // w, w, self.num_heads, hd).permute(0, 1, 3, 2, 4)
         from torch.nn.attention import sdpa_kernel, SDPBackend
-        with sdpa_kernel(SDPBackend.MATH):
-            y = F.scaled_dot_product_attention(q, k, v, dropout_p=0.0, is_causal=False)
+        # #41 DCT 域稀疏注意力（默认关，见 nextgen/improvements/attn_dct.py）。
+        # 只在 **score** 上用 DCT 截断内积，V 聚合仍是全维 —— 因为截断 V 会
+        # 直接损失输出信息，而截断 score 只是让注意力权重变粗。
+        # 实测 keep=0.5 时 score 相对误差 52.7%，属于近似而非等价优化，
+        # 所以默认 OFF，且 SpatialAttention 本身在生产里也不启用。
+        try:
+            from ..improvements import attn_dct as _ad
+            _use_dct = _ad.enabled()
+        except Exception:  # noqa: BLE001
+            _use_dct = False
+        if _use_dct:
+            import math as _m
+            sc = _ad.dct_trunc_scores(q, k, _ad.keep_ratio())
+            sc = sc / _m.sqrt(hd)
+            y = torch.matmul(torch.softmax(sc, dim=-1), v)
+        else:
+            with sdpa_kernel(SDPBackend.MATH):
+                y = F.scaled_dot_product_attention(q, k, v, dropout_p=0.0, is_causal=False)
         y = y.permute(0, 1, 3, 2, 4).reshape(b * f, n_pad, d)[:, :n, :].reshape(b, f, n, d)
         return sanitize(self.proj(y))

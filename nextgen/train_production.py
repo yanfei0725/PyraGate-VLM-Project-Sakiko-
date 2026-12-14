@@ -109,6 +109,15 @@ def log_switches(cfg, args, opt_name, model=None, isara=None):
               f"tap_layer={getattr(model, 'isara_tap_layer', -1)} "
               f"student_zscore={isara.student_zscore} grid_cap={isara.grid_cap} "
               f"align_stop={isara.stop_step}", flush=True)
+    if model is not None:
+        print(f"[prod][cand] raw_bypass={getattr(model, 'raw_bypass_on', False)} "
+              f"aniso={getattr(model, 'aniso_on', False)} "
+              f"routerep={getattr(model, 'routerep_on', False)} "
+              f"router_layers={list(getattr(model, 'router_layers', ()))} "
+              f"router_rank={getattr(model, 'router_rank', 0)} "
+              f"raw_scale={getattr(model, 'raw_gain_scale', 1.0):g} "
+              f"norm_fp32={getattr(model, 'norm_fp32_on', False)} "
+              f"params={model.count_params():,}", flush=True)
     print(f"[prod] loss=MUPA-NSH-TD on={cfg.mupa_nsh_on} (rollback PYRAGATE_NG_MUPA_NSH=0)",
           flush=True)
     print(f"[prod] ckpt_every={cfg.checkpoint_every} selective={cfg.selective_checkpoint} "
@@ -317,6 +326,49 @@ def trim_host_memory(tag: str = "") -> None:
         print(f"[prod][warn] trim_host_memory skipped: {e}", flush=True)
 
 
+def _remap_opt_state_for_new_params(opt, sd):
+    """把旧 optimizer state_dict 适配到「组尾追加了新参数」的当前优化器。
+
+    背景（2026-12-15 审计发现）：任何新增模块参数（s3r / raw_bypass / router 等）
+    都会让 BLAPO 某个 param_group 变大，PyTorch 的 load_state_dict 直接抛
+    "parameter group ... doesn't match the size" 并被 except 吞成 skip，
+    结果整个优化器状态（含 SRUA 残差）全部丢失。这里按组内前缀匹配恢复旧参数
+    状态，新参数留空状态，保证续训只多出新参数、不重置旧状态。
+    """
+    cur_groups = opt.param_groups
+    sav_groups = sd.get("param_groups") or []
+    if len(cur_groups) != len(sav_groups):
+        raise ValueError(f"group count mismatch: ckpt={len(sav_groups)} cur={len(cur_groups)}")
+    old_to_new = {}
+    new_groups = []
+    nid = 0
+    for ci, (cg, sg) in enumerate(zip(cur_groups, sav_groups)):
+        cparams = list(cg["params"])
+        sparams = list(sg["params"])
+        if len(sparams) > len(cparams):
+            raise ValueError(f"group {ci}: ckpt params {len(sparams)} > current {len(cparams)}")
+        mapped = []
+        for i in range(len(cparams)):
+            if i < len(sparams):
+                old_to_new[sparams[i]] = nid
+            mapped.append(nid)
+            nid += 1
+        ng = dict(sg)
+        ng["params"] = mapped
+        new_groups.append(ng)
+    state = {}
+    for k, v in (sd.get("state") or {}).items():
+        if k in old_to_new:
+            state[old_to_new[k]] = v
+    out = {"state": state, "param_groups": new_groups}
+    if "_srua" in sd:
+        out["_srua"] = sd["_srua"]
+    # native BLAPO arena 状态按参数名导出/恢复，新增参数缺状态时自动跳过
+    if "_native" in sd:
+        out["_native"] = sd["_native"]
+    return out
+
+
 def load_ckpt(path, model, isara, opt, device, expect_manifest=None):
     ck = torch.load(path, map_location="cpu", weights_only=False)
     try:
@@ -335,6 +387,11 @@ def load_ckpt(path, model, isara, opt, device, expect_manifest=None):
             # 2026-12-14 S3R：新增统一残差，gate 零初始化，缺失时 forward 逐位等价旧路径
             if k.startswith("s3r."):
                 return True
+            # 2026-12-15 候选：RouteREPA router / AnisoFlow w / raw-state bypass
+            if k.startswith("routers."):
+                return True
+            if k in {"aniso_w_raw", "raw_w", "raw_ga", "raw_gb"}:
+                return True
             return k.endswith("alpha_a") or ".cond_impr." in k
         bad_missing = [k for k in missing if not _ok_missing(k)]
         if bad_missing or unexpected:
@@ -348,8 +405,14 @@ def load_ckpt(path, model, isara, opt, device, expect_manifest=None):
     if opt is not None and "optimizer" in ck:
         try:
             opt.load_state_dict(ck["optimizer"])
+            print("[prod] optimizer state restored", flush=True)
         except Exception as e:
-            print(f"[prod][warn] optimizer state skip: {e}", flush=True)
+            try:
+                opt.load_state_dict(_remap_opt_state_for_new_params(opt, ck["optimizer"]))
+                print(f"[prod][warn] optimizer state partially restored "
+                      f"(new params keep empty state): {type(e).__name__}", flush=True)
+            except Exception as e2:
+                print(f"[prod][warn] optimizer state skip: {e2}", flush=True)
     # P0-E 缺口修复：以前只保存不恢复。不恢复会让 resume 后第一批 noise 不同，
     # 严格复现实验直接失效。
     if ck.get("rng_state") is not None:
@@ -416,7 +479,8 @@ def main():
                     help="文本嵌入目录，逗号分隔；按 stem 自动匹配")
     ap.add_argument("--repa-cache", default=str(REPA_CACHE),
                     help="REPA DINOv2 特征缓存目录，逗号分隔；按 stem 自动匹配")
-    ap.add_argument("--max-passes", type=int, default=2)
+    # 2026-12-15 用户硬规矩：每个素材最多用 4 遍；超了由外层脚本解码新素材。
+    ap.add_argument("--max-passes", type=int, default=4)
     ap.add_argument("--checkpoint-every", type=int, default=2,
                     help="block checkpoint stride; 1=every layer (lower activation memory)")
     ap.add_argument("--seed", type=int, default=SEED)
@@ -514,6 +578,12 @@ def main():
     device = torch.device("cuda", 0)
     print("[prod] building NextGenDualStrand...", flush=True)
     model = NextGenDualStrand(cfg).to(device=device, dtype=torch.bfloat16)
+    # 2026-12-15 BF16 亚 ULP 更新修复：候选参数与 RMSNorm/LayerNorm weight 保留
+    # FP32 主副本（前向入口 cast 回 bf16）。不改变主干其余 3.49B 参数的精度。
+    _n_prom = model.promote_precision_params() if hasattr(model, "promote_precision_params") else 0
+    if _n_prom:
+        print(f"[prod][precision] promoted {_n_prom} tensors to FP32 master "
+              f"(candidates + norm weights; rollback PYRAGATE_NG_NORM_FP32=0)", flush=True)
     model.train()
     isara = NextGenISARA(d_model=cfg.hidden_dim, d_repa=D_REPA,
                          text_dim=cfg.text_dim,
@@ -555,6 +625,13 @@ def main():
             print(f"[prod] ckpt loss_schedule={ck_meta['loss_schedule']}", flush=True)
         if ck_meta.get("ledger_snapshot"):
             print(f"[prod] ckpt ledger={ck_meta['ledger_snapshot']}", flush=True)
+    if args.lr_schedule == "none":
+        # 2026-12-15：load_ckpt 的 opt.load_state_dict 会恢复 ckpt 里的 param_group lr，
+        # 覆盖命令行 --lr。恒定 lr 模式必须显式覆盖，否则 --lr 测试无效。
+        for g in opt.param_groups:
+            g["lr"] = float(args.lr)
+        print(f"[prod] lr_schedule=none -> constant lr={args.lr:.2e} "
+              f"(overrides restored param_group lr)", flush=True)
     if until <= start_step:
         raise ValueError(f"[prod][fatal] until_step({until}) <= resume_step({start_step})；"
                          f"续训时 --steps 必须是目标总步数（如从2000续到5000传 --steps 5000）")

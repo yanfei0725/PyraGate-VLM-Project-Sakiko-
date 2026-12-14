@@ -20,7 +20,7 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 
-from .ops import sanitize
+from .ops import LayerNormFP32, sanitize
 
 # FMA 形状融合（与 ops.py 共用 PYRAGATE_NG_FMA 开关）
 _FMA_ON = str(__import__("os").environ.get("PYRAGATE_NG_FMA", "1")).strip().lower() \
@@ -37,7 +37,7 @@ class MultiRateState(nn.Module):
         d, ds = cfg.hidden_dim, cfg.state_dim
         self.on = bool(getattr(cfg, "multi_rate_on", True))
         self.ds = ds
-        self.norm = nn.LayerNorm(d)
+        self.norm = LayerNormFP32(d)
         # 每速率一个读回投影（ds -> d），共享状态系统、不同更新频率
         self.read = nn.ModuleDict({k: nn.Linear(ds, d, bias=False) for k in self.CADENCE})
         self.to_state = nn.Linear(d, ds, bias=False)   # d -> ds 状态写入

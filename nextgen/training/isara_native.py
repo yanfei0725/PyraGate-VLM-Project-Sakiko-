@@ -86,12 +86,15 @@ class NextGenISARA(nn.Module):
         self.sara_text_align = nn.Linear(int(text_dim), self.d_repa, bias=False)
         self.on = True
         self.last_stats: dict = {}
-        # 2026-12-15 iREPA 三处口径修复（均默认走新路径，环境可回滚）：
-        # 1) 学生侧只做 L2（TRD 内部已有 F.normalize），不再减空间均值；
+        # 2026-12-15 iREPA 口径：
+        # 1) 学生/教师都做 spatial z-score（对称）。实测关掉学生侧 z-score 后
+        #    学生 Gram 矩阵被共同均值主导、与 z-score 教师不匹配，trd 尺度从
+        #    ~0.06 暴涨 18× 到 ~1.07，100 步 A/B 让 σ=1 四层 cos 全面下降；
+        #    故默认恢复对称 z-score（PYRAGATE_NG_ISARA_STUDENT_ZSCORE=0 可复现旧试验）；
         # 2) 用 (T,H,W) 网格子采样替代 1344→256 + grid=(1,16,16)；
         # 3) 优先取中段 tap；到 stop_step 后关闭对齐，避免与去噪目标长期争梯度。
         self.student_zscore = os.environ.get(
-            "PYRAGATE_NG_ISARA_STUDENT_ZSCORE", "0").strip().lower() in {"1", "true", "yes", "on"}
+            "PYRAGATE_NG_ISARA_STUDENT_ZSCORE", "1").strip().lower() in {"1", "true", "yes", "on"}
         self.use_mid_tap = os.environ.get(
             "PYRAGATE_NG_ISARA_TAP", "mid").strip().lower() != "last"
         self.grid_cap = int(os.environ.get("PYRAGATE_NG_ISARA_GRID_CAP", "336") or 336)
@@ -136,8 +139,12 @@ class NextGenISARA(nn.Module):
             return x0.new_zeros((), dtype=torch.float32), dict(
                 enabled=False, early_stopped=True, stop_step=self.stop_step)
         level = str(level).strip().lower()
-        tap = model_out_info.get("isara_tap_mid") if self.use_mid_tap else None
-        if tap is None:  # 旧模型/回滚路径没有中段 tap
+        # RouteREPA：有路由对齐支路时优先用它（多层 (1-g)*h 求和）；
+        # 否则退回中段 tap / 旧末层 tap。
+        tap = model_out_info.get("isara_tap_router")
+        if tap is None and self.use_mid_tap:
+            tap = model_out_info.get("isara_tap_mid")
+        if tap is None:
             tap = model_out_info.get("isara_tap")
         if tap is None:
             raise RuntimeError("[isara][fatal] nextgen forward 未暴露 isara_tap")
@@ -171,9 +178,9 @@ class NextGenISARA(nn.Module):
 
         w = self.saliency(stu_raw.detach(), tea_raw.detach(), text_emb)
         W = or_pair_weights(w)
-        # iREPA 官方口径：spatial z-score 只作用于 teacher；学生侧保留原始
-        # 空间对比度，由 trd_loss 内部的 F.normalize(dim=-1) 完成归一化。
-        # PYRAGATE_NG_ISARA_STUDENT_ZSCORE=1 回滚旧的学生侧 z-score。
+        # 2026-12-15 A/B 结论：学生侧不做 z-score 会让 trd 尺度 ×18 并破坏
+        # σ=1 结构，因此默认学生/教师都做 spatial z-score（对称）。
+        # PYRAGATE_NG_ISARA_STUDENT_ZSCORE=0 复现「仅教师 z-score」的失败试验。
         s = self.spatial_zscore(stu_raw) if self.student_zscore else stu_raw.float()
         t = self.spatial_zscore(tea_raw).detach()
         trd = _trd_loss(s, t, W)

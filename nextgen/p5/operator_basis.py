@@ -14,7 +14,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .ops import sanitize
+from .ops import LayerNormFP32, sanitize
 
 
 def _env_on(name: str, default: bool = False) -> bool:
@@ -46,7 +46,7 @@ class SharedOperatorBasis(nn.Module):
         self.k, self.r = k, max(8, int(d * rank_ratio))
         self.legacy = _env_on("PYRAGATE_NG_OPBASIS_LEGACY", False)
         self.exec_path = "legacy_buggy" if self.legacy else "fused_per_batch"
-        self.norm = nn.LayerNorm(d)
+        self.norm = LayerNormFP32(d)
         # 共享算子基：K 个低秩投影，但共享一个 down，避免 K 套独立参数
         self.down = nn.Linear(d, self.r, bias=False)
         self.op_up = nn.Parameter(torch.randn(k, self.r, d) * (self.r ** -0.5))

@@ -15,7 +15,7 @@ from torch.utils.checkpoint import checkpoint
 
 from ..config import NextGenConfig
 from .block import DualStrandBlock
-from .ops import RMSNorm, sanitize, sanitize_hard, sigma_b
+from .ops import RMSNorm, LayerNormFP32, sanitize, sanitize_hard, sigma_b
 
 
 def _pos_enc_mode() -> str:
@@ -77,7 +77,7 @@ class NextGenDualStrand(nn.Module):
         self.pos_cache: dict[tuple[int, int, int, str, torch.dtype], torch.Tensor] = {}
 
         self.text_proj = nn.Sequential(
-            nn.LayerNorm(cfg.text_dim),
+            LayerNormFP32(cfg.text_dim),
             nn.Linear(cfg.text_dim, d, bias=False),
         ) if cfg.text_cond else None
 
@@ -152,6 +152,48 @@ class NextGenDualStrand(nn.Module):
         self.final_norm = RMSNorm(d)
         self.out_proj = nn.Linear(d, cfg.in_channels * pt * ph * pw, bias=False)
         self.pt, self.ph, self.pw = pt, ph, pw
+        # ---- 2026-12-15 候选模块（默认全关，env 显式开启，逐项隔离 A/B）----
+        # 三个都是"初始贡献=0 / 等价旧 v-pred"的零风险接线，便于同 ckpt 对照。
+        _flag = lambda k, d="0": str(os.environ.get(k, d)).strip().lower() in {  # noqa: E731
+            "1", "true", "yes", "on"}
+        _tok_dim = cfg.in_channels * pt * ph * pw
+        # (1) S3 raw-state bypass: v = out_proj(z) + (ga + gb/max(sigma,0.1)) * W_raw * x_tok
+        #     零初始化 ga=gb=0 => 首步与旧路径逐位等价；W_raw 保留每 patch 全部通道。
+        self.raw_bypass_on = _flag("PYRAGATE_NG_RAW_BYPASS", "0")
+        # 2026-12-15 第四轮后：raw bypass 零初始化 + lr 7e-5 下 100 步 ga 只到 5e-4，
+        # 实际贡献 ~0.1%，机制未被真正检验。PYRAGATE_NG_RAW_GAIN_SCALE 放大有效
+        # 系数（仍保持 init=0 逐位等价旧路径；默认 1.0 完全不变）。
+        self.raw_gain_scale = float(os.environ.get(
+            "PYRAGATE_NG_RAW_GAIN_SCALE", "1") or 1.0)
+        if self.raw_bypass_on:
+            self.raw_w = nn.Parameter(torch.ones(1, 1, _tok_dim))
+            self.raw_ga = nn.Parameter(torch.zeros(()))
+            self.raw_gb = nn.Parameter(torch.zeros(()))
+        # (2) S1 AnisoFlow: 对角 W=softplus(w_raw)，init w=1 => 等价旧 v-pred。
+        #     网络输出 u_W 经闭式恢复 u=((1-W)z_t + u_W)/((1-sigma)W + sigma) 再进 loss。
+        self.aniso_on = _flag("PYRAGATE_NG_ANISO", "0")
+        if self.aniso_on:
+            self.aniso_w_raw = nn.Parameter(
+                torch.full((1, 1, _tok_dim), math.log(math.expm1(1.0))))
+        # (3) S2 RouteREPA: 通道级 sigmoid 软路由，gen=g*h 继续生成，align=(1-g)*h 去对齐。
+        #     瓶颈 rank=256（2 层共 +2.36M 参数，满足 ≤3.5B 预算）；bias=5 => g≈0.993。
+        self.routerep_on = _flag("PYRAGATE_NG_ROUTEREP", "0")
+        if self.routerep_on:
+            _rl = str(os.environ.get("PYRAGATE_NG_ROUTEREP_LAYERS", "12,18"))
+            self.router_layers = tuple(
+                i for i in (int(x) for x in _rl.split(",") if x.strip()) if 0 <= i < cfg.depth)
+            self.router_rank = int(os.environ.get("PYRAGATE_NG_ROUTEREP_RANK", "256"))
+            self.routers = nn.ModuleDict({
+                str(i): nn.Sequential(
+                    nn.Linear(d, self.router_rank),
+                    nn.Linear(self.router_rank, d),
+                ) for i in self.router_layers})
+            for _r in self.routers.values():
+                nn.init.normal_(_r[1].weight, std=0.01)
+                nn.init.constant_(_r[1].bias, 5.0)
+        else:
+            self.router_layers = ()
+            self.router_rank = 0
         self.grad_ckpt = cfg.grad_checkpoint
         # 选择性 checkpoint：默认隔层 checkpoint，回滚开关关掉后恢复每层全量。
         self.selective_ckpt = bool(getattr(cfg, "selective_checkpoint", True))
@@ -179,6 +221,49 @@ class NextGenDualStrand(nn.Module):
         # 默认开；PYRAGATE_NG_DISP=0 关闭（零成本，仅一次字典引用）。
         self.disp_tap_on = os.environ.get("PYRAGATE_NG_DISP", "1").strip().lower() not in {
             "0", "false", "no", "off"}
+        # 2026-12-15 选择性 FP32 master：RMSNorm/LayerNorm weight（初值 1.0）在 BF16
+        # 下 ULP=0.0078 >> 单步更新 ~1e-4，实测 10600->10700 步 0% 元素变化。
+        # 默认开；PYRAGATE_NG_NORM_FP32=0 回滚为全 BF16（旧行为）。
+        self.norm_fp32_on = os.environ.get(
+            "PYRAGATE_NG_NORM_FP32", "1").strip().lower() not in {
+            "0", "false", "no", "off"}
+
+    def promote_precision_params(self) -> int:
+        """把「BF16 下会被舍入吞掉更新」的小参数提升为 FP32 主副本（在 .to(bf16) 后调用）。
+
+        覆盖：
+          1) 候选模块参数（raw_w/raw_ga/raw_gb/aniso_w_raw/routers.*）——
+             初值 O(0.5~5)，BF16 half-ULP 1.9e-3~1.6e-2 >> lr ~7e-5，实测 100 步逐位冻结；
+          2) RMSNorm / LayerNormFP32 的 weight（及 bias）—— 初值 1.0，全模型 norm gain
+             实测 0% 元素变化。前向在算子入口 cast 回激活 dtype，融合路径不变。
+        仅新增 ~1M 参数的 FP32 副本（<4MB），主干 3.49B 权重仍为 BF16。
+        """
+        n = 0
+        names = []
+        cand = []
+        if getattr(self, "raw_bypass_on", False):
+            cand += [("raw_w", self.raw_w), ("raw_ga", self.raw_ga), ("raw_gb", self.raw_gb)]
+        if getattr(self, "aniso_on", False):
+            cand.append(("aniso_w_raw", self.aniso_w_raw))
+        if getattr(self, "routerep_on", False):
+            cand += [(f"routers.{k}", p) for k, p in self.routers.named_parameters()]
+        for nm, p in cand:
+            if p.dtype != torch.float32:
+                p.data = p.data.to(torch.float32)
+                n += 1
+                names.append(nm)
+        if self.norm_fp32_on:
+            for mname, m in self.named_modules():
+                if isinstance(m, (RMSNorm, LayerNormFP32)):
+                    for pn in ("weight", "bias"):
+                        p = getattr(m, pn, None)
+                        if p is not None and p.dtype != torch.float32:
+                            p.data = p.data.to(torch.float32)
+                            n += 1
+                            if len(names) < 8:
+                                names.append(f"{mname}.{pn}")
+        self._promoted_tensors = n
+        return n
 
     def _use_ckpt(self, layer: int) -> bool:
         """本层是否走 checkpoint。Python int 判定，无 GPU 同步。"""
@@ -202,7 +287,8 @@ class NextGenDualStrand(nn.Module):
         # 关键出口用 sanitize_hard：即便 PYRAGATE_NG_SANITIZE=minimal 也真清洗
         return sanitize_hard(t)
 
-    def patchify(self, x: torch.Tensor) -> tuple[torch.Tensor, int, int, int]:
+    def _patch_tokens(self, x: torch.Tensor):
+        """[B,C,F,H,W] -> raw patch tokens [B,N,C*pf*ph*pw]（不经过 patch Linear）。"""
         b, c, f, h, w = x.shape
         pf, ph, pw = self.pt, self.ph, self.pw
         # 尺寸对齐：不足部分复制填充，保持可逆还原
@@ -216,17 +302,25 @@ class NextGenDualStrand(nn.Module):
         # 等价的 conv3d 展平：[B,C,F',pf,H',ph,W',pw] -> [B,N,C*pf*ph*pw]
         xp = x.reshape(b, c, nf, pf, nh, ph, nw, pw)
         xp = xp.permute(0, 2, 4, 6, 1, 3, 5, 7).reshape(b, nf * nh * nw, -1)
-        z = self.patch(xp)                                      # [B,N,D]
-        return z, nf, nh, nw
+        return xp, nf, nh, nw
 
-    def unpatchify(self, z: torch.Tensor, f: int, h: int, w: int, b: int) -> torch.Tensor:
+    def _tokens_to_latent(self, tok: torch.Tensor, f: int, h: int, w: int, b: int):
+        """patch token [B,N,C*pf*ph*pw] -> latent [B,C,F,H,W]（unpatchify 逆向）。"""
         pf, ph, pw = self.pt, self.ph, self.pw
         c = self.cfg.in_channels
-        y = self.out_proj(z).view(b, f, h, w, c, pf, ph, pw)
+        y = tok.view(b, f, h, w, c, pf, ph, pw)
         y = y.permute(0, 4, 1, 5, 2, 6, 3, 7).reshape(
             b, c, f * pf, h * ph, w * pw
         )
         return y
+
+    def patchify(self, x: torch.Tensor) -> tuple[torch.Tensor, int, int, int]:
+        xp, nf, nh, nw = self._patch_tokens(x)
+        z = self.patch(xp)                                      # [B,N,D]
+        return z, nf, nh, nw
+
+    def unpatchify(self, z: torch.Tensor, f: int, h: int, w: int, b: int) -> torch.Tensor:
+        return self._tokens_to_latent(self.out_proj(z), f, h, w, b)
 
     def forward(
         self,
@@ -240,6 +334,11 @@ class NextGenDualStrand(nn.Module):
         b, c, f0, h0, w0 = x.shape
         z, nf, nh, nw = self.patchify(x)                       # [B, N, D]
         z = self._check_nan(z, "patchify")
+        # 2026-12-15 候选模块：raw-state bypass / AnisoFlow 需要未经 patch Linear
+        # 的原始 token（保留每 patch 全部 48 通道 × 2×2 = 192 维）。
+        _raw_tok = None
+        if self.raw_bypass_on or self.aniso_on:
+            _raw_tok, _rnf, _rnh, _rnw = self._patch_tokens(x)
 
         key = (nf, nh, nw, str(z.device), z.dtype)
         pe = self.pos_cache.get(key)
@@ -322,6 +421,7 @@ class NextGenDualStrand(nn.Module):
             amfr_vec = (self.amfr.selector.decision_vector(x)
                         .view(1, -1).expand(b, -1).to(z4.dtype))
         isara_tap_mid = None  # 中段对齐 tap（仅命中指定层时赋值，零额外显存）
+        router_align = None   # RouteREPA 对齐支路（多层 (1-g)*h 求和）
         for i, blk in enumerate(self.blocks):
             use_ckpt = self._use_ckpt(i)
             if use_ckpt:
@@ -350,6 +450,24 @@ class NextGenDualStrand(nn.Module):
             # gate 零初始化 => 此步逐位等价；关闭时 forward 直接恒等返回。
             if i == self.s3r_at:
                 z4 = self.s3r(z4, nh, nw)
+            # 2026-12-15 S2 RouteREPA：通道级软路由，生成支路继续走残差，
+            # 对齐支路 (1-g)*h 累加后交给 iSARA 投影对齐（替代直接 tap 原残差）。
+            if self.routerep_on and i in self.router_layers:
+                _h = z4.mean(dim=(1, 2))                     # [B,D]
+                # 2026-12-15：router 权重/偏置可为 FP32 主副本（BF16 下 bias=5 的
+                # half-ULP=1.56e-2 >> lr，100 步实测逐位冻结）；入口 cast 回激活 dtype。
+                _r0, _r1 = self.routers[str(i)][0], self.routers[str(i)][1]
+                _hd = _h.dtype
+                _h0 = F.linear(_h,
+                               _r0.weight if _r0.weight.dtype == _hd else _r0.weight.to(_hd),
+                               _r0.bias if _r0.bias.dtype == _hd else _r0.bias.to(_hd))
+                _logit = F.linear(_h0,
+                                  _r1.weight if _r1.weight.dtype == _hd else _r1.weight.to(_hd),
+                                  _r1.bias if _r1.bias.dtype == _hd else _r1.bias.to(_hd))
+                _g = torch.sigmoid(_logit).view(b, 1, 1, -1)
+                _al = z4 * (1.0 - _g.to(z4.dtype))
+                z4 = z4 * _g.to(z4.dtype)
+                router_align = _al if router_align is None else router_align + _al
             # 中段 iREPA tap：保留 3D 展开前的 token 视图，供关系对齐使用。
             if self.isara_tap_mid and i == self.isara_tap_layer:
                 isara_tap_mid = z4.reshape(b, nf * nh * nw, z4.shape[-1])
@@ -359,7 +477,24 @@ class NextGenDualStrand(nn.Module):
         isara_tap = z if self.isara_tap_on else None
 
         z = self.final_norm(z)
-        y = self.unpatchify(z, nf, nh, nw, b)
+        # 2026-12-15 候选：输出端在 token 空间做 AnisoFlow 闭式恢复 / raw-state bypass，
+        # 再统一 reshape 回 latent。默认关闭时与旧路径逐位一致。
+        if self.aniso_on or self.raw_bypass_on:
+            _tok = self.out_proj(z)                              # [B,N,192]
+            if self.aniso_on:
+                _w = F.softplus(self.aniso_w_raw).to(_tok.dtype)
+                _s = sigma_b(sigma, b, _tok.dtype).view(b, 1, 1)
+                _denom = ((1.0 - _s) * _w + _s).clamp_min(1e-4)
+                _tok = ((1.0 - _w) * _raw_tok.to(_tok.dtype) + _tok) / _denom
+            if self.raw_bypass_on:
+                _s = sigma_b(sigma, b, _tok.dtype).view(b, 1, 1)
+                _coef = (self.raw_ga.to(_tok.dtype)
+                         + self.raw_gb.to(_tok.dtype) / _s.clamp_min(0.1)) \
+                    * float(self.raw_gain_scale)
+                _tok = _tok + _coef * self.raw_w.to(_tok.dtype) * _raw_tok.to(_tok.dtype)
+            y = self._tokens_to_latent(_tok, nf, nh, nw, b)
+        else:
+            y = self.unpatchify(z, nf, nh, nw, b)
         # 裁回原始尺寸；清洗不同步，把同步留给 AMFR 最终输出的一次合并传输
         y = self._check_nan(y[..., :f0, :h0, :w0], "pre_amfr", do_sync=False)
 
@@ -401,6 +536,12 @@ class NextGenDualStrand(nn.Module):
             # 2026-12-15：中段 tap 优先；旧末层 tap 保留供回滚/对照。
             info["isara_tap_mid"] = isara_tap_mid if self.isara_tap_mid else None
             info["isara_tap_layer"] = self.isara_tap_layer if self.isara_tap_mid else -1
+            info["isara_tap_router"] = (
+                router_align.reshape(b, nf * nh * nw, router_align.shape[-1])
+                if (self.routerep_on and router_align is not None) else None)
+            info["raw_bypass_on"] = self.raw_bypass_on
+            info["aniso_on"] = self.aniso_on
+            info["routerep_on"] = self.routerep_on
             # Dispersive tap: 与 isara_tap 同源 z，但独立开关，回滚 iSARA 仍可用。
             info["disp_tap"] = z if self.disp_tap_on else None
             # #9/#43 正则只取最后一层（全局正则不应按层累加 36 次）
