@@ -390,6 +390,9 @@ def load_ckpt(path, model, isara, opt, device, expect_manifest=None):
             # 2026-12-15 候选：RouteREPA router / AnisoFlow w / raw-state bypass
             if k.startswith("routers."):
                 return True
+            # 2026-12-15 RouteREPA 重测：align scale 零初始化，旧 ckpt 缺失等价关闭
+            if k.startswith("router_align_scale."):
+                return True
             if k in {"aniso_w_raw", "raw_w", "raw_ga", "raw_gb"}:
                 return True
             return k.endswith("alpha_a") or ".cond_impr." in k
@@ -598,15 +601,24 @@ def main():
     from nextgen.training.dispersive import (disp_enabled as _disp_enabled,
                                              disp_lambda as _disp_lam,
                                              dispersive_loss as _dispersive_loss)
+    from nextgen.training.xpred_aux import XPredAux
+    from nextgen.training.gradstruct_aux import GradStructAux
     mss_fn = MultiScaleSupervision(cfg).to(device=device)
     info_noise = InfoNoise(cfg)
     layout_fn = LayoutLoss(cfg)
     patchvar_fn = PatchVarLoss(cfg)
+    # 2026-12-15 高噪段 x-pred 辅助（默认关，PYRAGATE_NG_XPRED_AUX=1 开）
+    xpred_fn = XPredAux()
+    # 2026-12-15 高频空间结构一致性（默认关，PYRAGATE_NG_GRADSTRUCT=1 开）
+    gradstruct_fn = GradStructAux()
     print(f"[prod] S3R on={getattr(cfg, 's3r_on', True)} "
           f"MSS on={mss_fn.on} w={mss_fn.w} InfoNoise={info_noise.report()} "
           f"Dispersive on={_disp_enabled()} lambda={_disp_lam():.3f} "
           f"Layout on={layout_fn.on} lambda={layout_fn.lam} "
-          f"PatchVar on={patchvar_fn.on} lambda={patchvar_fn.lam}",
+          f"PatchVar on={patchvar_fn.on} lambda={patchvar_fn.lam} "
+          f"XPred on={xpred_fn.on} u>={xpred_fn.u_min} w={xpred_fn.weight} "
+          f"GradStruct on={gradstruct_fn.on} u>={gradstruct_fn.u_min} w={gradstruct_fn.weight} "
+          "(PYRAGATE_NG_XPRED_AUX=1 / PYRAGATE_NG_GRADSTRUCT=1 to enable)",
           flush=True)
     params = list(model.parameters()) + list(isara.parameters())
     opt_name, opt = make_optimizer_local(params, cfg, model, lr=args.lr)
@@ -906,6 +918,28 @@ def main():
                     if _mss_detail and _a == 0:
                         _ds = " ".join(f"{k}={v:.5f}" for k, v in _mss_detail.items())
                         print(f"[prod][mss] step {step} {_ds}", flush=True)
+            # 2026-12-15 x-pred 高噪段辅助：x0hat=x_u-u·v，权重1/u²，只在 u>=0.7。
+            # 默认关；开时给高噪段速度场一个显式的空间结构目标（对抗条件均值收缩）。
+            if xpred_fn.on:
+                _xloss, _xdetail = xpred_fn(v, _xt, _x0, _sigma,
+                                            want_detail=(step % 200 == 0))
+                if _xloss is not None:
+                    loss = loss + _xloss
+                    if _a == 0 and _xdetail:
+                        _ds = " ".join(f"{k}={v:.5f}" if isinstance(v, float) else f"{k}={v}"
+                                       for k, v in _xdetail.items())
+                        print(f"[prod][xpred] step {step} {_ds}", flush=True)
+            # 2026-12-15 高频空间结构一致性：∇_HW x0hat ≈ ∇_HW x0，
+            # 逼 patch 内高频有边缘/纹理结构，而非随机噪声（因果实验已证此为成像关键）。
+            if gradstruct_fn.on:
+                _gloss, _gdetail = gradstruct_fn(v, _xt, _x0, _sigma,
+                                                 want_detail=(step % 200 == 0))
+                if _gloss is not None:
+                    loss = loss + _gloss
+                    if _a == 0 and _gdetail:
+                        _ds = " ".join(f"{k}={v:.5f}" if isinstance(v, float) else f"{k}={v}"
+                                       for k, v in _gdetail.items())
+                        print(f"[prod][gradstruct] step {step} {_ds}", flush=True)
             # 2026-12-14 晚 LayoutLoss：主干 token 空间布局对齐真 patch。
             # 诊断依据是 σ=1 主干 layout_corr≈0.01 而输出头低噪可达 0.907。
             if layout_fn.on:

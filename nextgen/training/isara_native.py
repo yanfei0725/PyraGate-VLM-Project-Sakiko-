@@ -174,7 +174,10 @@ class NextGenISARA(nn.Module):
         tap, grid = subsample_grid(tap, grid, cap=self.grid_cap)
         stu_conv, _ = self.conv_project(tap, grid)
         tea_main = tea[0:1] if tea.ndim == 3 else tea
-        stu_raw, tea_raw = align_tokens(stu_conv, tea_main, x0, self.patch_size)
+        # 2026-12-15：必须传实际子采样网格。旧版不传，align_tokens 用 x0 推断
+        # 1344 而学生只有 336，静默 mean fallback -> 学生特征塌成常数 -> TRD 梯度恒 0。
+        stu_raw, tea_raw = align_tokens(stu_conv, tea_main, x0, self.patch_size,
+                                        grid=grid)
 
         w = self.saliency(stu_raw.detach(), tea_raw.detach(), text_emb)
         W = or_pair_weights(w)

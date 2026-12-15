@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import os
+
 import torch
 import torch.nn.functional as F
 
@@ -65,8 +67,17 @@ def subsample_grid(feat: torch.Tensor, grid, cap: int = 336) -> tuple:
     return sub.reshape(B, T2 * H2 * W2, C), (T2, H2, W2)
 
 
-def align_tokens(stu: torch.Tensor, tea: torch.Tensor, x0, patch_size) -> tuple:
-    """把学生/教师 token 对齐到同一长度；沿用原 REPA 的插值契约。"""
+def align_tokens(stu: torch.Tensor, tea: torch.Tensor, x0, patch_size,
+                 grid=None) -> tuple:
+    """把学生/教师 token 对齐到同一长度；沿用原 REPA 的插值契约。
+
+    2026-12-15 修复（默认开，PYRAGATE_NG_ISARA_GRID_ALIGN=0 回滚）：
+    旧版只用 x0.shape[2:] 推断网格。子采样（grid_cap=336）后学生 token 数
+    从 1344 变成 336，与推断值不符，静默走 mean(dim=1) 广播 fallback——
+    学生特征被压成沿 token 维的常数，spatial_zscore 后精确为 0，
+    TRD loss 退化成只依赖教师侧的常数，梯度恒为 0。
+    现在优先信任调用方传入的实际网格（subsample_grid 的返回值）。
+    """
     B, N, D = stu.shape
     if tea.shape[0] == 1 and B > 1:
         tea = tea.expand(B, -1, -1)
@@ -78,13 +89,22 @@ def align_tokens(stu: torch.Tensor, tea: torch.Tensor, x0, patch_size) -> tuple:
     pt, ph, pw = patch_size
     T0, H0, W0 = (int(x0.shape[2]), int(x0.shape[3]), int(x0.shape[4]))
     Hg, Wg = H0 // int(ph), W0 // int(pw)
-    if N == T0 * Hg * Wg:
-        g = stu.reshape(B, T0, Hg, Wg, D).permute(0, 1, 4, 2, 3).reshape(
-            B * T0, D, Hg, Wg)
+    use_grid = False
+    if grid is not None and os.environ.get(
+            "PYRAGATE_NG_ISARA_GRID_ALIGN", "1").strip().lower() not in {
+                "0", "false", "no", "off"}:
+        T, H, W = (int(grid[0]), int(grid[1]), int(grid[2]))
+        use_grid = (N == T * H * W)
+    if not use_grid and N == T0 * Hg * Wg:
+        T, H, W = T0, Hg, Wg
+        use_grid = True
+    if use_grid:
+        g = stu.reshape(B, T, H, W, D).permute(0, 1, 4, 2, 3).reshape(
+            B * T, D, H, W)
         gs = int(round(Pt ** 0.5))
         g = F.interpolate(g, size=(gs, gs), mode="bilinear", align_corners=False)
-        stu2 = (g.reshape(B, T0, D, gs, gs)
-                .permute(0, 1, 3, 4, 2).reshape(B, T0 * gs * gs, D))
+        stu2 = (g.reshape(B, T, D, gs, gs)
+                .permute(0, 1, 3, 4, 2).reshape(B, T * gs * gs, D))
         if tea.shape[1] != stu2.shape[1]:
             tea2 = F.interpolate(tea.permute(0, 2, 1), size=stu2.shape[1],
                                  mode="linear", align_corners=False)

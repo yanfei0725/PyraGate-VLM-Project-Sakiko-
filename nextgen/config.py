@@ -54,6 +54,11 @@ class NextGenConfig:
     cross_comm_on: bool = True          # 压缩状态交换（不交换完整 [B,N,D]）
     cross_comm_slots: int = 4           # 交换槽位数 K，远小于 N
     single_residual_out: bool = True    # 单一主残差出口
+    # R1 冷启动：恒等初始化残差动力系统（block.py；PYRAGATE_NG_IDENTITY_RESIDUAL=0 回滚）
+    # alpha = alpha_min + (alpha_max-alpha_min)*sigmoid(a)，a=0 -> alpha=1.0
+    identity_residual_on: bool = True
+    alpha_min: float = 0.5
+    alpha_max: float = 1.5
     # SXPL-X 严格实现（文档第13-16轮）
     state_dim: int = 128                # 状态摘要维度 d_s
     scan_chunk: int = 64                # 并行 scan 段长；>=T 时单次闭式，无循环
@@ -202,6 +207,47 @@ class NextGenConfig:
     scob_sigma_mod_on: bool = True      # R13-37 Γ_S(τ) 噪声调制进 joint 默认路径
     high_sigma_monitor_on: bool = True  # FIN-39 高噪声阶段单独监控（诊断，不改 loss）
 
+    # ---- 2026-12-14：S3R / MSS / InfoNoise（统一模块，默认开+可回滚）----
+    # S3R：把 PISR/LSP 合并为一个共享低秩残差，只在中后段放一次，零初始化门控
+    s3r_on: bool = True                 # 回滚 PYRAGATE_NG_S3R=0
+    s3r_rank: int = 64                  # 复用 GSP rank-64 低秩投影
+    # MSS：固定 2D Haar 多尺度监督（LL/LH/HL/HH），零参数、不加网络、不用 FFT
+    mss_on: bool = True                 # 回滚 PYRAGATE_NG_MSS=0
+    mss_w_ll: float = 0.05
+    mss_w_lh: float = 0.02
+    mss_w_hl: float = 0.02
+    mss_w_hh: float = 0.01
+    # InfoNoise：轻量信息驱动噪声分配（分层 sigma bin + 保底 + 自适应≤25% + 限幅）
+    # 2026-12-14 实测：把高噪两档占比从历史≈50%压到≈22%，500步 loss 反升 +14.9%，
+    # 与"高噪监督不足是采样崩根因"的诊断冲突 → 默认回滚为关。
+    # 显式重新开启：PYRAGATE_NG_INFONOISE=1（enable map 见 __post_init__）。
+    info_noise_on: bool = False         # 默认关；PYRAGATE_NG_INFONOISE=1 重新开
+    info_noise_floor: float = 0.10      # 每 bin 最低保底概率
+    info_noise_max_adapt: float = 0.25  # 自适应部分占比上限
+    info_noise_step_cap: float = 0.05   # 单次分布变化限幅
+
+    # Dispersive Loss（arXiv 2506.09027，何恺明团队）：教师无关的表示正则，
+    # 对症 out_proj 梯度位置余弦 0.79 的表征塌缩；零参数、开销可忽略。
+    disp_on: bool = True                # 回滚 PYRAGATE_NG_DISP=0
+    disp_lambda: float = 0.5            # 论文默认 λ=0.5
+    disp_tau: float = 0.5               # 论文默认 τ=0.5
+    disp_max_tokens: int = 1024         # token 子采样上限（确定性，无同步）
+
+    # ---- 2026-12-14 晚：对症「主干高噪无空间布局 / patch 方差错配」----
+    # LayoutLoss：主干 token 相似度矩阵对齐真 patch 相似度矩阵，零参数。
+    # 300 步 A/B 实测：layout_corr 上升但完整 latent cos 不升、看图无改善，
+    # 故默认关；显式开启 PYRAGATE_NG_LAYOUT=1。
+    layout_on: bool = False
+    layout_lambda: float = 0.05
+    layout_tokens: int = 192            # 确定性 linspace 子采样
+    layout_sigma_start: float = 0.40
+    # PatchVarLoss：patch 内/间方差 log-ratio Huber，零参数。
+    # 同上：默认关，显式开启 PYRAGATE_NG_PATCHVAR=1。
+    patchvar_on: bool = False
+    patchvar_lambda: float = 0.05
+    patchvar_delta: float = 0.5
+    patchvar_sigma_start: float = 0.30
+
     # ---- 诊断 ----
     spectral_rank: bool = True          # 谱有效秩，不用对角近似
 
@@ -268,10 +314,23 @@ class NextGenConfig:
             "scob_uv_factor_on": "PYRAGATE_NG_SCOB_UV",
             "scob_sigma_mod_on": "PYRAGATE_NG_SCOB_SIGMA",
             "high_sigma_monitor_on": "PYRAGATE_NG_HIGH_SIGMA_MON",
+            "s3r_on": "PYRAGATE_NG_S3R",
+            "mss_on": "PYRAGATE_NG_MSS",
+            "disp_on": "PYRAGATE_NG_DISP",
+            "layout_on": "PYRAGATE_NG_LAYOUT",
         }
         for attr, env in rollback_map.items():
             if env in os.environ and not _env_on(env, True):
                 setattr(self, attr, False)
+        # 默认关的模块：显式 env=1 重新开启（InfoNoise 回滚后可 A/B 复核）
+        _v = os.environ.get("PYRAGATE_NG_INFONOISE")
+        if _v is not None and _v.strip().lower() in {"1", "true", "yes", "on"}:
+            self.info_noise_on = True
+        # PatchVar 默认关、显式开（2026-12-15 修）：原来错放在 rollback_map，
+        # PYRAGATE_NG_PATCHVAR=1 无法开启，导致该损失一直是空变量。
+        _pv = os.environ.get("PYRAGATE_NG_PATCHVAR")
+        if _pv is not None and _pv.strip().lower() in {"1", "true", "yes", "on"}:
+            self.patchvar_on = True
         # 选择性 checkpoint 步长的显式 A/B 开关；只接受正整数，非法值忽略。
         _every = os.environ.get("PYRAGATE_NG_CKPT_EVERY")
         if _every is not None:
@@ -282,6 +341,37 @@ class NextGenConfig:
             if _every_i > 0:
                 self.checkpoint_every = _every_i
         self.checkpoint_every = max(1, int(self.checkpoint_every))
+        # 残差放大上限 A/B（2026-12-15）：方向 B 实测深层 alpha 学到 1.45、
+        # 残差流膨胀 13.4×、空间选择性在 b5/b6 翻负。压低 alpha_max 抑制深层
+        # 累加放大。默认 1.5 保持原行为；PYRAGATE_NG_ALPHA_MAX=1.0 关掉放大。
+        _am = os.environ.get("PYRAGATE_NG_ALPHA_MAX")
+        if _am is not None:
+            try:
+                _amf = float(str(_am).strip())
+                if 0.0 < _amf <= 3.0:
+                    self.alpha_max = _amf
+                    self.alpha_min = min(self.alpha_min, _amf)
+            except ValueError:
+                pass
+        # PatchVarLoss 权重/起始 σ 覆盖（2026-12-15）：B7 实测 σ0.85 的
+        # x0hat patch 内方差是真值 2.73×、cos_channel_mean 却 0.99 ——
+        # 高频污染而非布局丢失。PatchVar 专治此病但默认关且 lambda 写死。
+        _pvl = os.environ.get("PYRAGATE_NG_PATCHVAR_LAMBDA")
+        if _pvl is not None:
+            try:
+                _pvlf = float(str(_pvl).strip())
+                if 0.0 <= _pvlf <= 10.0:
+                    self.patchvar_lambda = _pvlf
+            except ValueError:
+                pass
+        _pvs = os.environ.get("PYRAGATE_NG_PATCHVAR_SIGMA_START")
+        if _pvs is not None:
+            try:
+                _pvsf = float(str(_pvs).strip())
+                if 0.0 <= _pvsf <= 1.0:
+                    self.patchvar_sigma_start = _pvsf
+            except ValueError:
+                pass
         # 8bit / EMA 是"默认关、显式开"的反向开关（2026-12-10 亲订）
         if _env_on("PYRAGATE_NG_A8BIT", False):
             self.a8bit = True

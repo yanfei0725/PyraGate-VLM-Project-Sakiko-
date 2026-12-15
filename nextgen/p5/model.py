@@ -191,9 +191,22 @@ class NextGenDualStrand(nn.Module):
             for _r in self.routers.values():
                 nn.init.normal_(_r[1].weight, std=0.01)
                 nn.init.constant_(_r[1].bias, 5.0)
+            # 2026-12-15 RouteREPA 重测：align 支路独立 scale，初值 0 => 首步
+            # router_align=(1-g)*h*0=0，v 输出逐位等价旧路径（实测旧版 bias=5
+            # 的 (1-g) 泄漏让首步 rel diff=1.09%、max_abs=0.18，破坏冻结基线）。
+            # 训练中 scale 从 0 学起，启动无扰动；PYRAGATE_NG_ROUTEREP_SCALE_INIT=legacy
+            # 回到旧版「无 scale」路径（初值等价 1）。
+            _scale_init = str(os.environ.get(
+                "PYRAGATE_NG_ROUTEREP_SCALE_INIT", "zero")).strip().lower()
+            self.router_scale_init = _scale_init
+            self.router_align_scale = nn.ParameterDict({
+                str(i): nn.Parameter(torch.full((d,), 0.0 if _scale_init != "legacy" else 1.0))
+                for i in self.router_layers})
         else:
             self.router_layers = ()
             self.router_rank = 0
+            self.router_scale_init = "off"
+            self.router_align_scale = nn.ParameterDict()
         self.grad_ckpt = cfg.grad_checkpoint
         # 选择性 checkpoint：默认隔层 checkpoint，回滚开关关掉后恢复每层全量。
         self.selective_ckpt = bool(getattr(cfg, "selective_checkpoint", True))
@@ -465,8 +478,13 @@ class NextGenDualStrand(nn.Module):
                                   _r1.weight if _r1.weight.dtype == _hd else _r1.weight.to(_hd),
                                   _r1.bias if _r1.bias.dtype == _hd else _r1.bias.to(_hd))
                 _g = torch.sigmoid(_logit).view(b, 1, 1, -1)
-                _al = z4 * (1.0 - _g.to(z4.dtype))
-                z4 = z4 * _g.to(z4.dtype)
+                # 零初始化 scale：w_align=(1-g)*scale。
+                # scale=0 -> w_align=0 -> 主干保留完整 z4、align 支路=0，首步逐位等价旧路径；
+                # scale=1 -> w_align=(1-g) -> 回到原 RouteREPA「g 走主干、(1-g) 去对齐」语义。
+                _sc = self.router_align_scale[str(i)].to(z4.dtype).view(1, 1, 1, -1)
+                _w_align = (1.0 - _g.to(z4.dtype)) * _sc
+                _al = z4 * _w_align
+                z4 = z4 * (1.0 - _w_align)
                 router_align = _al if router_align is None else router_align + _al
             # 中段 iREPA tap：保留 3D 展开前的 token 视图，供关系对齐使用。
             if self.isara_tap_mid and i == self.isara_tap_layer:
