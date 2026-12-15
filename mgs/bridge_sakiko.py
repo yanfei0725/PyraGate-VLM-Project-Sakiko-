@@ -55,16 +55,21 @@ def raster_to_structure(rframes, mode: str = "id") -> np.ndarray:
     """草稿帧 → [T,H,W] float32 in [0,1] 结构强度图。
 
     mode=id    : 实体 ID 映射到 [0,1]（结构分区）
-    mode=cover : coverage 掩码（主体形状）
+    mode=cover : 主体空间覆盖图 = (ids>=0) 的空间掩码。
+                 注意 f.coverage 是**全局标量**（整帧覆盖率，无空间维），
+                 不能当空间掩码用；旧实现 broadcasting 成 [F] 一维导致
+                 structure_latent 里 st.shape[-2/-1] 越界。改用 ids 掩码得到
+                 真正的 [F,H,W] 空间结构。
     """
     out = []
     for f in rframes:
+        ids = np.asarray(f.ids, dtype=np.float32)
         if mode == "id":
-            ids = np.asarray(f.ids, dtype=np.float32)
             m = float(ids.max()) if ids.size else 0.0
             s = np.clip(ids / max(1.0, m), 0, 1)
         else:
-            s = np.clip(np.asarray(f.coverage, dtype=np.float32), 0, 1)
+            # ids==-1 为背景；>=0 为实体占用。空间形状随 ids。
+            s = (ids >= 0).astype(np.float32)
         out.append(s)
     return np.stack(out, axis=0)
 
