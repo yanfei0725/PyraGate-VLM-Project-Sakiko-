@@ -1,0 +1,9 @@
+{
+  "direction_floor": 0.1763055389531218,
+  "spread_floor": 0.0006651448345647081,
+  "dimension_floor": 0.6673628116871825,
+  "union_max": 11.215122609204407,
+  "anisotropy_max": 6017.122622945554,
+  "calibrated": true,
+  "source": "calibrate(4 fixed scenes, 0.75/1.30 margins)"
+}

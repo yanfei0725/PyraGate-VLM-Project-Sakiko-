@@ -603,6 +603,7 @@ def main():
                                              dispersive_loss as _dispersive_loss)
     from nextgen.training.xpred_aux import XPredAux
     from nextgen.training.gradstruct_aux import GradStructAux
+    from nextgen.training.bandac_aux import BandAutocorrAux
     mss_fn = MultiScaleSupervision(cfg).to(device=device)
     info_noise = InfoNoise(cfg)
     layout_fn = LayoutLoss(cfg)
@@ -611,6 +612,8 @@ def main():
     xpred_fn = XPredAux()
     # 2026-12-15 高频空间结构一致性（默认关，PYRAGATE_NG_GRADSTRUCT=1 开）
     gradstruct_fn = GradStructAux()
+    # 2026-12-16 高频子带空间自相关（默认关，PYRAGATE_NG_BANDAC=1 开）
+    bandac_fn = BandAutocorrAux()
     print(f"[prod] S3R on={getattr(cfg, 's3r_on', True)} "
           f"MSS on={mss_fn.on} w={mss_fn.w} InfoNoise={info_noise.report()} "
           f"Dispersive on={_disp_enabled()} lambda={_disp_lam():.3f} "
@@ -618,7 +621,8 @@ def main():
           f"PatchVar on={patchvar_fn.on} lambda={patchvar_fn.lam} "
           f"XPred on={xpred_fn.on} u>={xpred_fn.u_min} w={xpred_fn.weight} "
           f"GradStruct on={gradstruct_fn.on} u>={gradstruct_fn.u_min} w={gradstruct_fn.weight} "
-          "(PYRAGATE_NG_XPRED_AUX=1 / PYRAGATE_NG_GRADSTRUCT=1 to enable)",
+          f"BandAC on={bandac_fn.on} u>={bandac_fn.u_min} w={bandac_fn.weight} bands={bandac_fn.bands} "
+          "(PYRAGATE_NG_XPRED_AUX=1 / PYRAGATE_NG_GRADSTRUCT=1 / PYRAGATE_NG_BANDAC=1 to enable)",
           flush=True)
     params = list(model.parameters()) + list(isara.parameters())
     opt_name, opt = make_optimizer_local(params, cfg, model, lr=args.lr)
@@ -940,6 +944,17 @@ def main():
                         _ds = " ".join(f"{k}={v:.5f}" if isinstance(v, float) else f"{k}={v}"
                                        for k, v in _gdetail.items())
                         print(f"[prod][gradstruct] step {step} {_ds}", flush=True)
+            # 2026-12-16 高频子带空间自相关：约束 x0hat 的 LH/HL 子带自相关≈真图，
+            # 直接针对四频带诊断的高频自相关恢复率仅 1.6%（低频 87%）。
+            if bandac_fn.on:
+                _bloss, _bdetail = bandac_fn(v, _xt, _x0, _sigma,
+                                             want_detail=(step % 200 == 0))
+                if _bloss is not None:
+                    loss = loss + _bloss
+                    if _a == 0 and _bdetail:
+                        _ds = " ".join(f"{k}={v:.5f}" if isinstance(v, float) else f"{k}={v}"
+                                       for k, v in _bdetail.items())
+                        print(f"[prod][bandac] step {step} {_ds}", flush=True)
             # 2026-12-14 晚 LayoutLoss：主干 token 空间布局对齐真 patch。
             # 诊断依据是 σ=1 主干 layout_corr≈0.01 而输出头低噪可达 0.907。
             if layout_fn.on:
