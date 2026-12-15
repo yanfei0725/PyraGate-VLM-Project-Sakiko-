@@ -70,6 +70,9 @@ def main():
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--step", type=int, required=True)
     ap.add_argument("--w-ll", type=float, default=0.7, help="真值低频权重；0=纯噪基线")
+    ap.add_argument("--full-init-sigma", type=float, default=-1.0,
+                    help=">=0 时起点=真值latent+sigma噪声（高频骨架也提供）；"
+                         "用于区分高频丢失是起点缺高频还是模型/VAE保不住")
     ap.add_argument("--sample-steps", type=int, default=16)
     ap.add_argument("--stop", type=float, default=0.15)
     ap.add_argument("--guidance", type=float, default=1.0)
@@ -101,7 +104,13 @@ def main():
             x0 = x0.float()
             tobj = torch.load(txt_dir / f"{stem}.pt", map_location="cpu", weights_only=False)
             text = tobj["text_emb"].to(device="cuda", dtype=torch.bfloat16).view(1, 1, -1).expand(1, 4, -1).contiguous()
-            z = build_start(x0.cuda(), a.w_ll, seed=11 + si)
+            if a.full_init_sigma >= 0:
+                g = torch.Generator(device="cpu").manual_seed(11 + si)
+                noise = torch.randn(x0.shape, generator=g).to(device="cuda", dtype=torch.float32)
+                z = x0.to(device="cuda", dtype=torch.float32) + a.full_init_sigma * noise
+                z = (z / z.std().clamp_min(1e-6)).to(torch.bfloat16)
+            else:
+                z = build_start(x0.cuda(), a.w_ll, seed=11 + si)
             x = z.clone()
             sig = torch.ones(1, device="cuda", dtype=torch.float32)
             n = max(1, int(a.sample_steps))
