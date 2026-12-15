@@ -74,6 +74,20 @@ class NextGenDualStrand(nn.Module):
         # patch embedding：与 Conv3d(k=C, stride=kernel) 数学等价，但走 Linear 避开
         # Windows ROCm 的 miopenStatusUnknownError，且 launch 更少。
         self.patch = nn.Linear(cfg.in_channels * pt * ph * pw, d, bias=True)
+        # STMR-Patch 阶段 1（2026-12-16）：频率坐标变换 + 函数等价 warm-start。
+        # 默认关（PYRAGATE_NG_STMR_PATCH=1 开）；Q 正交、非持久 buffer 不进 ckpt，
+        # 旧 ckpt 严格加载兼容。数学：u=xQ^T, W'=WQ^T => uW'^T = xW^T 精确等价。
+        self.stmr_on = str(os.environ.get("PYRAGATE_NG_STMR_PATCH", "0")).strip().lower() in {
+            "1", "true", "yes", "on"}
+        self.stmr_basis = "off"
+        if self.stmr_on:
+            from .stmr_patch import build_transform
+            _Q, self.stmr_basis = build_transform(cfg.in_channels, pt, ph, pw)
+            self.register_buffer("stmr_Q", _Q, persistent=False)
+            print(f"[stmr] STMR-Patch stage-1 ON basis={self.stmr_basis} "
+                  f"Q={tuple(_Q.shape)} (functionally equivalent warm-start)", flush=True)
+        else:
+            self.stmr_Q = None
         self.pos_cache: dict[tuple[int, int, int, str, torch.dtype], torch.Tensor] = {}
 
         self.text_proj = nn.Sequential(
@@ -329,7 +343,13 @@ class NextGenDualStrand(nn.Module):
 
     def patchify(self, x: torch.Tensor) -> tuple[torch.Tensor, int, int, int]:
         xp, nf, nh, nw = self._patch_tokens(x)
-        z = self.patch(xp)                                      # [B,N,D]
+        if self.stmr_on and self.stmr_Q is not None:
+            # STMR-Patch 阶段 1：频率坐标等价前向 u=xQ^T, W'=WQ^T。
+            # 与 self.patch(xp) 数学等价（正交变换），仅换坐标基，不丢信息。
+            from .stmr_patch import forward_equiv
+            z = forward_equiv(xp, self.patch.weight, self.patch.bias, self.stmr_Q)
+        else:
+            z = self.patch(xp)                                  # [B,N,D]
         return z, nf, nh, nw
 
     def unpatchify(self, z: torch.Tensor, f: int, h: int, w: int, b: int) -> torch.Tensor:
