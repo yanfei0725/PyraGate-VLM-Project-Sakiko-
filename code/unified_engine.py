@@ -15,11 +15,22 @@ from __future__ import annotations
 import os, sys, math
 from pathlib import Path
 KR = os.environ.get("PYRA_K_ROOT", "<K_ROOT>")
-HERE = Path("<K_ROOT>/ai/_engines/_bridge/pyragate/tools/theseus_full_20261222_1658")
-for p in (str(HERE), KR + "/ComfyUI-rocm/ComfyUI", KR + "/ai/_engines/_bridge/pyragate/tools",
-          KR + "/ai/_engines/_bridge/pyragate", KR + "/ai/2026-12-01-16-45-03/sxpl_repo/src"):
-    if p not in sys.path:
-        sys.path.insert(0, p)
+HERE = Path(os.environ.get("PYRA_ENGINE_DIR",
+                                  KR + "/ai/_engines/_bridge/pyragate/tools/theseus_full_20261222_1658"))
+# 只把 ComfyUI 加到 sys.path（公开/内部都需要）；研究路径延后到内部装配时再加，
+# 避免 public 运行时被 tools/ 下的同名模块（sxpl_core / sxplcore_rational / asp_x2 等）遮蔽。
+_COMFY_DIR = KR + "/ComfyUI-rocm/ComfyUI"
+if _COMFY_DIR not in sys.path:
+    sys.path.insert(0, _COMFY_DIR)
+_INTERNAL_DIRS = (str(HERE), KR + "/ai/_engines/_bridge/pyragate/tools",
+                  KR + "/ai/_engines/_bridge/pyragate",
+                  KR + "/ai/2026-12-01-16-45-03/sxpl_repo/src")
+
+
+def _setup_internal_paths():
+    for _p in _INTERNAL_DIRS:
+        if _p not in sys.path:
+            sys.path.insert(0, _p)
 
 import numpy as np
 import torch
@@ -27,11 +38,11 @@ import torch.nn.functional as _F
 import comfy.model_management
 comfy.model_management.in_training = True
 import comfy.samplers, comfy.sd, comfy.utils
-import teacher_generator as TG
-import sxplcore_rational as SR
-from asp_x2 import ASPX2Attention
-from _infer_27layer_accept import M85, HUMMING, DEV, DT, PLAN
-from _infer_merge_sxpl_attn import SXPLCoreAdapter, _make_core, attach_grid_hook, GUIDE_LAYERS, make_guide
+# 公共常量（内部/公开两条装配路径共用；不再在模块级依赖研究脚本 teacher_generator）
+DEV = torch.device("cuda", 0)
+DT = torch.bfloat16
+PLAN = tuple(list(range(0, 22)) + list(range(25, 30)))  # 27 层 ASP-X²
+GUIDE_LAYERS = (13, 14, 15)
 
 SHAPE = (1, 48, 9, 30, 44)
 REF_LEN = 15 * 22  # 首帧 token 数 (patch 1x2x2 on 1x30x44)
@@ -51,7 +62,17 @@ def to_dev(o):
 
 
 def build_engine(prompt_idx: int = 0):
-    """装配冻结基线，返回共享对象字典。"""
+    """装配冻结基线，返回共享对象字典。
+
+    注意：本函数是内部研究路径（教师 M85 + 私有缓存目录），需要 teacher_generator /
+    _infer_27layer_accept / _infer_merge_sxpl_attn。公开发布权重请走 public_runtime.build_engine。
+    """
+    _setup_internal_paths()
+    import sxplcore_rational as SR
+    from asp_x2 import ASPX2Attention
+    import teacher_generator as TG
+    from _infer_27layer_accept import M85, HUMMING
+    from _infer_merge_sxpl_attn import SXPLCoreAdapter, _make_core, attach_grid_hook, make_guide
     rat = SR.load_rational("<CACHE_DIR>/cheb_rational_sxpl_aligned_HI2_regen.pt").to(DEV)
     SR.install_rational(rat)
     eng = TG.TeacherEngine(teacher_weight=M85, cfg=CFG, log=lambda *x: None)

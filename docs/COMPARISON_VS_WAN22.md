@@ -9,8 +9,10 @@ official **Wan2.2-TI2V-5B** dense model, the closest same-class reference.
 ## Headline result
 
 At **8.8% fewer parameters**, **~44% lower peak sampling VRAM**, and **12-step
-sampling in under 40 seconds**, the model retains competitive visual quality by
-inheriting the teacher backbone and adding training-free refinements.
+sampling in under 40 seconds**, the model keeps the Wan2.2-compatible outer DiT
+structure and selected backbone components, with self-developed replacements for
+27 of 30 attention layers and all 30 FFN layers. Visual quality remains under
+controlled comparative evaluation (see scope notes below).
 
 ## Parameter & memory footprint
 
@@ -53,19 +55,25 @@ video on a single consumer GPU (RTX 4090, unoptimized, with `--offload_model Tru
   RefGAP online, SageAttention, LiveLight; TeDiO on the Euler path).
 - **Not a like-for-like VRAM benchmark**: Wan2.2's 24 GB minimum is the official
   recommended requirement (including T5 text encoder and offload settings); our
-  13.57 GB is the measured *sampling-process* peak with cached text conditioning and
-  a separate decode process. Both are reported as published/measured, without
+  13.42 GB is the measured *sampling-process* peak with cached text conditioning and
+  a separate decode process (default stack: RPU-Solver-X2 E4_fast + SageAttention + LiveLight). Both are reported as published/measured, without
   extrapolating one onto the other's exact configuration.
-- **Quality claim is qualitative**: this document claims competitive quality via
-  teacher inheritance and training-free refinement, not a controlled win rate on a
-  shared benchmark. A blinded side-by-side evaluation on identical prompts/settings
-  is left for future work.
+- **Quality claim is qualitative**: this document does not claim a controlled win
+  rate on a shared benchmark. The model replaces 27/30 attention layers and 30/30
+  FFN layers with self-developed structured modules while keeping the outer DiT shell
+  and retained L22-24 attention; a blinded side-by-side evaluation on identical
+  prompts/settings is left for future work.
+- **Video output format**: latent shape `[1, 48, 9, 30, 44]` decodes to 33 frames at
+  704x480; `run_pipeline.py --make-video` exports at **8 FPS** (~4.1 s clip).
 
 ## Why smaller and faster
 
 1. **ASP-X² attention (27 layers)**: Jacobian-basis low-rank structured attention
-   (r-ratio 0.30/0.45/0.60) replaces full self-attention, cutting attention parameters
-   from 2.266B to 612M while preserving the dominant input-Gram energy.
+   (r-ratio 0.30/0.45/0.60) replaces full self-attention on 27 of 30 layers:
+   the 27 ASP-X² modules total **612.08M** parameters; including the 3 retained
+   backbone self-attention layers (113.30M) the whole attention stack is **~725.38M**
+   vs the 2.266B full-attention baseline, a **~68.0%** reduction while preserving the
+   dominant input-Gram energy.
 2. **BDLR SXPL FFN (30 layers)**: structured four-part propagation with
    block-diagonal low-rank projections keeps the FFN compact at 2.608B.
 3. **Training-free stack**: 12-step RPU-Solver-X2 (E4_fast: UniPC-2M base + divided-

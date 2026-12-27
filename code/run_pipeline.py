@@ -17,7 +17,20 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
-PY = os.environ.get("PIPE_PY", "/home/<USER>/WorkBuddy/2026-12-24-16-17-05/.venv/bin/python")
+# 子进程解释器：优先 PIPE_PY，否则沿用当前解释器（不再写死内部绝对路径）
+PY = os.environ.get("PIPE_PY") or sys.executable
+
+
+def _default_light_ckpt():
+    """LiveLight 权重默认路径：PYRA_LIGHT_CKPT > 发布包 weights/ > 交给 unified_sample 默认."""
+    env = os.environ.get("PYRA_LIGHT_CKPT")
+    if env:
+        return env
+    cand = HERE.parent / "weights" / "livelight_analytic.pt"
+    if cand.exists():
+        return str(cand)
+    return None
+
 
 
 def run_cmd(cmd, label):
@@ -61,7 +74,7 @@ def main():
     ap.add_argument("--mist-st", type=float, default=0.0)
     ap.add_argument("--mist-scope", default="channel", choices=["channel", "global"])
     ap.add_argument("--light", default=None, help="LiveLight 3D 光照 x,y,z,intensity,r,g,b")
-    ap.add_argument("--light-ckpt", default="<CACHE_DIR>/ll_ckpt/livelight_analytic.pt")
+    ap.add_argument("--light-ckpt", default=_default_light_ckpt())
     ap.add_argument("--light-gate", type=float, default=1.0)
     ap.add_argument("--light-strength", type=float, default=1.0)
     ap.add_argument("--light-layers", default=None)
@@ -71,6 +84,10 @@ def main():
     ap.add_argument("--no-sage-attn", action="store_false", dest="sage_attn")
     ap.add_argument("--solver", default="rpu_x2", choices=["euler", "unipc", "flow_wls", "rpu_x2"],
                     help="默认 rpu_x2 = E4_fast（RPU-Solver-X2 自适应 2-6 阶 + 有理阻尼）")
+    ap.add_argument("--update-rule", default=None, choices=["euler", "unipc2m", "flow_wls", "rpu_x2"],
+                    help="显式 L1 更新规则（透传给子进程；与 --solver 冲突时子进程报错）")
+    ap.add_argument("--sigma-grid", default="native", choices=["native", "karras"],
+                    help="sigma 网格（karras 预留未实现，会被拒绝）")
     ap.add_argument("--unipc-order", type=int, default=2)
     ap.add_argument("--unipc-variant", default="bh1", choices=["bh1", "bh2"])
     ap.add_argument("--wls-degree", type=int, default=1)
@@ -141,15 +158,18 @@ def main():
         sample_cmd += ["--sage-attn"]
     else:
         sample_cmd += ["--no-sage-attn"]
+    # 求解器：无论哪种都必须显式传给子进程（否则子进程沿用默认 rpu_x2，--solver euler 会静默失效）
+    sample_cmd += ["--solver", a.solver, "--sigma-grid", a.sigma_grid]
+    if a.update_rule is not None:
+        sample_cmd += ["--update-rule", a.update_rule]
     if a.solver in ("unipc", "flow_wls"):
-        sample_cmd += ["--solver", a.solver, "--unipc-order", str(a.unipc_order),
+        sample_cmd += ["--unipc-order", str(a.unipc_order),
                        "--unipc-variant", a.unipc_variant,
                        "--wls-degree", str(a.wls_degree), "--wls-beta", str(a.wls_beta)]
         if a.wls_exp_weight:
             sample_cmd += ["--wls-exp-weight"]
     if a.solver == "rpu_x2":
-        sample_cmd += ["--solver", "rpu_x2",
-                       "--rpu-order-max", str(a.rpu_order_max),
+        sample_cmd += ["--rpu-order-max", str(a.rpu_order_max),
                        "--rpu-kappa", str(a.rpu_kappa), "--rpu-mu", str(a.rpu_mu),
                        "--rpu-tau", a.rpu_tau, "--unipc-variant", a.unipc_variant]
         sample_cmd += ["--rpu-damping" if a.rpu_damping else "--no-rpu-damping"]

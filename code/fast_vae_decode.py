@@ -14,7 +14,7 @@ import argparse, json, os, sys, time
 from pathlib import Path
 KR = os.environ.get("PYRA_K_ROOT", "<K_ROOT>")
 sys.path.insert(0, KR + "/ComfyUI-rocm/ComfyUI")
-sys.path.insert(0, "<K_ROOT>/ai/_engines/_bridge/pyragate/tools/theseus_full_20261222_1658")
+sys.path.insert(0, KR + "/ai/_engines/_bridge/pyragate/tools/theseus_full_20261222_1658")
 import numpy as np, torch, comfy.sd, comfy.utils
 from _infer_27layer_accept import HUMMING, DEV, DT
 

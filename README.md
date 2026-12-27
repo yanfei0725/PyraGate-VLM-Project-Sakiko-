@@ -50,6 +50,9 @@ skeleton or misidentified checkpoint fails loudly instead of silently running.
 | DTCWT6Guide | 3 (L13–15) | 1,336,533 |
 | **Total** | | **4,558,147,469** |
 
+Attention total: 27 ASP-X² layers (612.08M) + 3 retained backbone attention layers
+(113.30M) = **~725.38M**, i.e. **−68.0%** vs the 2.266B full-attention baseline.
+
 ## Core modules
 
 - **ASP-X²** (`asp_x2.py`): Jacobian-basis-initialized low-rank structured attention,
@@ -92,7 +95,21 @@ skeleton or misidentified checkpoint fails loudly instead of silently running.
 
 See [docs/COMPARISON_VS_WAN22.md](docs/COMPARISON_VS_WAN22.md): 4.5581B (−8.8% vs 5B), 13.42 GB peak sampling VRAM (vs ≥24 GB official), 12-step sampling in 33.3 s, with scope notes for a fair comparison.
 
-## Weights
+## Weights — current release, ready to use
+
+> **Current weights (`PyraGate-Sakiko-V1.0-Preview-mini`, BF16, 4,558,147,469 params) are
+> published on Hugging Face and ready to use directly:**
+> [`yanfei0725/PyraGate-VLM-Project-Sakiko` → `weights/`](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/main/weights)
+> (mirror: [`hf-mirror.com`](https://hf-mirror.com/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/main/weights)).
+> One-line download + assembly:
+>
+> ```bash
+> pip install -q huggingface_hub
+> huggingface-cli download yanfei0725/PyraGate-VLM-Project-Sakiko --repo-type model --local-dir ./pyragate-hf
+> python code/assemble_pyragate.py --weights ./pyragate-hf/weights
+> ```
+>
+> Exact byte sizes and SHA-256 checksums are in `weights_manifest.json`.
 
 BF16 weights are hosted on Hugging Face under `yanfei0725/PyraGate-VLM-Project-Sakiko`.
 The backbone is pruned: teacher FFN (30 layers) and replaced self-attn (27 layers)
@@ -122,5 +139,7 @@ prints the authoritative model identity. See `docs/ARCHITECTURE.md` and
 
 ## License
 
-**MITNC-1.1 (MIT + No Capture License)** — see `LICENSE`.
-Third-party upstream components (e.g. SageAttention) retain their original licenses.
+**MITNC-1.1 Source-Available License (not OSI Open Source)** — see `LICENSE`.
+MITNC-1.1 is *not* a standard MIT License: it excludes certain parties/uses and adds
+conditions on training data, derivative weights and benchmarks. Third-party upstream
+components (e.g. SageAttention) retain their original licenses.

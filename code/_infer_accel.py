@@ -14,6 +14,10 @@ import os
 import torch
 import torch.nn as nn
 
+# 运行期统计：让「优化是否真的生效」可观测（避免静默回退）
+STATS = {"rope_fast_ok": 0, "rope_fallback": 0, "rope_first_err": None,
+         "kv_hit": 0, "kv_miss": 0}
+
 
 def patch_rope():
     """comfy.ldm.wan.model.apply_rope1 -> comfy_kitchen.apply_rope1 (bf16)。"""
@@ -33,9 +37,17 @@ def patch_rope():
     def apply_rope1_fast(x, freqs_cis):
         if x.dtype == torch.bfloat16 and x.is_cuda:
             try:
-                return fn(x, freqs_cis)
-            except Exception:
+                out = fn(x, freqs_cis)
+                STATS["rope_fast_ok"] += 1
+                return out
+            except Exception as e:  # noqa: BLE001
+                STATS["rope_fallback"] += 1
+                if STATS["rope_first_err"] is None:
+                    STATS["rope_first_err"] = f"{type(e).__name__}: {e}"
+                    print(f"[accel] RoPE fast kernel failed, falling back to original: "
+                          f"{STATS['rope_first_err']}", flush=True)
                 return wm._orig_apply_rope1(x, freqs_cis)
+        STATS["rope_fallback"] += 1
         return wm._orig_apply_rope1(x, freqs_cis)
 
     wm.apply_rope1 = apply_rope1_fast
@@ -95,10 +107,12 @@ def patch_cross_attn_kv_cache(model):
                 and cache[0].dtype == context.dtype
                 and torch.equal(cache[0], context)):
             k, v = cache[1], cache[2]
+            STATS["kv_hit"] += 1
         else:
             k = self.norm_k(self.k(context))
             v = self.v(context)
             self._kv_cache = (context.detach().clone(), k, v)
+            STATS["kv_miss"] += 1
         q = self.norm_q(self.q(x))
         x = optimized_attention(AttentionTensorContainer(q), AttentionTensorContainer(k),
                                 AttentionTensorContainer(v), heads=self.num_heads,
@@ -117,6 +131,11 @@ def clear_kv_cache(model):
     for m in dm.modules():
         if hasattr(m, "_kv_cache"):
             m._kv_cache = None
+
+
+def stats():
+    """返回推理加速统计（RoPE 快核成功/回退次数与首次回退原因；KV cache 命中/未命中）。"""
+    return dict(STATS)
 
 
 def apply_all(model):

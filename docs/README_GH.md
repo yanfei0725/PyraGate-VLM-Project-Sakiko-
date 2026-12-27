@@ -50,6 +50,9 @@ skeleton or misidentified checkpoint fails loudly instead of silently running.
 | DTCWT6Guide | 3 (L13–15) | 1,336,533 |
 | **Total** | | **4,558,147,469** |
 
+Attention total: 27 ASP-X² layers (612.08M) + 3 retained backbone attention layers
+(113.30M) = **~725.38M**, i.e. **−68.0%** vs the 2.266B full-attention baseline.
+
 ## Core modules
 
 - **ASP-X²** (`asp_x2.py`): Jacobian-basis-initialized low-rank structured attention,
@@ -122,5 +125,7 @@ prints the authoritative model identity. See `docs/ARCHITECTURE.md` and
 
 ## License
 
-**MITNC-1.1 (MIT + No Capture License)** — see `LICENSE`.
-Third-party upstream components (e.g. SageAttention) retain their original licenses.
+**MITNC-1.1 Source-Available License (not OSI Open Source)** — see `LICENSE`.
+MITNC-1.1 is *not* a standard MIT License: it excludes certain parties/uses and adds
+conditions on training data, derivative weights and benchmarks. Third-party upstream
+components (e.g. SageAttention) retain their original licenses.

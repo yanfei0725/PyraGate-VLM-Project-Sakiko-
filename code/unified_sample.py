@@ -23,6 +23,13 @@ import comfy.samplers
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--prompt-idx", type=int, default=0)
+ap.add_argument("--engine", default="auto", choices=["auto", "public", "internal"],
+                help="装配路径：auto=有发布权重走 public(release 权重)，否则 internal(研究教师路径)")
+ap.add_argument("--weights-dir", default=None, help="发布权重目录 (默认 PYRA_WEIGHTS_DIR 或 code/../weights)")
+ap.add_argument("--vae-ckpt", default=None, help="VAE 权重 (默认 PYRA_VAE_CKPT)")
+ap.add_argument("--text-encoder", default=None, help="UMT5-XXL 文本编码器 (默认 PYRA_TEXT_ENC)")
+ap.add_argument("--cond-cache", default=None, help="预计算 text cond 目录 (默认 PYRA_COND_CACHE)")
+ap.add_argument("--prompt", default=None, help="提示词文本 (public 且无 cond cache 时必填)")
 ap.add_argument("--seed", type=int, default=UE.SEED)
 ap.add_argument("--steps", type=int, default=UE.STEPS)
 ap.add_argument("--ref-image", default=None, help="参考图路径：.npy[33,H,W,3] 或 .png/.jpg (默认按 prompt_idx 取)")
@@ -48,7 +55,7 @@ ap.add_argument("--mist-ia", type=float, default=0.0, help="MIST 思想 IA 去�
 ap.add_argument("--mist-st", type=float, default=0.0, help="MIST 思想 ST 二次能量阈值 (0=关)")
 ap.add_argument("--mist-scope", default="channel", choices=["channel", "global"])
 ap.add_argument("--light", default=None, help="LiveLight 3D 光照参数 x,y,z,intensity,r,g,b (逗号分隔 7 数)")
-ap.add_argument("--light-ckpt", default="<CACHE_DIR>/ll_ckpt/livelight_analytic.pt", help="LiveLight 适配器权重路径")
+ap.add_argument("--light-ckpt", default=os.environ.get("PYRA_LIGHT_CKPT", "<CACHE_DIR>/ll_ckpt/livelight_analytic.pt"), help="LiveLight 适配器权重路径")
 ap.add_argument("--light-gate", type=float, default=1.0, help="LiveLight 输出门控 (默认 1.0 启用; 0=关逐位透传)")
 ap.add_argument("--light-strength", type=float, default=1.0, help="LiveLight 残差强度缩放")
 ap.add_argument("--light-layers", default=None, help="注入浅层索引，如 0,1,2,3,4,5 (默认前 6 层)")
@@ -73,10 +80,10 @@ ap.add_argument("--wls-degree", type=int, default=1, help="Flow-WLS 拟合阶数
 ap.add_argument("--wls-beta", type=float, default=0.0, help="Flow-WLS 时间衰减权重 beta (0=OLS, 默认)")
 ap.add_argument("--wls-exp-weight", action="store_true", help="Flow-WLS 用 UniPC 对齐的指数积分 φ_k 权重替代均匀 1/(k+1)（严格抛物线，默认关以保持旧路径可复现）")
 # 三层采样架构（见 SAMPLER_THREE_LAYER_ARCH_20261227.md）
-ap.add_argument("--update-rule", default=None, choices=["euler", "unipc2m", "flow_wls"],
-                help="L1 互斥更新规则（三选一）；覆盖 --solver 的简写映射")
+ap.add_argument("--update-rule", default=None, choices=["euler", "unipc2m", "flow_wls", "rpu_x2"],
+                help="L1 互斥更新规则（显式指定时由它决定最终执行路径；与显式 --solver 冲突直接报错）")
 ap.add_argument("--sigma-grid", default="native", choices=["native", "karras"],
-                help="与 L1 正交的 sigma 网格；Flow-WLS 按口径须用 native")
+                help="与 L1 正交的 sigma 网格；karras 预留未实现（采样路径仍 simple，传入会被拒绝）；Flow-WLS/RPU-X2 须用 native")
 ap.add_argument("--self-refining", action="store_true", help="L2 步内自审 P&P 内循环 (Self-Refining ICML26; 与 TeDiO 互斥)")
 ap.add_argument("--sr-steps", type=int, default=3, help="触发 P&P 的步数 (前 N 步)")
 ap.add_argument("--sr-k", type=int, default=2, help="P&P 内循环迭代次数 K (2~3)")
@@ -84,7 +91,7 @@ ap.add_argument("--sr-tau", type=float, default=0.5, help="不确定度阈值分
 ap.add_argument("--sr-mask", default="element", choices=["element", "patch"])
 ap.add_argument("--sr-fixed-eps", action="store_true", help="K 轮复用同一扰动噪声 (自洽定点)")
 ap.add_argument("--sadrift", action="store_true", help="L3 速度历史漂移校正+随机精炼（预留）")
-ap.add_argument("--flowmo", action="store_true", help="L3 FlowMo 梯度引导（单卡 20GB OOM，不推荐）")
+ap.add_argument("--flowmo", action="store_true", help="L3 原版梯度 FlowMo（未落地，单卡 20GB OOM；传入会被拒绝）")
 ap.add_argument("--flowmo-shrink", type=float, default=0.0, help="L3 FlowMo 免梯度轻量档显式方差收缩强度 (0=关, 推荐 0.3-0.6)")
 ap.add_argument("--flowmo-shrink-mode", default="laplacian", choices=["laplacian", "mean"])
 ap.add_argument("--flowmo-shrink-norm", default="max", choices=["max", "sqrt", "unit"])
@@ -98,18 +105,35 @@ meta_path = Path(a.meta) if a.meta else out.with_suffix(".json")
 
 # 三层架构校验（L1 互斥 / L2 正交 / L3 协调）
 import sampler_arch as SA
-_SOLVER_TO_RULE = {"euler": "euler", "unipc": "unipc2m", "flow_wls": "flow_wls", "rpu_x2": "unipc2m"}
-_rule = a.update_rule or _SOLVER_TO_RULE[a.solver]
+# L1 规则与执行路径的单一映射：rpu_x2 是 unipc2m 规则族下的显式子类型，映射到自身
+_SOLVER_TO_RULE = {"euler": "euler", "unipc": "unipc2m", "flow_wls": "flow_wls", "rpu_x2": "rpu_x2"}
+_RULE_TO_SOLVER = {v: k for k, v in _SOLVER_TO_RULE.items()}
+# 显式传参判定（argparse 无法区分默认值与显式传入，直接看原始 argv）
+_argv = sys.argv[1:]
+_solver_explicit = any(t == "--solver" or t.startswith("--solver=") for t in _argv)
+_rule_explicit = a.update_rule is not None
+if _rule_explicit:
+    _rule = a.update_rule
+    # 冲突检查：显式 --solver 与显式 --update-rule 指向不同规则族 → 直接报错，绝不静默覆盖
+    if _solver_explicit and _SOLVER_TO_RULE[a.solver] != _rule:
+        raise ValueError(
+            f"配置冲突：--solver {a.solver!r} 对应 L1 规则 {_SOLVER_TO_RULE[a.solver]!r}，"
+            f"而显式 --update-rule {_rule!r}；两者不一致。请只指定其中一个，或改成一致。")
+else:
+    # 未显式给 --update-rule 时，才由 --solver 推导规则
+    _rule = _SOLVER_TO_RULE[a.solver]
+# 单一真相：最终执行路径完全由 _rule 决定，验证的配置 == 真正运行的配置
+a.solver = _RULE_TO_SOLVER[_rule]
 _stack = SA.validate_stack(update_rule=_rule, sigma_grid=a.sigma_grid,
                            self_refining=a.self_refining, sadrift=a.sadrift,
-                           flowmo=(a.flowmo or a.flowmo_shrink > 0.0),
+                           flowmo=a.flowmo, flowmo_shrink=(a.flowmo_shrink > 0.0),
                            allow_l3_coexist=a.allow_l3_coexist)
-# 将规范化后的 L1 规则回写到 solver 分支（rpu_x2 属 unipc2m 规则族的增强，需保留专用分派）
-if a.solver == "rpu_x2":
-    a.solver = "rpu_x2"
-else:
-    a.solver = {"euler": "euler", "unipc2m": "unipc", "flow_wls": "flow_wls"}[_rule]
+print(f"[sample] L1 resolved: update_rule={_rule} family={_stack['L1']['family']} "
+      f"-> solver={a.solver} (solver_explicit={_solver_explicit} rule_explicit={_rule_explicit})", flush=True)
 print("[sample] 3-layer stack:", json.dumps(_stack, ensure_ascii=False), flush=True)
+if os.environ.get("SAMPLER_DRYRUN") == "1":
+    print("[sample] DRYRUN exit after L1 resolution", flush=True)
+    sys.exit(0)
 
 # 默认基线 v2：各叠加默认开，--pure-t2v / --no-* 回滚
 if a.pure_t2v:
@@ -129,7 +153,20 @@ if ref_image is None and not a.no_i2v and a.prompt_idx in DEFAULT_REF:
     print(f"[sample] default ref for prompt {a.prompt_idx}: {ref_image}", flush=True)
 
 t0 = time.time()
-E = UE.build_engine(a.prompt_idx)
+_eng = a.engine
+if _eng == "auto":
+    _wd = a.weights_dir or os.environ.get("PYRA_WEIGHTS_DIR") or str(Path(__file__).resolve().parent.parent / "weights")
+    _eng = "public" if (Path(_wd) / "PyraGate-Sakiko-V1.0-Preview-mini.safetensors").exists() else "internal"
+if _eng == "public":
+    import public_runtime as PR
+    E = PR.build_engine(prompt_idx=a.prompt_idx, prompt=a.prompt, weights_dir=a.weights_dir,
+                        vae_ckpt=a.vae_ckpt, text_enc=a.text_encoder,
+                        cond_cache=a.cond_cache, steps=a.steps)
+    print(f"[sample] engine=public weights={E['ident']['weights_dir']} "
+          f"params={E['ident'].get('assembled_params')} livelight={E['ident'].get('livelight')}", flush=True)
+else:
+    E = UE.build_engine(a.prompt_idx)
+    print("[sample] engine=internal (teacher M85 path)", flush=True)
 print("[sample] engine ready", flush=True)
 
 # 关键变量：latent_image / denoise_mask / 定制 sampler
@@ -235,11 +272,36 @@ if a.light_ckpt is not None or a.light_gate != 0.0 or a.light_from_ref:
           f"layers={light_state['layers']} params={light_state['n_params']} "
           f"light={light_state['light']}) installed", flush=True)
 
-ks = comfy.samplers.KSampler(E["mp"], steps=a.steps, device=str(UE.DEV), sampler="euler", scheduler="simple", denoise=1.0)
+# L1 sigma-grid：真正选择 ComfyUI scheduler。
+# native -> simple：保持原有默认轨迹。
+# karras -> karras：由 ComfyUI 根据当前 model_sampling 的
+# sigma_min / sigma_max 生成 Karras rho=7 sigma 序列。
+sigma_scheduler = {"native": "simple", "karras": "karras"}[a.sigma_grid]
+try:
+    ks = comfy.samplers.KSampler(
+        E["mp"], steps=a.steps, device=str(UE.DEV),
+        sampler="euler", scheduler=sigma_scheduler, denoise=1.0)
+except Exception as exc:
+    raise RuntimeError(
+        f"Failed to construct sigma grid: grid={a.sigma_grid!r}, "
+        f"scheduler={sigma_scheduler!r}, steps={a.steps}. "
+        f"Check that the installed ComfyUI supports this scheduler.") from exc
+sigmas = ks.sigmas
+if sigmas.ndim != 1 or sigmas.numel() != a.steps + 1:
+    raise RuntimeError(f"Invalid sigma sequence: shape={tuple(sigmas.shape)}, expected [{a.steps + 1}]")
+if not torch.isfinite(sigmas).all():
+    raise RuntimeError("Sigma sequence contains NaN or Inf")
+if not torch.all(sigmas[:-1] > sigmas[1:]):
+    raise RuntimeError("Sigma sequence must be strictly descending")
+if float(sigmas[-1]) != 0.0:
+    raise RuntimeError(f"Expected terminal sigma=0, got {float(sigmas[-1])}")
+print(f"[sample] Sigma grid={a.sigma_grid} scheduler={sigma_scheduler} steps={a.steps} "
+      f"sigma_max={float(sigmas[0]):.6f} sigma_min={float(sigmas[-2]):.6f} "
+      f"sigma_final={float(sigmas[-1]):.6f}", flush=True)
 if a.solver == "unipc":
     sampler = UE.make_unipc_sampler(order=a.unipc_order, variant=a.unipc_variant)
     print(f"[sample] UniPC solver installed (order={a.unipc_order} variant={a.unipc_variant}, "
-          f"same simple sigmas, TeDiO off)", flush=True)
+          f"sigma_grid={a.sigma_grid}, TeDiO off)", flush=True)
 elif a.solver == "flow_wls":
     sampler = UE.make_flow_wls_sampler(poly_degree=a.wls_degree, beta=a.wls_beta,
                                        exp_weight=a.wls_exp_weight)
@@ -253,7 +315,8 @@ elif a.solver == "rpu_x2":
                                      fast=not a.rpu_no_fast)
     print(f"[sample] RPU-Solver-X2 installed (order_max={a.rpu_order_max} damping={a.rpu_damping} "
           f"kappa={a.rpu_kappa} mu={a.rpu_mu} adaptive={a.rpu_adaptive} tau={_tau} "
-          f"cache={a.rpu_cache} fast={not a.rpu_no_fast}, UniPC-2M base, 0 extra NFE)", flush=True)
+          f"cache={a.rpu_cache} fast={not a.rpu_no_fast}, sigma_grid={a.sigma_grid}, "
+          f"UniPC-2M base, 0 extra NFE)", flush=True)
 noise = UE.make_noise(a.seed)
 lat0 = torch.zeros(UE.SHAPE, device=UE.DEV, dtype=UE.DT)
 torch.cuda.empty_cache(); torch.cuda.synchronize(); torch.cuda.reset_peak_memory_stats()
@@ -262,7 +325,7 @@ ctx = torch.enable_grad() if use_tedio else torch.no_grad()
 try:
     with ctx:
         lat = comfy.samplers.sample(E["mp"], noise, E["cond"], E["empty"], UE.CFG, UE.DEV,
-                                    sampler, ks.sigmas, {},
+                                    sampler, sigmas, {},
                                     latent_image=(lat_init if lat_init is not None else lat0),
                                     denoise_mask=dmask, disable_pbar=True, seed=a.seed)
     torch.cuda.synchronize()
@@ -279,6 +342,19 @@ finally:
     torch.cuda.empty_cache()
 
 meta = {
+    "engine": {"name": E.get("engine", "internal"),
+               "weights_dir": (E.get("ident") or {}).get("weights_dir"),
+               "assembled_params": (E.get("ident") or {}).get("assembled_params")},
+    "sigma_schedule": {
+        "grid": a.sigma_grid,
+        "scheduler": sigma_scheduler,
+        "steps": a.steps,
+        "rho": 7.0 if a.sigma_grid == "karras" else None,
+        "sigma_max": float(sigmas[0]),
+        "sigma_min": float(sigmas[-2]),
+        "sigma_final": float(sigmas[-1]),
+        "values": [float(x) for x in sigmas.cpu().tolist()],
+    },
     "prompt_idx": a.prompt_idx, "seed": a.seed, "steps": a.steps, "cfg": UE.CFG,
     "i2v": bool(ref_image), "ref_image": ref_image, "ref_frame": a.ref_frame,
     "pure_t2v": bool(a.pure_t2v), "baseline": "v2_default_overlay" if not a.pure_t2v else "frozen_4p5581b_bitwise",
@@ -306,7 +382,7 @@ meta = {
                       "calls": flowmo_state.get("calls", 0),
                       "active_calls": flowmo_state.get("active_calls", 0),
                       "stats": flowmo_state.get("stats", [])[:6]},
-    "solver": {"name": a.solver,
+    "solver": {"name": a.solver, "update_rule": _rule, "rule_family": _stack["L1"]["family"],
                "order": (a.rpu_order_max if a.solver == "rpu_x2" else
                          (a.unipc_order if a.solver == "unipc" else (a.wls_degree if a.solver == "flow_wls" else 1))),
                "variant": a.unipc_variant if a.solver in ("unipc", "rpu_x2") else None,
