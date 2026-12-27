@@ -69,11 +69,23 @@ def main():
     ap.add_argument("--no-light", action="store_true")
     ap.add_argument("--sage-attn", action="store_true", default=True)
     ap.add_argument("--no-sage-attn", action="store_false", dest="sage_attn")
-    ap.add_argument("--solver", default="euler", choices=["euler", "unipc", "flow_wls"])
+    ap.add_argument("--solver", default="rpu_x2", choices=["euler", "unipc", "flow_wls", "rpu_x2"],
+                    help="默认 rpu_x2 = E4_fast（RPU-Solver-X2 自适应 2-6 阶 + 有理阻尼）")
     ap.add_argument("--unipc-order", type=int, default=2)
     ap.add_argument("--unipc-variant", default="bh1", choices=["bh1", "bh2"])
     ap.add_argument("--wls-degree", type=int, default=1)
     ap.add_argument("--wls-beta", type=float, default=0.0)
+    ap.add_argument("--wls-exp-weight", action="store_true", help="Flow-WLS 启用 UniPC 对齐的 φ_k 指数积分权重")
+    ap.add_argument("--rpu-order-max", type=int, default=6)
+    ap.add_argument("--rpu-damping", action="store_true", default=True)
+    ap.add_argument("--no-rpu-damping", action="store_false", dest="rpu_damping")
+    ap.add_argument("--rpu-kappa", type=float, default=10.0)
+    ap.add_argument("--rpu-mu", type=float, default=10.0)
+    ap.add_argument("--rpu-adaptive", action="store_true", default=True)
+    ap.add_argument("--no-rpu-adaptive", action="store_false", dest="rpu_adaptive")
+    ap.add_argument("--rpu-tau", default="3.5,2.2,1.9,1.75")
+    ap.add_argument("--rpu-cache", type=int, default=None)
+    ap.add_argument("--rpu-no-fast", action="store_true")
     ap.add_argument("--flowmo-shrink", type=float, default=0.0)
     ap.add_argument("--flowmo-shrink-mode", default="laplacian", choices=["laplacian", "mean"])
     ap.add_argument("--flowmo-shrink-norm", default="max", choices=["max", "sqrt", "unit"])
@@ -129,10 +141,23 @@ def main():
         sample_cmd += ["--sage-attn"]
     else:
         sample_cmd += ["--no-sage-attn"]
-    if a.solver != "euler":
+    if a.solver in ("unipc", "flow_wls"):
         sample_cmd += ["--solver", a.solver, "--unipc-order", str(a.unipc_order),
                        "--unipc-variant", a.unipc_variant,
                        "--wls-degree", str(a.wls_degree), "--wls-beta", str(a.wls_beta)]
+        if a.wls_exp_weight:
+            sample_cmd += ["--wls-exp-weight"]
+    if a.solver == "rpu_x2":
+        sample_cmd += ["--solver", "rpu_x2",
+                       "--rpu-order-max", str(a.rpu_order_max),
+                       "--rpu-kappa", str(a.rpu_kappa), "--rpu-mu", str(a.rpu_mu),
+                       "--rpu-tau", a.rpu_tau, "--unipc-variant", a.unipc_variant]
+        sample_cmd += ["--rpu-damping" if a.rpu_damping else "--no-rpu-damping"]
+        sample_cmd += ["--rpu-adaptive" if a.rpu_adaptive else "--no-rpu-adaptive"]
+        if a.rpu_cache is not None:
+            sample_cmd += ["--rpu-cache", str(a.rpu_cache)]
+        if a.rpu_no_fast:
+            sample_cmd += ["--rpu-no-fast"]
     if a.flowmo_shrink > 0.0:
         sample_cmd += ["--flowmo-shrink", str(a.flowmo_shrink),
                        "--flowmo-shrink-mode", a.flowmo_shrink_mode,

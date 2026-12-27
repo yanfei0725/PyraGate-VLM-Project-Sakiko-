@@ -42,9 +42,13 @@ gated residual旁路 on the FFN output.
 
 ## Default inference stack
 
+- **Solver**: RPU-Solver-X2 (E4_fast) — UniPC-2M base + Newton divided-difference
+  high-order correction + single rational damping (κ=μ=10) + adaptive virtual order
+  2–6 (τ=3.5/2.2/1.9/1.75), shared-base fast path, **0 extra DiT NFE**
 - First-frame-anchored I2V via denoise mask
 - RefGAP online logit bias (Eq.5, γ_edit=0.6 / γ_keep=0.8, all-edit region)
-- TeDiO temporal-diagonal-band smoothing (time-shared with RefGAP)
+- TeDiO temporal-diagonal-band smoothing — custom Euler-path sampler, enabled with
+  `--solver euler` (mutually exclusive with non-Euler L1 solvers)
 - **8-bit attention**: SageAttention ROCm **INT8 QK + FP16 PV** backend
   (bundled with upstream CUDA/Triton implementation)
 - **~1M lighting module**: LiveLight **999,809 params**, 3D lighting tokens injected
@@ -54,8 +58,13 @@ gated residual旁路 on the FFN output.
 
 ## Three-layer sampling architecture
 
-- **L1** (mutually exclusive): Euler (default) / UniPC 2M / Flow-WLS (linear)
-- **L2** (orthogonal): Self-Refining P&P intra-step loop
+- **L1** (mutually exclusive): **RPU-Solver-X2 (E4_fast, default)** / Euler / UniPC 2M /
+  Flow-WLS (linear). RPU-Solver-X2 keeps the official UniPC-2M step as the base
+  integrator and adds a 0-NFE high-order history correction (Newton divided
+  differences on non-uniform λ nodes) gated by one rational damping factor with
+  adaptive virtual order 2–6. On 12 steps it improves PSNR against a 50-step
+  UniPC-2M reference by **+0.696 dB** over UniPC-2M with no extra DiT NFE.
+- **L2** (orthogonal): Self-Refining P&P intra-step loop (off by default)
 - **L3** (coordinated): FlowMo training-free variance shrink / SADrift
 
 `sampler_arch.validate_stack` enforces single-value L1 exclusivity and L3 coordination.

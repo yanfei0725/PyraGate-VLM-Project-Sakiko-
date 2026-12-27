@@ -3,10 +3,13 @@
 
 层次划分（用户亲订，见 SAMPLER_THREE_LAYER_ARCH_20261227.md）：
   L1 多步积分更新规则（互斥核心，三选一，回答「用历史速度怎么算下一步」）：
-      - euler     : 一阶单步（冻结基线默认）
+      - rpu_x2    : RPU-Solver-X2 = UniPC-2M 主积分 + 历史差商高阶修正 + 单一有理阻尼
+                    + 自适应虚拟阶 2-6（默认 E4_fast，归 unipc2m 规则族；0 额外 NFE，
+                    见 RPU_SOLVER_X2_VERDICT_20261227.md）
+      - euler     : 一阶单步（冻结基线/回退；TeDiO 仅在该路径生效）
       - unipc2m   : UniPC order=2 multistep predictor-corrector（已实现）
       - flow_wls  : 加权最小二乘(WLS)拟合替代多项式插值（自研，已实现+真图验收；
-                    线性档 deg=1 稳、抛物线档 deg=2 可选）
+                    线性档 deg=1 稳、抛物线档 deg=2 有偏亮伪影不接默认，见 FLOW_WLS_VERDICT_20261227.md）
     与更新规则正交的一个维度是 sigma 网格：
       - native    : 原生 simple/linear sigma 网格（不做 Karras 重排；UniPC 2M 所倡导）
       - karras    : Karras 噪声重排（可选）

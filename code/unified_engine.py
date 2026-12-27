@@ -565,7 +565,287 @@ def make_unipc_sampler(order: int = 2, variant: str = "bh1"):
     return comfy.samplers.KSAMPLER(sample_fn)
 
 
-def make_flow_wls_sampler(poly_degree: int = 2, beta: float = 0.5):
+def make_rpu_x2_sampler(order_max: int = 3, damping: bool = False,
+                        kappa: float = 10.0, mu: float = 10.0,
+                        adaptive: bool = False, tau=(3.5, 2.2, 1.9, 1.75),
+                        variant: str = "bh1", cache_D=None, fast: bool = True):
+    """RPU-Solver-X2：UniPC-2M 主积分 + 历史差商高阶修正 + 单一有理阻尼（0 额外 NFE）.
+
+    架构（相对原 RPU-Solver-X 做数学精简）：
+      1. UniPC-2M            基础积分与预测（严格复用官方 UPC.UniPC，不重造系数）
+      2. History Difference  非均匀 λ 节点的 Newton 差商重构（只缓存真实模型输出）
+      3. Rational Limiter    单一集中有理阻尼 α_n = 1/(1+κη²+μξ²)
+      4. Adaptive Virt-Order 自适应高阶修正 p_n ∈ {2..order_max}
+
+    关键数学约定（避免「未经归一化的差分直接相加」）：
+      高阶修正 C_p 实现为「官方 UniPC order-p predictor − order-2 predictor」之差：
+        C_p = P_UniPC(p, use_corrector=False) − P_UniPC(2, use_corrector=False)
+      由于 UniPC 的 predictor 本身是由 (λ_i, D_i) 的 Newton 一阶差商 D1s 经指数积分
+      系数 rhos_p（含 φ_k）按实际非均匀时间节点 rks 组合而成，C_p 天然满足对应积分
+      系数与时间节点条件；Σ_{p=3}^{p_n} C_p = P(p_n) − P(2)（望远镜）。
+      且 predictor 为纯缓存张量运算 → 全程 0 额外 NFE，不构造 Jacobian，不做高维拟合。
+
+    与速度 v_θ 的等价性：ComfyUI UniPC 以 noise-prediction → x0-prediction D 为历史，
+    D 与 v 线性等价，Δ^k 差商与 RMS 比值在线性变换下不变，故在 D 空间实现等价。
+
+    α_n=0 或 p_n=2 时严格退化为官方 UniPC-2M（与 make_unipc_sampler(order=2) 逐位一致）。
+    """
+    from comfy.extra_samplers import uni_pc as UPC
+    import comfy.samplers
+    order_max = max(2, int(order_max))
+    damping = bool(damping)
+    adaptive = bool(adaptive)
+    kappa, mu = float(kappa), float(mu)
+    tau = tuple(float(x) for x in tau)
+    # 计算 D3/C4（η、ξ、d_n）需 4 个真实输出，故缓存至少 4 份；高阶再按 order_max 扩
+    cache_D = max(4, int(cache_D)) if cache_D else max(4, order_max)
+    eps = 1e-6
+
+    def rms(t):
+        tf = t.float()
+        return torch.sqrt(torch.mean(tf * tf) + eps)
+
+    def sample_fn(model, noise, sigmas, extra_args=None, callback=None, disable=None):
+        extra_args = extra_args or {}
+        timesteps = sigmas.clone()          # 原生 sigma 网格，与 E0/Euler 同源
+        if timesteps[-1] == 0:
+            timesteps[-1] = 0.001
+        ns = UPC.SigmaConvert()
+        q = noise / torch.sqrt(1.0 + timesteps[0] ** 2.0)
+        model_fn = UPC.model_wrapper(
+            lambda inp, sigma, **kw: UPC.predict_eps_sigma(model, inp, sigma, **kw),
+            ns, model_type="noise", guidance_type="uncond", model_kwargs=extra_args)
+        uni_pc = UPC.UniPC(model_fn, ns, predict_x0=True, thresholding=False, variant=variant)
+        steps = len(timesteps) - 1
+        order = 2                           # 基础引擎恒为 UniPC-2M
+        hist_t, hist_D = [], []             # 扩展历史缓冲（仅真实模型输出）
+        nfe = [0]
+        bshape = (-1, *([1] * (q.dim() - 1)))
+
+        def real_D(x, t):
+            nfe[0] += 1
+            return uni_pc.model_fn(x, t)
+
+        def push(t, D):
+            hist_t.append(t); hist_D.append(D)
+            if len(hist_t) > cache_D:
+                hist_t.pop(0); hist_D.pop(0)
+
+        def pred(order_q, x, t_next):
+            """官方 UniPC order-q predictor（0 NFE，仅用缓存历史；历史不足返回 None）。"""
+            if len(hist_D) < order_q:
+                return None
+            return uni_pc.multistep_uni_pc_bh_update(
+                x, hist_D[-order_q:], hist_t[-order_q:], t_next, order=order_q,
+                use_corrector=False)[0]
+
+        def divdiff(k):
+            """最近 k+1 个真实输出在非均匀 λ 节点上的 k 阶 Newton 差商。"""
+            if len(hist_D) < k + 1:
+                return None
+            lam = [ns.marginal_lambda(t) for t in hist_t[-(k + 1):]]
+            dd = list(hist_D[-(k + 1):])
+            for j in range(1, k + 1):
+                dd = [(dd[m + 1] - dd[m]) / (lam[m + j] - lam[m]).reshape(bshape)
+                      for m in range(len(dd) - 1)]
+            return dd[0]
+
+        def pred_multi(t_next, max_order):
+            """共享底座一次算出 P_2..P_max_order，与官方 multistep_uni_pc_bh_update predictor 逐位一致。
+
+            marginal_lambda/std/alpha、h_phi/b 系数、x_t_、D1_i 均只算一次；
+            仅 rhos_p 随阶数变化（小 (q-1)x(q-1) 标量 solve），避免每阶重复调用整套 bh_update。
+            """
+            K = min(len(hist_D), max_order)
+            if K < 2:
+                return {}
+            D_cur = hist_D[-1]; t_cur = hist_t[-1]
+            lam_cur = ns.marginal_lambda(t_cur)
+            lam_next = ns.marginal_lambda(t_next)
+            h = lam_next - lam_cur
+            hh = -h[0]                                    # predict_x0
+            B_h = hh if variant == "bh1" else torch.expm1(hh)
+            h_phi_1 = torch.expm1(hh)
+            h_phi_k = h_phi_1 / hh - 1
+            factorial_i = 1
+            b_seq = []
+            for _ in range(K):
+                b_seq.append(h_phi_k * factorial_i / B_h)
+                factorial_i *= (len(b_seq) + 1)           # 官方 factorial_i *= (i+1)
+                h_phi_k = h_phi_k / hh - 1 / factorial_i
+            rk_base, D1s = [], []
+            for i in range(1, K):
+                lam_i = ns.marginal_lambda(hist_t[-1 - i])
+                rk = ((lam_i - lam_cur) / h)[0]
+                rk_base.append(rk)
+                D1s.append((hist_D[-1 - i] - D_cur) / rk)
+            sigma_cur = ns.marginal_std(t_cur)
+            sigma_next = ns.marginal_std(t_next)
+            alpha_next = ns.marginal_alpha(t_next)
+            x_t_ = (sigma_next / sigma_cur).reshape(bshape) * q \
+                   - (alpha_next * h_phi_1).reshape(bshape) * D_cur
+            coef = (alpha_next * B_h).reshape(bshape)
+            D1_stack = torch.stack(D1s, dim=1)            # [B, K-1, *shape]
+            rk_stack = torch.stack(rk_base)
+            one = torch.ones_like(hh)
+            P = {}
+            for order_q in range(2, K + 1):
+                d1q = D1_stack[:, :order_q - 1]
+                if order_q == 2:
+                    rhos_p = torch.tensor([0.5], device=q.device, dtype=d1q.dtype)
+                else:
+                    rks_q = torch.cat([rk_stack[:order_q - 1], one.unsqueeze(0)])
+                    Rq = torch.stack([torch.pow(rks_q, j) for j in range(order_q)])
+                    bq = torch.stack(b_seq[:order_q])
+                    rhos_p = torch.linalg.solve(Rq[:-1, :-1], bq[:-1])
+                pred_res = torch.tensordot(d1q, rhos_p, dims=([1], [0]))
+                P[order_q] = x_t_ - coef * pred_res
+            return P
+
+        trace_on = os.environ.get("RPU_X2_TRACE", "0") == "1"
+
+        for step_index in range(steps):
+            if step_index == 0:
+                vec_t = timesteps[0].expand(q.shape[0])
+                D0 = real_D(q, vec_t)
+                model_prev_list = [D0]; t_prev_list = [vec_t]
+                push(vec_t, D0)
+            elif step_index < order:               # step_index == 1 (init_order=1)
+                vec_t = timesteps[1].expand(q.shape[0])
+                q, model_x = uni_pc.multistep_uni_pc_bh_update(
+                    q, model_prev_list, t_prev_list, vec_t, step_index,
+                    use_corrector=True)
+                nfe[0] += 1
+                if model_x is None:
+                    model_x = real_D(q, vec_t)
+                model_prev_list.append(model_x); t_prev_list.append(vec_t)
+                push(vec_t, model_x)
+            else:
+                extra_final_step = 1 if step_index == steps - 1 else 0
+                for step in range(step_index, step_index + 1 + extra_final_step):
+                    vec_t = timesteps[step].expand(q.shape[0])
+                    step_order = min(order, steps + 1 - step)   # lower_order_final
+                    use_corrector = (step < steps)
+                    x2, model_x = uni_pc.multistep_uni_pc_bh_update(
+                        q, model_prev_list, t_prev_list, vec_t, step_order,
+                        use_corrector=use_corrector)
+                    if use_corrector:
+                        nfe[0] += 1
+                        # ===== RPU-X2 高阶差商修正 + 单一有理阻尼（0 额外 NFE）=====
+                        # 步长门控：末步 h 突变(如 0.42->0.001 => h≈6)时高阶外推病态，
+                        # 与论文「预测分歧过大→回退 UniPC-2M」及官方 lower_order_final 一致，
+                        # 平稳步(h<=1)才启用高阶修正。
+                        h_val = float((ns.marginal_lambda(vec_t) - ns.marginal_lambda(hist_t[-1])).mean())
+                        p_cap = min(order_max, len(hist_D), max(2, steps + 1 - step))  # lower_order_final
+                        # 惰性早退：末步大步长 / 历史不足 3 点时无需任何高阶计算，直接回退 UniPC-2M
+                        if h_val > 1.0 or len(hist_D) < 3:
+                            p_n = 2; alpha_n = 0.0
+                            eta = xi = d_n = torch.zeros((), device=q.device)
+                            P2 = P3 = P4 = None
+                        else:
+                            if fast:
+                                Pall = pred_multi(vec_t, p_cap)
+                                P2 = Pall.get(2); P3 = Pall.get(3); P4 = Pall.get(4)
+                            else:
+                                P2 = pred(2, q, vec_t)
+                                P3 = pred(3, q, vec_t)
+                                P4 = pred(4, q, vec_t)
+                            C3 = (P3 - P2) if (P3 is not None and P2 is not None) else None
+                            C4 = (P4 - P3) if (P4 is not None and P3 is not None) else None
+                            # 有理阻尼 α_n 的两个低成本归约量（步长归一化的无量纲差商，
+                            # 消除 1/h^p 随非均匀 λ 网格的漂移，使 κ/μ 为 O(1) 稳定系数）
+                            D2 = divdiff(2); D3 = divdiff(3)
+                            hist_short = damping and (D2 is None or D3 is None)
+                            if damping and not hist_short:
+                                D2s = D2 * (h_val ** 2)
+                                D3s = D3 * (h_val ** 3)
+                                eta = rms(D3s) / (rms(D2s) + eps)
+                                xi = rms(D2s) / (rms(hist_D[-1]) + eps)
+                                alpha_n = 1.0 / (1.0 + kappa * eta * eta + mu * xi * xi)
+                            else:
+                                eta = xi = torch.zeros((), device=q.device)
+                                alpha_n = 0.0 if hist_short else 1.0  # 历史不足→回退 UniPC-2M
+                            # 虚拟阶数选择
+                            if adaptive:
+                                if C3 is None:
+                                    p_n = 2; alpha_n = 0.0; d_n = 1e9
+                                else:
+                                    d_n = (rms(C4 - C3) / (rms(C3) + eps)) if C4 is not None else 1e9
+                                    if d_n > tau[0]:
+                                        p_n = 2; alpha_n = 0.0
+                                    elif d_n > tau[1]:
+                                        p_n = 3
+                                    elif d_n > tau[2]:
+                                        p_n = 4
+                                    elif d_n > tau[3]:
+                                        p_n = 5
+                                    else:
+                                        p_n = 6
+                                    p_n = min(p_n, p_cap)
+                            else:
+                                d_n = torch.zeros((), device=q.device)
+                                p_n = p_cap
+                            if p_n >= 3 and alpha_n > 0.0 and P2 is not None:
+                                Ppn = (Pall.get(p_n) if fast else
+                                       {3: P3, 4: P4}.get(p_n, pred(p_n, q, vec_t)))
+                                if Ppn is not None:
+                                    x2 = x2 + alpha_n * (Ppn - P2)
+                        if trace_on:
+                            print(f"  [RPU-X2] step {step:2d} sigma={float(timesteps[step]):.4f}->"
+                                  f"{float(timesteps[step+1]):.4f} p_n={p_n} alpha={float(alpha_n):.4f} "
+                                  f"eta={float(eta):.3e} xi={float(xi):.3e} d={float(d_n):.3e} "
+                                  f"hist={len(hist_D)} nfe={nfe[0]}", flush=True)
+                    # 官方滑动窗口更新
+                    for j in range(order - 1):
+                        t_prev_list[j] = t_prev_list[j + 1]
+                        model_prev_list[j] = model_prev_list[j + 1]
+                    t_prev_list[-1] = vec_t
+                    if step < steps:
+                        if model_x is None:
+                            model_x = real_D(x2, vec_t)
+                        model_prev_list[-1] = model_x
+                        push(vec_t, model_x)
+                    q = x2
+            if callback is not None:
+                callback({'x': q, 'i': step_index, 'denoised': hist_D[-1] if hist_D else q})
+        q /= ns.marginal_alpha(timesteps[-1])
+        if trace_on:
+            print(f"  [RPU-X2] DONE nfe={nfe[0]} (official UniPC-2M = {steps})", flush=True)
+        return q
+
+    return comfy.samplers.KSAMPLER(sample_fn)
+
+
+def _unipc_phi_weights(h: float, deg: int):
+    """与官方 UniPC 对齐的指数积分系数 w_k = k!·φ_{k+1}(-h) = ∫₀¹ e^{-h(1-s)} s^k ds (k>=1).
+
+    predict_x0 + bh1 约定下 hh=-h, B_h=hh，UniPC 的 b_i = i!·φ_{i+1}(hh)/B_h·hh
+    化简即 b_i = i!·φ_{i+1}(-h)，故 w_k 与 UniPC b_k 逐项相等；pred_res=Σ_{k>=1} c_k·w_k
+    配合 q = x_t_ - α_next·B_h·pred_res 与 UniPC 高阶 predictor 数值底座严格一致。
+    h→0 时 w_k→1/(k+1)，与旧的均匀区间积分权重连续；大 h 时指数衰减，消除 c₂/3 无界外推。
+    """
+    import math
+    z = -float(h)                       # predict_x0 约定 hh = -h
+    w = [0.0] * (deg + 1)               # w_0=0 (常数项 c_0=D_0 已由 x_t_ 精确吸收)
+    if abs(z) < 1e-2:
+        # φ_{k+1}(z) = Σ_{j>=0} z^j/(j+k+1)!，小 |z| 无灾难性相消
+        for k in range(1, deg + 1):
+            s = 0.0
+            term = 1.0 / math.factorial(k + 1)
+            for j in range(12):
+                s += term
+                term *= z / (j + k + 2)
+            w[k] = math.factorial(k) * s
+        return w
+    phi = math.expm1(z) / z             # φ_1(z)
+    for k in range(1, deg + 1):
+        phi_next = (phi - 1.0 / math.factorial(k)) / z   # φ_{k+1}(z)
+        w[k] = math.factorial(k) * phi_next
+        phi = phi_next
+    return w
+
+
+def make_flow_wls_sampler(poly_degree: int = 2, beta: float = 0.5, exp_weight: bool = False):
     """L1 Flow-WLS：在原生 sigma 网格上用加权最小二乘(WLS)拟合抛物线接管多步更新.
 
     与 UniPC 2M 严格单变量对照：复用同一 SigmaConvert / model_wrapper /
@@ -581,11 +861,15 @@ def make_flow_wls_sampler(poly_degree: int = 2, beta: float = 0.5):
       deg=1 时 pred_res=c1/2 与 UniPC order2 的 rhos_p=0.5 斜率系数数值一致，
       故数值底座与 UniPC 相同，差异纯粹来自 WLS 加权与高阶曲率项。
     poly_degree=2 → 抛物线；beta=0 退化为普通最小二乘(OLS)，beta 越大越偏重近点。
+    exp_weight=True 时把积分区间权重从均匀 1/(k+1) 换成 UniPC 对齐的指数积分 φ_k
+    权重 w_k=k!·φ_{k+1}(-h)（严格 WLS 抛物线，大步长自动衰减，消除偏亮过冲）；
+    默认 False 保持旧路径逐位可复现。
     """
     from comfy.extra_samplers import uni_pc as UPC
     import comfy.samplers
     poly_degree = int(poly_degree)
     beta = float(beta)
+    exp_weight = bool(exp_weight)
 
     def sample_fn(model, noise, sigmas, extra_args=None, callback=None, disable=None):
         extra_args = extra_args or {}
@@ -628,13 +912,18 @@ def make_flow_wls_sampler(poly_degree: int = 2, beta: float = 0.5):
             G = Aw.t() @ A + reg * torch.eye(deg + 1, device=q.device, dtype=A.dtype)
             B = Aw.t() @ D.reshape(K, -1)              # [deg+1, N]
             coef = torch.linalg.solve(G, B)            # [deg+1, N], c_k 为 δ^k 系数
-            # WLS 抛物线在积分区间 [0,1] 的平均增量 (除 k=0 常数项), 同 UniPC 的 pred_res 量纲
-            w_int = torch.tensor([0.0] + [1.0 / (k + 1) for k in range(1, deg + 1)],
-                                 device=q.device, dtype=coef.dtype)
+            h_val = float(h.mean())
+            # 积分区间权重 (除 k=0 常数项): 旧=均匀 1/(k+1)(仅 h→0 成立);
+            # exp_weight=UniPC 对齐的指数积分 φ_k 权重 k!·φ_{k+1}(-h), 大 h 自动衰减
+            if exp_weight:
+                w_list = _unipc_phi_weights(h_val, deg)
+            else:
+                w_list = [0.0] + [1.0 / (k + 1) for k in range(1, deg + 1)]
+            w_int = torch.tensor(w_list, device=q.device, dtype=coef.dtype)
             pred_res = (coef * w_int[:, None]).sum(dim=0).reshape(q.shape)
             # 末步到 0 时 h 会突变(如 0.42->0.001 => h≈6), 大 h 放大外推项导致过冲;
             # 与 UniPC lower_order_final 一致: 用步长门控压回一阶(仅 x_t_), 不做多步外推
-            h_val = float(h.mean())
+            # 注: 打开 exp_weight 时 φ_k 已自然衰减, 仍保留同一门控以保持严格单变量
             if i == steps - 1 or h_val > 1.0:
                 pred_res = torch.zeros_like(pred_res)
             D0 = D[-1]                                 # 当前点 x0 预测
@@ -649,7 +938,8 @@ def make_flow_wls_sampler(poly_degree: int = 2, beta: float = 0.5):
             q = x_t_ - alpha_next.reshape(bshape) * B_h.reshape(bshape) * pred_res
             if os.environ.get("WLS_TRACE", "0") == "1":
                 print(f"  [WLS] step {i:2d} sigma={float(timesteps[i]):.4f}->{float(timesteps[i+1]):.4f} "
-                      f"h={float(h):.4f} D0std={float(D0.std()):.4f} prstd={float(pred_res.std()):.4f} "
+                      f"h={float(h):.4f} deg={deg} exp_w={int(exp_weight)} w_int={[round(x,4) for x in w_list]} "
+                      f"D0std={float(D0.std()):.4f} prstd={float(pred_res.std()):.4f} "
                       f"x_std={float(q.std()):.4f}", flush=True)
             if callback is not None:
                 callback({'x': q, 'i': i, 'denoised': D0})

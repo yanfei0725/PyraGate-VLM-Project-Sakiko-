@@ -19,7 +19,7 @@ frequency-guided detail synthesis, and training-free sampling enhancements.
 | Attention | **ASP-X²** low-rank structured attention on 27 of 30 layers |
 | FFN | **SXPL** structured propagation core (SpatialRipple + FunctionalRipple + CrossDomainCoupling + StateUpdate), BDLR block-diagonal low-rank compressed, 30 layers |
 | Frequency guidance | **DTCWT6Guide** (six-orientation Gabor high-frequency guide) on layers 13/14/15 |
-| Default solver | Euler (3-layer architecture) + first-frame-anchored I2V + RefGAP online + TeDiO + SageAttention ROCm 8-bit + LiveLight + bf16 RoPE kernel |
+| Default solver | **RPU-Solver-X2 (E4_fast)**: UniPC-2M base + history divided-difference high-order correction + rational damping + adaptive order 2–6 (0 extra NFE) + first-frame-anchored I2V + RefGAP online + SageAttention ROCm 8-bit + LiveLight + bf16 RoPE kernel (TeDiO available on the Euler path) |
 
 ## Model identity & ComfyUI detection
 
@@ -77,14 +77,20 @@ skeleton or misidentified checkpoint fails loudly instead of silently running.
   caching across sampling steps (context is time-invariant). Default on; no parameter or
   architecture change.
 - **Three-layer sampling architecture / solvers** (`sampler_arch.py`): L1 mutually-exclusive
-  multi-step integration update rules (**Euler default** / UniPC 2M / Flow-WLS linear),
-  L2 orthogonal intra-step self-refinement (Self-Refining), L3 trajectory guidance
-  (FlowMo training-free variance shrink / SADrift), with orthogonal/exclusive hard
-  validation. UniPC 2M, Flow-WLS (linear), FlowMo, Self-Refining are optional switches.
+  multi-step integration update rules (**RPU-Solver-X2 E4_fast default** / Euler / UniPC 2M /
+  Flow-WLS linear), L2 orthogonal intra-step self-refinement (Self-Refining), L3 trajectory
+  guidance (FlowMo training-free variance shrink / SADrift), with orthogonal/exclusive hard
+  validation. **RPU-Solver-X2** keeps the official UniPC-2M step as the base integrator and
+  adds a 0-NFE high-order history correction (Newton divided differences at non-uniform λ
+  nodes) gated by a single rational damping factor α=1/(1+κη²+μξ²) and adaptive virtual
+  order 2–6; on a 12-step run it improves PSNR against a 50-step UniPC-2M reference by
+  +0.696 dB over UniPC-2M with no extra DiT NFE. Euler, UniPC 2M, Flow-WLS (linear),
+  FlowMo, and Self-Refining remain optional switches; Self-Refining is off by default.
+  TeDiO is a custom Euler-path sampler and applies when `--solver euler` is selected.
 
 ## Efficiency vs. Wan2.2
 
-See [docs/COMPARISON_VS_WAN22.md](docs/COMPARISON_VS_WAN22.md): 4.5581B (−8.8% vs 5B), 13.57 GB peak sampling VRAM (vs ≥24 GB official), 12-step sampling in 37.6 s, with scope notes for a fair comparison.
+See [docs/COMPARISON_VS_WAN22.md](docs/COMPARISON_VS_WAN22.md): 4.5581B (−8.8% vs 5B), 13.42 GB peak sampling VRAM (vs ≥24 GB official), 12-step sampling in 33.3 s, with scope notes for a fair comparison.
 
 ## Weights
 

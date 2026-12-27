@@ -56,11 +56,22 @@ ap.add_argument("--light-from-ref", action="store_true", help="从参考图亮�
 ap.add_argument("--no-light", action="store_true", help="关闭 LiveLight 光照模块（回滚到 gate=0 逐位透传）")
 ap.add_argument("--sage-attn", action="store_true", default=True, help="默认启用：27L self-attn 替换为 SageAttention ROCm (INT8 QK+FP16 PV)")
 ap.add_argument("--no-sage-attn", action="store_false", dest="sage_attn", help="关闭 SageAttention，回退 SDPA")
-ap.add_argument("--solver", default="euler", choices=["euler", "unipc", "flow_wls"], help="L1 更新规则：euler(默认) | unipc(预测-校正) | flow_wls(WLS 加权最小二乘)")
+ap.add_argument("--solver", default="rpu_x2", choices=["euler", "unipc", "flow_wls", "rpu_x2"], help="L1 更新规则：rpu_x2(默认=E4_fast: UniPC-2M+差商高阶+有理阻尼+自适应2-6阶) | euler | unipc(预测-校正) | flow_wls(WLS 加权最小二乘)")
 ap.add_argument("--unipc-order", type=int, default=2, help="UniPC 阶数，2=2M (默认), 3=3M")
 ap.add_argument("--unipc-variant", default="bh1", choices=["bh1", "bh2"])
-ap.add_argument("--wls-degree", type=int, default=1, help="Flow-WLS 拟合阶数：1=线性, 2=抛物线")
+ap.add_argument("--rpu-order-max", type=int, default=6, help="RPU-X2 最高虚拟阶数 (默认 6 = E4_fast)")
+ap.add_argument("--rpu-damping", action="store_true", default=True, help="RPU-X2 单一有理阻尼 α_n=1/(1+κη²+μξ²)（默认开；--no-rpu-damping 回退）")
+ap.add_argument("--no-rpu-damping", action="store_false", dest="rpu_damping", help="关闭 RPU-X2 有理阻尼")
+ap.add_argument("--rpu-kappa", type=float, default=10.0, help="RPU-X2 有理阻尼 κ 系数")
+ap.add_argument("--rpu-mu", type=float, default=10.0, help="RPU-X2 有理阻尼 μ 系数")
+ap.add_argument("--rpu-adaptive", action="store_true", default=True, help="RPU-X2 自适应虚拟阶数 2..order_max（默认开；--no-rpu-adaptive 回退固定阶）")
+ap.add_argument("--no-rpu-adaptive", action="store_false", dest="rpu_adaptive", help="关闭 RPU-X2 自适应阶数（用固定 order_max）")
+ap.add_argument("--rpu-tau", default="3.5,2.2,1.9,1.75", help="RPU-X2 自适应降阶阈值 τ2,τ3,τ4,τ5（按 12 步实测 d_n 校准）")
+ap.add_argument("--rpu-cache", type=int, default=None, help="RPU-X2 真实模型输出缓存份数 (默认=order_max)")
+ap.add_argument("--rpu-no-fast", action="store_true", help="关闭 RPU-X2 共享底座快速路径（仅用于逐位对照/回滚）")
+ap.add_argument("--wls-degree", type=int, default=1, help="Flow-WLS 拟合阶数：1=稳定线性(默认, 真图验收); 2=抛物线(有偏亮伪影, 不接默认)")
 ap.add_argument("--wls-beta", type=float, default=0.0, help="Flow-WLS 时间衰减权重 beta (0=OLS, 默认)")
+ap.add_argument("--wls-exp-weight", action="store_true", help="Flow-WLS 用 UniPC 对齐的指数积分 φ_k 权重替代均匀 1/(k+1)（严格抛物线，默认关以保持旧路径可复现）")
 # 三层采样架构（见 SAMPLER_THREE_LAYER_ARCH_20261227.md）
 ap.add_argument("--update-rule", default=None, choices=["euler", "unipc2m", "flow_wls"],
                 help="L1 互斥更新规则（三选一）；覆盖 --solver 的简写映射")
@@ -87,13 +98,17 @@ meta_path = Path(a.meta) if a.meta else out.with_suffix(".json")
 
 # 三层架构校验（L1 互斥 / L2 正交 / L3 协调）
 import sampler_arch as SA
-_rule = a.update_rule or {"euler": "euler", "unipc": "unipc2m", "flow_wls": "flow_wls"}[a.solver]
+_SOLVER_TO_RULE = {"euler": "euler", "unipc": "unipc2m", "flow_wls": "flow_wls", "rpu_x2": "unipc2m"}
+_rule = a.update_rule or _SOLVER_TO_RULE[a.solver]
 _stack = SA.validate_stack(update_rule=_rule, sigma_grid=a.sigma_grid,
                            self_refining=a.self_refining, sadrift=a.sadrift,
                            flowmo=(a.flowmo or a.flowmo_shrink > 0.0),
                            allow_l3_coexist=a.allow_l3_coexist)
-# 将规范化后的 L1 规则回写到 solver 分支（已由校验保证实现状态）
-a.solver = {"euler": "euler", "unipc2m": "unipc", "flow_wls": "flow_wls"}[_rule]
+# 将规范化后的 L1 规则回写到 solver 分支（rpu_x2 属 unipc2m 规则族的增强，需保留专用分派）
+if a.solver == "rpu_x2":
+    a.solver = "rpu_x2"
+else:
+    a.solver = {"euler": "euler", "unipc2m": "unipc", "flow_wls": "flow_wls"}[_rule]
 print("[sample] 3-layer stack:", json.dumps(_stack, ensure_ascii=False), flush=True)
 
 # 默认基线 v2：各叠加默认开，--pure-t2v / --no-* 回滚
@@ -157,7 +172,7 @@ if use_tedio:
     if r is not None:
         sampler, tedio_logs = r
         # 分时生效: TeDiO 梯度前向只抓 block2 的 q/k 算时序对角带 loss, 不需要 RefGAP 偏移;
-
+        # 暂停 RefGAP 可避免 math attention (16.8GB) 与 autograd 图叠加 OOM (>20GB).
         if (use_refgap_online or a.refgap_delta != 0.0 or a.refgap_alpha != 0.0) and rg_state:
             import p0_samplers
             _orig_grad = p0_samplers.tedio_grad_at
@@ -226,9 +241,19 @@ if a.solver == "unipc":
     print(f"[sample] UniPC solver installed (order={a.unipc_order} variant={a.unipc_variant}, "
           f"same simple sigmas, TeDiO off)", flush=True)
 elif a.solver == "flow_wls":
-    sampler = UE.make_flow_wls_sampler(poly_degree=a.wls_degree, beta=a.wls_beta)
-    print(f"[sample] Flow-WLS solver installed (degree={a.wls_degree} beta={a.wls_beta}, "
-          f"native sigma grid, TeDiO off)", flush=True)
+    sampler = UE.make_flow_wls_sampler(poly_degree=a.wls_degree, beta=a.wls_beta,
+                                       exp_weight=a.wls_exp_weight)
+    print(f"[sample] Flow-WLS solver installed (degree={a.wls_degree} beta={a.wls_beta} "
+          f"exp_weight={a.wls_exp_weight}, native sigma grid, TeDiO off)", flush=True)
+elif a.solver == "rpu_x2":
+    _tau = [float(x) for x in a.rpu_tau.split(",")]
+    sampler = UE.make_rpu_x2_sampler(order_max=a.rpu_order_max, damping=a.rpu_damping,
+                                     kappa=a.rpu_kappa, mu=a.rpu_mu, adaptive=a.rpu_adaptive,
+                                     tau=_tau, variant=a.unipc_variant, cache_D=a.rpu_cache,
+                                     fast=not a.rpu_no_fast)
+    print(f"[sample] RPU-Solver-X2 installed (order_max={a.rpu_order_max} damping={a.rpu_damping} "
+          f"kappa={a.rpu_kappa} mu={a.rpu_mu} adaptive={a.rpu_adaptive} tau={_tau} "
+          f"cache={a.rpu_cache} fast={not a.rpu_no_fast}, UniPC-2M base, 0 extra NFE)", flush=True)
 noise = UE.make_noise(a.seed)
 lat0 = torch.zeros(UE.SHAPE, device=UE.DEV, dtype=UE.DT)
 torch.cuda.empty_cache(); torch.cuda.synchronize(); torch.cuda.reset_peak_memory_stats()
@@ -281,9 +306,16 @@ meta = {
                       "calls": flowmo_state.get("calls", 0),
                       "active_calls": flowmo_state.get("active_calls", 0),
                       "stats": flowmo_state.get("stats", [])[:6]},
-    "solver": {"name": a.solver, "order": a.unipc_order if a.solver == "unipc" else (a.wls_degree if a.solver == "flow_wls" else 1),
-               "variant": a.unipc_variant if a.solver == "unipc" else None,
-               "wls_degree": a.wls_degree, "wls_beta": a.wls_beta},
+    "solver": {"name": a.solver,
+               "order": (a.rpu_order_max if a.solver == "rpu_x2" else
+                         (a.unipc_order if a.solver == "unipc" else (a.wls_degree if a.solver == "flow_wls" else 1))),
+               "variant": a.unipc_variant if a.solver in ("unipc", "rpu_x2") else None,
+               "wls_degree": a.wls_degree, "wls_beta": a.wls_beta,
+               "wls_exp_weight": bool(a.wls_exp_weight),
+               "rpu": ({"order_max": a.rpu_order_max, "damping": a.rpu_damping,
+                        "kappa": a.rpu_kappa, "mu": a.rpu_mu, "adaptive": a.rpu_adaptive,
+                        "tau": a.rpu_tau, "cache": a.rpu_cache}
+                       if a.solver == "rpu_x2" else None)},
     "sampler_stack": _stack,
     "livelight": {"enabled": bool(light_state), "gate": a.light_gate,
                   "strength": a.light_strength, "light": light_state.get("light"),

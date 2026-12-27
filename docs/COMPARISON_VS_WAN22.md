@@ -21,7 +21,7 @@ inheriting the teacher backbone and adding training-free refinements.
 | Weight size (BF16) | **~9.12 GB** | ~10 GB |
 | Attention | ASP-X² low-rank structured (27/30 layers) | Full self-attention |
 | FFN | SXPL structured propagation + BDLR (30 layers) | Standard dense FFN |
-| Peak sampling VRAM (measured) | **13.57 GB** (default stack) / 13.37 GB (no TeDiO) | **≥24 GB** (official minimum, RTX 4090) |
+| Peak sampling VRAM (measured) | **13.42 GB** (default stack: RPU-Solver-X2 E4_fast + SageAttention + LiveLight) | **≥24 GB** (official minimum, RTX 4090) |
 | VAE peak decode VRAM (FULL) | 12.58 GB (separate process) | — |
 
 Measured on a single AMD Radeon RX 7900 XT (20.5 GB, ROCm 10.2) with
@@ -31,10 +31,9 @@ Measured on a single AMD Radeon RX 7900 XT (20.5 GB, ROCm 10.2) with
 
 | Stage | Time |
 |---|---:|
-| Sampling (12 steps, default stack incl. SageAttention + LiveLight) | **37.57 s** |
-| Sampling (12 steps, no TeDiO / SageAttention on) | ~30.1 s |
-| FULL VAE decode (separate process) | 5.76 s |
-| End-to-end (load + sample + decode) | ~102 s |
+| Sampling (12 steps, default stack: RPU-Solver-X2 E4_fast + SageAttention + LiveLight) | **33.3 s** |
+| FULL VAE decode (separate process) | 5.78 s |
+| End-to-end (load + sample + decode) | ~86 s |
 
 Official Wan2.2-TI2V-5B reports **< 9 minutes** to generate a 5-second 720P@24fps
 video on a single consumer GPU (RTX 4090, unoptimized, with `--offload_model True
@@ -50,8 +49,8 @@ video on a single consumer GPU (RTX 4090, unoptimized, with `--offload_model Tru
 - **Same backbone family**: our model starts from the same 5B-class Wan teacher and
   replaces 27 attention layers + 30 FFN layers with self-developed structured modules,
   so visual quality is anchored to the teacher and further supported by training-free
-  inference-time refinements (first-frame-anchored I2V, RefGAP online, TeDiO,
-  SageAttention, LiveLight).
+  inference-time refinements (RPU-Solver-X2 E4_fast solver, first-frame-anchored I2V,
+  RefGAP online, SageAttention, LiveLight; TeDiO on the Euler path).
 - **Not a like-for-like VRAM benchmark**: Wan2.2's 24 GB minimum is the official
   recommended requirement (including T5 text encoder and offload settings); our
   13.57 GB is the measured *sampling-process* peak with cached text conditioning and
@@ -69,9 +68,11 @@ video on a single consumer GPU (RTX 4090, unoptimized, with `--offload_model Tru
    from 2.266B to 612M while preserving the dominant input-Gram energy.
 2. **BDLR SXPL FFN (30 layers)**: structured four-part propagation with
    block-diagonal low-rank projections keeps the FFN compact at 2.608B.
-3. **Training-free stack**: 12-step Euler + first-frame-anchored I2V + RefGAP online
-   + TeDiO + SageAttention (INT8 QK / FP16 PV) + LiveLight reduces both step count
-   and per-step cost without extra parameters.
+3. **Training-free stack**: 12-step RPU-Solver-X2 (E4_fast: UniPC-2M base + divided-
+   difference high-order correction + rational damping + adaptive 2–6 order, 0 extra
+   NFE) + first-frame-anchored I2V + RefGAP online + SageAttention (INT8 QK / FP16 PV)
+   + LiveLight reduces both step count and per-step cost without extra parameters.
+   TeDiO remains available on the Euler path (`--solver euler`).
 
 ## Reproducing the measurement
 
