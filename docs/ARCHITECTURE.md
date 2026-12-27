@@ -45,8 +45,12 @@ gated residual旁路 on the FFN output.
 - First-frame-anchored I2V via denoise mask
 - RefGAP online logit bias (Eq.5, γ_edit=0.6 / γ_keep=0.8, all-edit region)
 - TeDiO temporal-diagonal-band smoothing (time-shared with RefGAP)
-- SageAttention ROCm INT8 QK + FP16 PV attention backend
-- LiveLight 3D lighting tokens injected into shallow cross-attention (L0–L5)
+- **8-bit attention**: SageAttention ROCm **INT8 QK + FP16 PV** backend
+  (bundled with upstream CUDA/Triton implementation)
+- **~1M lighting module**: LiveLight **999,809 params**, 3D lighting tokens injected
+  into shallow cross-attention (L0–L5) via gated residual branch
+- **Optimized RoPE**: bf16 `comfy_kitchen.apply_rope1` native kernel + cross-attn
+  K/V step caching (`_infer_accel.py`), numerically equivalent to the fp32 baseline
 
 ## Three-layer sampling architecture
 
