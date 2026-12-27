@@ -1,118 +1,119 @@
-Business Source License 1.1
+MIT + No Capture License (MITNC-1.1)
+SPDX-License-Identifier: LicenseRef-MITNC-1.1
+Source-Available License (Not OSI Open Source)
 
-Parameters
+Copyright (c) 2026 PyraGate-VLM Authors
 
-Licensor:             PyraGate-VLM Authors
+Subject to the exclusions and conditions below (including Section 2(e)),
+permission is hereby granted, free of charge, to any person or entity
+other than an Excluded Party obtaining a copy of this software, source
+code, research, prose, documentation, benchmarks, datasets, weights,
+configurations, and associated files (the "Work"), to use, copy, modify,
+merge, publish, distribute, sublicense, and/or sell the Work.
 
-Licensed Work:        PyraGate-VLM (Project Sakiko) — SDS single-dual-single
-                      3D DiT video flow-matching backbone (v3.0, 3.653B),
-                      training tooling, and documentation.
-                      The Licensed Work is (c) 2026 PyraGate-VLM Authors.
+1. NOTICE, CMI, AND FLOW-DOWN. Every copy or substantial portion of the
+Work must keep the above copyright notice, this entire license (including
+Sections 1 and 2), the SPDX identifier, and any attribution or
+rights-management identifier the author links to this license. Where
+protected as copyright management information (17 U.S.C. § 1202(c)) or
+electronic rights-management information, none of it may be removed or
+altered in copying, scraping, ingestion, or distribution. "Covered
+Artifact" means the Work, any substantial portion or direct modification
+of it, and any dataset, synthetic training corpus, benchmark, or
+fine-tuned weights incorporating or derived from it (not independent
+third-party material or unrelated end-user apps in ordinary commerce).
+Redistributed or sublicensed Covered Artifacts remain subject to this
+license. Grants under this license to Excluded Parties are void.
 
-Additional Use Grant: You may make use of the Licensed Work for research,
-                      education, evaluation, and other non-production
-                      purposes. Production use is permitted only after the
-                      Change Date or under a separate license from the
-                      Licensor.
+2. NO CAPTURE EXCLUSION AND RESERVATION OF RIGHTS. This Section limits the
+grant. All text and data mining rights are expressly reserved (including
+EU Directive 2019/790 Art. 4(3) and equivalent laws worldwide) and
+licensed only to non-Excluded parties, except as non-waivable law
+requires. No copyright, patent, database, or other right is granted to an
+Excluded Party, absent written terms with the copyright holder.
+(a) Excluded Party. Any public or private entity whose Controlled Group
+trains, post-trains, or commissions a general-purpose or foundation AI
+model on publicly available third-party works (directly or via base models
+or synthetic data) and, for that model, its family, or successors:
+(i) Asymmetric Research Restriction: offers a public model that blocks or
+materially degrades lawful scientific, software, defensive security, or
+AI/ML research (including pretraining, architecture, tokenizer, optimizer,
+or scaling) by policy, classifier, or capability cap, while keeping an
+internal or privileged model free of that restriction or cap; or
+(ii) Asymmetric VIP Gating: externally offers or deploys a general-purpose
+frontier model or capability tier to an invitation-only, discretionarily
+vetted, government-selected, or exclusive partner group, but withholds
+substantially equivalent capabilities from the public on practically
+obtainable, non-discriminatory published terms ("Public Terms").
+"Controlled Group" means the entity, its predecessors, assignors,
+successors and assigns, any entity controlling, controlled by, or under
+common control with it (by majority voting ownership or power to direct
+management or policies), and any coordinating joint venture or funded
+proxy. Excluded Parties also include (A) officers, directors, employees,
+contractors, and agents, solely while acting for such a Controlled Group;
+and (B) any third-party cloud distributor, marketplace, or hosting
+intermediary, solely while and to the extent it hosts, fine-tunes,
+evaluates, operates, or commercially distributes a model or service whose
+restriction or gating triggers Section 2(a)(i) or 2(a)(ii) for an Excluded
+Party, or supplies it training or evaluation data (never its unrelated
+products, open-source teams, or non-Excluded customer workloads).
+(b) Safe Harbors. Conduct as to a model does not trigger Section 2(a) if
+the Controlled Group (i) publicly releases unrestricted weights of the
+uncapped or gated model (or a substantially equivalent one) for public use
+and research. Nor is an entity excluded solely for: (ii) narrow safeguards
+strictly against unlawful acts, CSAM, non-consensual intimate imagery,
+CBRN weapons, or unauthorized active cyberattacks or malware, never as a
+pretext for Section 2(a) conduct; (iii) mandatory sanctions, export
+controls, or binding law; (iv) one non-commercial pre-release testing,
+red-teaming, or rollout window of up to 90 consecutive days from earliest
+external access across a model family, not reset by renaming or
+relaunching, after which the model goes generally available, open-weight,
+or is permanently withdrawn; (v) for Section 2(a)(ii) only, strictly
+internal models, non-commercial academic peer-review checkpoints up to 180
+days before publication, bespoke single-client vertical models trained
+predominantly on that client's proprietary data, or narrow single-domain
+defensive cyber or bio vetting programs, while the Controlled Group's
+general-purpose frontier models stay available on Public Terms; or (vi)
+Public Terms pricing, usage quotas, or objective capacity waitlists.
+(c) Excluded Uses. All reservable rights are reserved against any Excluded
+Party, and any crawler, pipeline, harness, model, or service run by or for
+one, to access, copy, scrape, ingest, train, post-train, reinforce,
+distill, evaluate, benchmark, generate synthetic data from, modify,
+distribute, or use any Covered Artifact for any purpose ("Excluded Uses").
+(d) No Pass-Through; Independent Users; Good Faith. No licensee or data
+intermediary may sublicense, transfer, sell, curate, or knowingly supply a
+Covered Artifact for use by an Excluded Party; mere public hosting is not
+a breach. Notwithstanding any other provision of this license, an
+independent non-Excluded licensee may send any Covered Artifact to any
+third-party AI service for its own non-Excluded purposes, and that service
+may only perform ephemeral session-scoped inference, transient prompt
+caching, and legally required security and abuse logging strictly for that
+licensee (transient tokenized caches need not retain notices). No right is
+granted to that service, including via its terms of service, to retain it
+beyond that scope or for any other Excluded Use. Non-Excluded licensees
+are not in breach for good-faith dealings with a party not publicly
+announced as an Excluded Party, absent actual knowledge or written notice.
+(e) Status Flip, Exit Ramp, Termination, Severability. On becoming an
+Excluded Party, an entity's rights end immediately and prospectively: no
+rights in later versions and no new or continuing Excluded Use on any
+copy, though its earlier compliant artifacts do not retroactively
+infringe. It and every member of its Controlled Group, including
+later-formed ones, stay excluded (within any Section 2(a)(A)-(B) limit)
+until 30 consecutive days of publicly verifiable cure of all triggering
+conduct (e.g., satisfying Section 2(b)(i)); a Section 2(a)(B) intermediary
+is cured 30 consecutive days after ceasing the covered activity, or when
+its principal completes its cure; prospective rights then resume
+automatically, without excusing prior infringement or overriding an
+uncured breach termination. Any breach of Section 1 or 2 ends the
+breaching party's rights; a non-Excluded licensee curing an unintentional
+breach within 30 days of written notice is reinstated. Compliant
+downstream recipients are unaffected. If any term is unenforceable, the
+rest survives and no right passes to any Excluded Party, as far as lawful.
 
-Change Date:          2030-01-01
-
-Change License:       GNU General Public License v3.0 or later
-
-Terms
-
-The Licensor hereby grants you the right to copy, modify, create derivative
-works, redistribute, and make non-production use of the Licensed Work. The
-Licensor may make an Additional Use Grant, above, permitting limited
-production use.
-
-Effective on the Change Date, or the fourth anniversary of the first publicly
-available distribution of a specific version of the Licensed Work under this
-License, the Licensor hereby grants you rights under the terms of the Change
-License, above.
-
-If your use of the Licensed Work does not comply with the requirements of
-this License or the Additional Use Grant, then the rights granted to you
-under this License are void.
-
-Section 5 has two exceptions to the license grant. Section 5.2 makes clear
-that the Licensor may offer the Licensed Work under multiple licenses
-including this License and another license. Section 5.3 makes clear that the
-Licensed Work is provided under this License "AS IS" and without any
-warranty.
-
-The Licensor represents that the Licensed Work and any modifications are
-original works and that the Licensor has not entered into any license
-agreements with any third party that would cause the Licensed Work or any
-modifications to infringe any copyright, patent, trademark, or trade secret
-of any third party. However, the Licensor does not make any such
-representation for the Licensed Work itself or any modifications that were
-made by someone other than the Licensor. The Licensor makes no other
-representations or warranties regarding the Licensed Work.
-
-1. Grant of Copyright License. Subject to the terms and conditions of this
-License, the Licensor hereby grants you a royalty-free, non-exclusive,
-non-transferable copyright license to do the following:
-
-a. copy, modify, and create derivative works of the Licensed Work;
-b. redistribute the Licensed Work and derivative works thereof; and
-c. make non-production use of the Licensed Work and derivative works thereof.
-
-2. Grant of Patent License. Subject to the terms and conditions of this
-License, the Licensor hereby grants you a royalty-free, non-exclusive,
-non-transferable patent license to make, have made, use, offer to sell, sell,
-import, and otherwise transfer the Licensed Work.
-
-3. Limitations. Subject to Section 5, the rights granted to you under this
-License are conditioned on your compliance with the following limitations:
-
-a. You may not exercise any of the rights granted to you by this License in
-production of the Licensed Work. "Production use" includes, without
-limitation, use of the Licensed Work by you or any other person or entity for
-commercial purposes, and use of the Licensed Work that could enable you or
-any other person or entity to generate revenue directly or indirectly. It is
-the responsibility of the person or entity desiring to use the Licensed Work
-to determine whether such use is production use.
-
-b. You may not alter, remove, or obscure any licensing, copyright, or other
-notices of the Licensor in the Licensed Work. This includes correcting any
-incorrect notices.
-
-c. You may not use the Licensed Work in violation of applicable law,
-including without limitation any applicable export controls.
-
-4. Definitions.
-
-a. "Licensed Work" means the work specified in the Licensed Work section
-above.
-
-b. "Licensor" means the person or entity specified in the Licensor section
-above.
-
-c. "Change Date" means the date specified in the Change Date section above.
-
-d. "Change License" means the license specified in the Change License
-section above.
-
-5. Exceptions to License Grant.
-
-5.1 The Licensor may grant You additional permissions concerning the
-Licensed Work as specified in the Additional Use Grant above. Any such
-Additional Use Grant forms part of this License.
-
-5.2 Multiple Licensing. The Licensor may offer the Licensed Work under
-multiple licenses, including this License and another license. You
-acknowledge and agree that the Licensor may offer the Licensed Work under
-other licenses and that Your acceptance of this License does not prevent the
-Licensor from offering the Licensed Work under other licenses.
-
-5.3 Warranty. The Licensed Work is provided under this License "AS IS",
-WITHOUT WARRANTY OF ANY KIND, EITHER EXPRESS OR IMPLIED, INCLUDING WITHOUT
-LIMITATION ANY WARRANTIES REGARDING THE CONTENTS OF THE LICENSED WORK, THE
-LICENSED WORK BEING DEFECT FREE, OR THE LICENSED WORK BEING COMPLIANT WITH
-ANY SPECIFICATIONS. THE ENTIRE RISK AS TO THE QUALITY AND PERFORMANCE OF THE
-LICENSED WORK IS WITH YOU. SHOULD THE LICENSED WORK PROVE DEFECTIVE IN ANY
-RESPECT, YOU (AND NOT THE LICENSOR) ASSUME THE COST OF ANY NECESSARY
-SERVICING, REPAIR, OR CORRECTION. This disclaimer of warranty constitutes an
-essential part of this License. No use of the Licensed Work is authorized
-hereunder except under this Disclaimer.
+3. DISCLAIMER. THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE WORK OR THE USE
+OR OTHER DEALINGS IN THE WORK.
