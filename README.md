@@ -13,12 +13,31 @@ frequency-guided detail synthesis, and training-free sampling enhancements.
 |---|---|
 | Total parameters | **4,558,147,469 (4.5581B)** |
 | Weight precision | **BF16** |
-| Backbone | Wan-style 5B flow-matching DiT (30 layers, dim 3072, 24 heads) |
+| Backbone | Wan2.2-compatible 30L flow-matching DiT shell (dim 3072, 24 heads); self-developed FFN + attention replacements |
+| Self-developed FFN width | **12800** (BDLR-SXPL core, `m=width=12800`) — not 14336 |
 | Latent space | 48-channel video VAE latent, shape `[1, 48, 9, 30, 44]` |
 | Attention | **ASP-X²** low-rank structured attention on 27 of 30 layers |
 | FFN | **SXPL** structured propagation core (SpatialRipple + FunctionalRipple + CrossDomainCoupling + StateUpdate), BDLR block-diagonal low-rank compressed, 30 layers |
 | Frequency guidance | **DTCWT6Guide** (six-orientation Gabor high-frequency guide) on layers 13/14/15 |
 | Default solver | Euler + first-frame-anchored I2V + RefGAP online + TeDiO + SageAttention (ROCm) + LiveLight |
+
+## Model identity & ComfyUI detection
+
+The external model identity is **`PyraGate-Sakiko V1.0 Preview mini`**
+(`model_id = PyraGate-Sakiko-V1.0-Preview-mini`, `total_params = 4,558,147,469`),
+declared authoritatively in `code/assemble_pyragate.py` and recorded in the backbone
+checkpoint metadata.
+
+Because the DiT outer shell (cross-attention, embeddings, norms, head, modulation,
+patchify, RoPE, and retained L22–24 self-attention) is protocol-compatible with
+Wan2.2-T2V-5B, ComfyUI's `model_detection` reports `WAN22_T2V` and infers
+`ffn_dim = 14336` from the single retained probe key `blocks.0.ffn.0.weight`.
+**That `14336` is a skeleton detection constant only** — the probe tensor does not
+participate in the forward pass and is **not** the width of our FFN. Our
+self-developed BDLR-SXPL FFN has core width **12800** (`m = width = 12800`).
+`assemble_pyragate.verify()` hard-asserts the skeleton (30L / dim 3072 /
+24 heads / probe 14336) and the PyraGate metadata before loading, so a wrong
+skeleton or misidentified checkpoint fails loudly instead of silently running.
 
 ## Parameter breakdown
 
@@ -56,22 +75,31 @@ frequency-guided detail synthesis, and training-free sampling enhancements.
   hard validation. Flow-WLS (linear), FlowMo (training-free variance shrink),
   Self-Refining, UniPC 2M are provided as optional switches.
 
+## Efficiency vs. Wan2.2
+
+See [docs/COMPARISON_VS_WAN22.md](docs/COMPARISON_VS_WAN22.md): 4.5581B (−8.8% vs 5B), 13.57 GB peak sampling VRAM (vs ≥24 GB official), 12-step sampling in 37.6 s, with scope notes for a fair comparison.
+
 ## Weights
 
-BF16 weights are hosted on Hugging Face under `yanfei0725/PyraGate-Sakiko-V1.0-Preview-mini`.
-The release is assembled as a backbone checkpoint plus self-developed replacement modules:
+BF16 weights are hosted on Hugging Face under `yanfei0725/PyraGate-VLM-Project-Sakiko`.
+The backbone is pruned: teacher FFN (30 layers) and replaced self-attn (27 layers)
+dead weights are removed, leaving 436 live tensors (2.762 GB) plus the single
+`blocks.0.ffn.0.weight` skeleton probe. The release is assembled via
+`code/assemble_pyragate.py`:
 
 ```
 weights/
-  Wan5B_fastwan_m85.safetensors     # BF16 backbone (base + retained L22-24 attn)
+  PyraGate-Sakiko-V1.0-Preview-mini.safetensors   # pruned BF16 skeleton + retained L22-24 attn (2.762 GB, 436 keys)
   asp_x2/                            # 27 x ASP-X² fa1_dag_all (BF16)
-  ffn_bdlr/                          # 30 x BDLR SXPL FFN (BF16)
+  ffn_bdlr/                          # 30 x BDLR SXPL FFN (BF16, width=12800)
   dtcwt6_guide.pt                    # DTCWT6Guide L13-15
   rational.pt                        # Chebyshev-rational parameters
   livelight_analytic.pt              # LiveLight ~1M adapter
 ```
 
-See `docs/ARCHITECTURE.md` and `docs/WEIGHTS.md` for assembly and loading details.
+`python code/assemble_pyragate.py --weights weights` verifies the skeleton and
+prints the authoritative model identity. See `docs/ARCHITECTURE.md` and
+`docs/WEIGHTS.md` for assembly and loading details.
 
 ## Requirements
 

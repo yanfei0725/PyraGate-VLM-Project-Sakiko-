@@ -5,6 +5,15 @@
 Single-stream 30-layer flow-matching DiT over a 48-channel causal video VAE latent.
 This preview does **not** implement a dual-chain (double-strand) topology.
 
+**Model identity**: `PyraGate-Sakiko V1.0 Preview mini` (`4,558,147,469` params).
+The DiT outer shell (cross-attn, embedding, norm, head, modulation, patchify, RoPE,
+and retained L22–24 self-attn) is protocol-compatible with Wan2.2-T2V-5B, so
+ComfyUI's `model_detection` reports `WAN22_T2V` and infers `ffn_dim=14336` from
+the single retained probe key `blocks.0.ffn.0.weight`. That `14336` is a skeleton
+detection constant; the probe does not run in the forward pass and is **not** our
+FFN width. The self-developed BDLR-SXPL FFN has core width **12800**
+(`m = width = 12800`); `code/assemble_pyragate.py` enforces this on load.
+
 ## SXPL structured propagation core
 
 Each FFN layer hosts a `SXPLCore` with four parts:

@@ -2,9 +2,9 @@
  "precision": "bfloat16",
  "total_params": 4558147469,
  "files": {
-  "Wan5B_fastwan_m85.safetensors": {
-   "bytes": 9999659672,
-   "sha256": null
+  "PyraGate-Sakiko-V1.0-Preview-mini.safetensors": {
+   "bytes": 2762406399,
+   "sha256": "70bc3cc7276e19a0e96df0c71f26cdc91decc577f7dc0aa08ec7e2468ba816bd"
   },
   "asp_x2/asp_x2_L00_fa1_dag_all.pt": {
    "bytes": 34036697,
@@ -113,6 +113,10 @@
   "asp_x2/asp_x2_L29_fa1_dag_all.pt": {
    "bytes": 50994137,
    "sha256": "66e810c1082f0a02fbbaa7224ff9e423782396af39fd330de48ead909610c8dd"
+  },
+  "dtcwt6_guide.pt": {
+   "bytes": 5356961,
+   "sha256": "3ac069d1313bb0623996a9adfbdc631352d50b7ea964bbef2e76bf833d925999"
   },
   "ffn_bdlr/L00.pt": {
    "bytes": 162412017,
@@ -233,6 +237,21 @@
   "ffn_bdlr/L29.pt": {
    "bytes": 162412017,
    "sha256": "b00466367446bdd6becaab044a87ec5860d2300ebbf1c5969e8ba8d974cbd6e9"
+  },
+  "livelight_analytic.pt": {
+   "bytes": 4003360,
+   "sha256": "3370aacf209fd981634c37ed402a4534f70309d580f0e6ad4ff22519a807d855"
+  },
+  "rational.pt": {
+   "bytes": 6104,
+   "sha256": "e33618ea1cfc337e1a7631f0080b759471e41e0ef4d2e1a8b31981573d7092b7"
   }
- }
+ },
+ "model_id": "PyraGate-Sakiko-V1.0-Preview-mini",
+ "model_name": "PyraGate-Sakiko V1.0 Preview mini",
+ "skeleton_probe_ffn_dim": 14336,
+ "skeleton_probe_ffn_dim_note": "ComfyUI Wan2.2 detection probe only (blocks.0.ffn.0.weight), not the PyraGate FFN width",
+ "pyragate_ffn_type": "BDLR-SXPL",
+ "pyragate_ffn_width": 12800,
+ "license": "LicenseRef-MITNC-1.1"
 }
