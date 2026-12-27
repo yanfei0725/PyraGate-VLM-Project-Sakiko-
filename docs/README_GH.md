@@ -19,7 +19,7 @@ frequency-guided detail synthesis, and training-free sampling enhancements.
 | Attention | **ASP-X²** low-rank structured attention on 27 of 30 layers |
 | FFN | **SXPL** structured propagation core (SpatialRipple + FunctionalRipple + CrossDomainCoupling + StateUpdate), BDLR block-diagonal low-rank compressed, 30 layers |
 | Frequency guidance | **DTCWT6Guide** (six-orientation Gabor high-frequency guide) on layers 13/14/15 |
-| Default solver | Euler + first-frame-anchored I2V + RefGAP online + TeDiO + SageAttention (ROCm) + LiveLight |
+| Default solver | Euler (3-layer architecture) + first-frame-anchored I2V + RefGAP online + TeDiO + SageAttention ROCm 8-bit + LiveLight + bf16 RoPE kernel |
 
 ## Model identity & ComfyUI detection
 
@@ -62,18 +62,25 @@ skeleton or misidentified checkpoint fails loudly instead of silently running.
   Compressed with Block-Diagonal Low-Rank (BDLR) linear layers across all 30 FFN layers.
 - **DTCWT6Guide** (`s1_exdf_dtcwt6_all.py`): six-orientation Gabor high-frequency
   detail guidance attached as a residual旁路 on layers 13/14/15.
-- **SageAttention** (`sageattention/`): ships both the upstream CUDA/Triton
-  implementation (`thu-ml/SageAttention`) and the community ROCm AMD backend
-  (`TwelveNights/SageAttention-rocm`) with an unchanged public API. Enabled by default
-  on ROCm; INT8 QK + FP16 PV.
-- **LiveLight** (`livelight_adapter.py`): ~1M-parameter 3D lighting adapter encoding
-  `(x, y, z, intensity, r, g, b)` into lighting tokens injected into shallow
-  cross-attention layers (L0–L5) with an independent residual gate. Enabled by default.
-- **Three-layer sampling architecture** (`sampler_arch.py`): L1 mutually-exclusive
-  update rules (Euler / UniPC 2M / Flow-WLS), L2 intra-step self-refinement
-  (Self-Refining), L3 trajectory guidance (FlowMo / SADrift), with orthogonal/exclusive
-  hard validation. Flow-WLS (linear), FlowMo (training-free variance shrink),
-  Self-Refining, UniPC 2M are provided as optional switches.
+- **SageAttention (8-bit attention)** (`sageattention/`): ships both the upstream
+  CUDA/Triton implementation (`thu-ml/SageAttention`) and the community ROCm AMD
+  backend (`TwelveNights/SageAttention-rocm`) with an unchanged public API. Enabled by
+  default on ROCm; **INT8 QK + FP16 PV** 8-bit quantized attention.
+- **LiveLight (~1M lighting module)** (`livelight_adapter.py`): **999,809-parameter**
+  3D lighting adapter encoding `(x, y, z, intensity, r, g, b)` through a fixed Fourier
+  feature map (24 freqs) + MLP into 4 lighting tokens injected into shallow
+  cross-attention layers (L0–L5) via an independent residual gate; deep layers and the
+  4.5581B frozen weights are untouched. Enabled by default (`livelight_analytic.pt`).
+- **Optimized RoPE & inference accelerators** (`_infer_accel.py`): numerically-equivalent
+  inference patches — replaces the pure-PyTorch fp32-frequency `apply_rope1` with the
+  **bf16 `comfy_kitchen.apply_rope1` native RoPE kernel**, plus cross-attention K/V
+  caching across sampling steps (context is time-invariant). Default on; no parameter or
+  architecture change.
+- **Three-layer sampling architecture / solvers** (`sampler_arch.py`): L1 mutually-exclusive
+  multi-step integration update rules (**Euler default** / UniPC 2M / Flow-WLS linear),
+  L2 orthogonal intra-step self-refinement (Self-Refining), L3 trajectory guidance
+  (FlowMo training-free variance shrink / SADrift), with orthogonal/exclusive hard
+  validation. UniPC 2M, Flow-WLS (linear), FlowMo, Self-Refining are optional switches.
 
 ## Efficiency vs. Wan2.2
 
