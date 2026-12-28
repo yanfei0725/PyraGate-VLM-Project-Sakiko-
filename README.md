@@ -38,6 +38,24 @@ and adds a FAGCC-calibrated lighting-control adapter (LiveLight E1b).
    set `light` / `strength` to enable directional brightness, color temperature,
    and lighting-direction control.
 
+## Efficiency: V1.0 Flash vs V1.0 Preview mini
+
+Measured on RX 7900 XT / ROCm, identical settings (12-step euler/simple, CFG 6.0,
+seed 1234, latent `[1,48,9,30,44]`, sampling and decoding in separate processes,
+`torch.cuda.max_memory_allocated()` peak):
+
+| Metric | Preview mini (4.5581B) | V1.0 Flash (4.2190B) | Delta |
+|---|---:|---:|---:|
+| Sampling peak VRAM | 13.017 GB | **11.879 GB** | **−1.138 GB (−8.7%)** |
+| Sampling time | 22.75 s | **17.43 s** | **−23.4%** |
+| Decode peak VRAM | 12.569 GB | 12.569 GB | 0 (independent VAE) |
+| Backbone params | 4,558,147,469 | 4,219,023,246 | −339,124,223 (−7.4%) |
+
+The 1.138 GB sampling-VRAM reduction comes from replacing the 1.133B full-rank
+teacher cross-attention with 793.50M low-rank `CrossX1` + shared `CrossX1Cond`
+(BF16 weights alone save ~0.68 GB). Sampling is also ~23% faster because the
+low-rank cross-attention projects `3072→922→3072` instead of full `3072×3072`.
+
 ## Model identity & ComfyUI detection
 
 The authoritative identity is **`PyraGate-Sakiko-V1.0-Flash`**

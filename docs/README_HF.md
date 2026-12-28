@@ -70,6 +70,18 @@ Key components:
 > constant only, **not** our FFN width (real BDLR-SXPL width = 12800).
 > `assemble_flash.verify()` hard-asserts the skeleton and identity before loading.
 
+## Efficiency vs V1.0 Preview mini
+
+Measured on RX 7900 XT / ROCm (12-step euler/simple, CFG 6.0, seed 1234,
+`[1,48,9,30,44]`, sampling and decoding in separate processes, peak allocated VRAM):
+
+| Metric | Preview mini (4.5581B) | V1.0 Flash (4.2190B) | Delta |
+|---|---:|---:|---:|
+| Sampling peak VRAM | 13.017 GB | **11.879 GB** | **−1.138 GB (−8.7%)** |
+| Sampling time | 22.75 s | **17.43 s** | **−23.4%** |
+| Decode peak VRAM | 12.569 GB | 12.569 GB | 0 (independent VAE) |
+| Backbone params | 4,558,147,469 | 4,219,023,246 | −339,124,223 (−7.4%) |
+
 ## Parameter breakdown
 
 | Component | Parameters |
