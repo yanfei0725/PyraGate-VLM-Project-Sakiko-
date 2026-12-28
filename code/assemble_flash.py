@@ -241,7 +241,7 @@ def _apply_fagcc(mods, pref, wdir, device, dtype):
             with torch.no_grad():
                 cm.w1.weight.copy_(csd["w1.weight"].to(device, dtype))
                 cm.w2.weight.copy_(csd["w2.weight"].to(device, dtype))
-                cm.gate.copy_(csd["gate"].to(device))
+                cm.set_gate(csd["gate"].to(device))
             shared = (cm.w1, cm.w2, cm.gate)
         else:
             cm.w1, cm.w2, cm.gate = shared
@@ -290,6 +290,12 @@ def assemble(weights_dir: str | Path, device: str = "cuda", dtype=None,
 
     import sxplcore_rational as SR
     rat = SR.load_rational(str(wdir / "rational.pt")).to(device); SR.install_rational(rat)
+    # V1.0.1 Sakiko Native Fusion：零新增参数、免训练的推理融合，默认开启
+    # （恒等耦合特化 + Clenshaw/Horner + in-place token 分块）。回滚：PYRAGATE_NATIVE_FUSION=0
+    if os.environ.get("PYRAGATE_NATIVE_FUSION", "1").strip().lower() not in ("0", "false", "no", "off"):
+        import sxpl_native_fusion as NF
+        nf = NF.install_native_fusion(rat)
+        ident["native_fusion"] = nf
     Adapter = _define_adapter()
     for l in range(SKELETON["num_layers"]):
         core_sd = torch.load(wdir / "ffn_bdlr" / f"L{l:02d}.pt", map_location="cpu", weights_only=False)

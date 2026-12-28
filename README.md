@@ -164,3 +164,20 @@ has **2.06× the FLOPs** of the teacher MLP (27 spatial 3×3×3 shifts + 12800-w
 dual GEMM + rational + dual-domain coupling), adding 2.70 s. Net result after V1.0.1
 optimizations: near-parity speed (24-step equal, 40-step +4.4%) and **0.42 GB lower
 VRAM**, with all frames clear (no snow/overexposure/dead-black).
+
+### Where each optimization is wired (public `assemble_flash.py`)
+
+All optimizations are enabled by the **official public assembly path** `assemble_flash.assemble()`,
+not only by internal research scripts:
+
+| Optimization | Code location | Switch |
+|---|---|---|
+| SXPL activation-cache fix + `.item()` telemetry gate | `code/sxpl_core.py` (`capture_projections` / `collect_telemetry` under `self.training`) | always on |
+| Native Fusion (identity coupling, Clenshaw/Horner, in-place token chunking, coupling+update chunking) | `code/sxpl_native_fusion.py`, called by `assemble_flash.assemble()` after `SR.install_rational(rat)` | `PYRAGATE_NATIVE_FUSION=0` to disable |
+| `CrossX1Cond` gate `.item()` sync removal | `code/cross_x1_cond.py` (`_gate_is_zero` cached once at assembly via `set_gate`; tensor gate in forward) | always on |
+| `CrossX1Cond` chunked-q + default SDPA backend | `code/cross_x1_cond.py` | `PYRAGATE_CROSS_MATH=1` restores MATH, `PYRAGATE_CROSS_CHUNK=N` |
+| Cross-attn K/V cache for FAGCC | `code/cross_x1_cond.py` (`_kv_cache` keyed by `context` object identity, no copy) | `PYRAGATE_CROSS_KV=0` |
+
+Note: `_infer_accel.patch_cross_attn_kv_cache()` targets the native `WanT2VCrossAttention.forward`;
+because FAGCC replaces `cross_attn` with `CrossX1Cond`, that particular patch does **not** apply
+after FAGCC assembly. FAGCC K/V caching is instead handled inside `CrossX1Cond` itself.

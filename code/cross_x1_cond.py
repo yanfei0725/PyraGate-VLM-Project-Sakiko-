@@ -8,9 +8,19 @@
   - gate 为 FP32 标量、初值 0 -> step-0 严格等价于 X1（逐位透传、可回滚）；
   - 仅 ~ d*rank + rank*d = 2*3072*64 ≈ 0.39M 参/层。
 对标 Comp-Attn(ICML26) SCI+LAM / DiT-ST 的条件感知思想，但不改 X1 的独立 SVD 结构。
+
+V1.0.1 Native Fusion 推理优化（零新增参数，不改变模型函数，可回滚）：
+  1. 消除 float(self.gate.item()) GPU→CPU 同步：gate 冻结且 30 层共享，
+     在 __init__/装配时一次性缓存 _gate_is_zero (Python bool)，forward 内用张量
+     self.gate 直接参与运算，全程无 .item() 同步。
+  2. cross-attn 的 K/V 只依赖 context（跨采样步不变）-> 按 context 对象身份缓存复用，
+     `is` 判断无同步，不复制 context。
+  3. SDPA 去掉强制 SDPBackend.MATH，改 chunked-q + 默认后端（gfx1100 上比 MATH 快 ~31×，
+     分块控显存不 OOM）。回滚：PYRAGATE_CROSS_MATH=1 恢复 MATH 全量；
+     PYRAGATE_CROSS_CHUNK=N 调分块；PYRAGATE_CROSS_KV=0 关闭 K/V 缓存。
 """
 from __future__ import annotations
-import copy
+import os
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -30,6 +40,13 @@ class CrossX1Cond(nn.Module):
         self.gate = nn.Parameter(torch.tensor(0.0, dtype=torch.float32, device=x1.Vs_q.device),
                                  requires_grad=False)
         self.impl = "cross_x1_cond"
+        self._gate_is_zero = True  # 装配后由 set_gate 同步（一次 .item()）
+
+    @torch.no_grad()
+    def set_gate(self, value):
+        """装配期一次性写入共享 gate 并缓存是否为零（仅此处一次 .item()）。"""
+        self.gate.copy_(torch.as_tensor(value, dtype=torch.float32, device=self.gate.device))
+        self._gate_is_zero = bool(float(self.gate.item()) == 0.0)
 
     def param_count(self):
         return sum(p.numel() for n, p in self.named_parameters()
@@ -39,14 +56,32 @@ class CrossX1Cond(nn.Module):
         b, s, d = x.shape
         m = context.shape[1]
         q = self.x1.norm_q((x @ self.x1.Vs_q) @ self.x1.A_q + self.x1.b_q).view(b, s, self.x1.nh, self.x1.hd).transpose(1, 2)
-        k = self.x1.norm_k((context @ self.x1.Vs_k) @ self.x1.A_k + self.x1.b_k).view(b, m, self.x1.nh, self.x1.hd).transpose(1, 2)
-        v = ((context @ self.x1.Vs_v) @ self.x1.A_v + self.x1.b_v).view(b, m, self.x1.nh, self.x1.hd)
-        g = float(self.gate.item())
-        if g != 0.0 or self.training:
+        use_kv = os.environ.get("PYRAGATE_CROSS_KV", "1") != "0"
+        cache = getattr(self, "_kv_cache", None) if use_kv else None
+        # K/V 只依赖 context；用对象身份 is 判断（无 GPU→CPU 同步），不复制 context
+        if cache is not None and cache[0] is context and cache[1].shape[1] == m:
+            k, v = cache[1], cache[2]
+        else:
+            k = self.x1.norm_k((context @ self.x1.Vs_k) @ self.x1.A_k + self.x1.b_k).view(b, m, self.x1.nh, self.x1.hd).transpose(1, 2)
+            v = ((context @ self.x1.Vs_v) @ self.x1.A_v + self.x1.b_v).view(b, m, self.x1.nh, self.x1.hd)
+            if use_kv:
+                self._kv_cache = (context, k, v)
+        # 无 GPU→CPU 同步：gate 用张量直接参与；gate==0 时门控分支恒等（可跳过）
+        if self.training or not self._gate_is_zero:
             cs = context.mean(dim=1).to(self.w1.weight.dtype)             # [B,d]
             mod = torch.tanh(self.w2(F.silu(self.w1(cs))))                # [B,d]
-            v = v * (1.0 + g * mod.to(v.dtype)).view(b, 1, self.x1.nh, self.x1.hd)
+            v = v * (1.0 + self.gate.to(v.dtype) * mod.to(v.dtype)).view(b, 1, self.x1.nh, self.x1.hd)
         v = v.transpose(1, 2)
-        with sdpa_kernel(SDPBackend.MATH):
-            y = F.scaled_dot_product_attention(q, k, v)
+        force_math = os.environ.get("PYRAGATE_CROSS_MATH", "0") == "1"
+        chunk = int(os.environ.get("PYRAGATE_CROSS_CHUNK", "4096"))
+        def _sdpa(qi):
+            if force_math:
+                with sdpa_kernel(SDPBackend.MATH):
+                    return F.scaled_dot_product_attention(qi, k, v)
+            return F.scaled_dot_product_attention(qi, k, v)
+        if s > chunk:
+            outs = [_sdpa(q[:, :, i:i + chunk, :]) for i in range(0, s, chunk)]
+            y = torch.cat(outs, dim=2)
+        else:
+            y = _sdpa(q)
         return self.x1.o(y.transpose(1, 2).contiguous().view(b, s, d))
