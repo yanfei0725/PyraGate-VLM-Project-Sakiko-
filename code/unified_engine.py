@@ -529,6 +529,8 @@ def apply_sage_attn(E, layers=None):
     orig = {li: m._attn_core for li, m in asp_attn.items() if li in layers}
     state = {"enabled": True, "n_layers": len(orig), "calls": 0}
 
+    # stride 免拷贝：native ROCm kernel 按真实 stride 读取，与 .contiguous() 逐位等价(maxdiff=0)
+    strided = os.environ.get("PYRAGATE_SAGE_STRIDED", "1").strip().lower() not in ("0", "false", "no", "off")
     def sage_core(li):
         m = asp_attn[li]
         nh, hd = m.num_heads, m.head_dim
@@ -538,9 +540,14 @@ def apply_sage_attn(E, layers=None):
             state["calls"] += 1
             b, s, _ = q.shape
             kl, vl = k.shape[1], v.shape[1]
-            qh = q.view(b, s, nh, hd).transpose(1, 2).contiguous()      # [B,nh,S,hd] HND
-            kh = k.view(b, kl, nh, hd).transpose(1, 2).contiguous()
-            vh = v.view(b, vl, nh, hd).transpose(1, 2).contiguous()
+            if strided:
+                qh = q.view(b, s, nh, hd).transpose(1, 2)
+                kh = k.view(b, kl, nh, hd).transpose(1, 2)
+                vh = v.view(b, vl, nh, hd).transpose(1, 2)
+            else:
+                qh = q.view(b, s, nh, hd).transpose(1, 2).contiguous()  # [B,nh,S,hd] HND
+                kh = k.view(b, kl, nh, hd).transpose(1, 2).contiguous()
+                vh = v.view(b, vl, nh, hd).transpose(1, 2).contiguous()
             o = sageattention.sageattn(qh, kh, vh, tensor_layout="HND")
             return o.transpose(1, 2).reshape(b, s, nh * hd)
         return core

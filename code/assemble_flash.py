@@ -296,6 +296,14 @@ def assemble(weights_dir: str | Path, device: str = "cuda", dtype=None,
         import sxpl_native_fusion as NF
         nf = NF.install_native_fusion(rat)
         ident["native_fusion"] = nf
+    # Native Fusion v2：SpatialRipple 精确 depthwise 3x3x3 kernel + FWHT 专用 kernel
+    # （均零新增参数、免训练、与 FP32 真值逐位等价）。回滚：PYRAGATE_SPATIAL_FUSION=0 / PYRAGATE_FWHT_FUSION=0
+    if os.environ.get("PYRAGATE_SPATIAL_FUSION", "1").strip().lower() not in ("0", "false", "no", "off"):
+        import sxpl_spatial_fusion as SF
+        ident["spatial_fusion"] = SF.install_spatial_fusion()
+    if os.environ.get("PYRAGATE_FWHT_FUSION", "1").strip().lower() not in ("0", "false", "no", "off"):
+        import fwht_fusion as FF
+        ident["fwht_fusion"] = FF.install_fwht_fusion()
     Adapter = _define_adapter()
     for l in range(SKELETON["num_layers"]):
         core_sd = torch.load(wdir / "ffn_bdlr" / f"L{l:02d}.pt", map_location="cpu", weights_only=False)

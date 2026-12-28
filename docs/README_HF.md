@@ -23,16 +23,39 @@ pipeline_tag: text-to-video
 
 # PyraGate-Sakiko
 
-> **Latest — V1.0.1 (4.2190B, Flash weights)**: Sakiko Native Fusion, a training-free,
+> **Latest — V1.0.2 (4.2190B, Flash weights)**: Sakiko Native Fusion v2, a training-free,
 > zero-new-parameter inference optimization of V1.0 Flash. Same 4,219,023,246 backbone
-> params; code/docs only. Use `revision=v1.0.1`. Highlights: fixes the SXPL eval-time
-> activation-cache leak (720P 5s: 19.44 GB OOM → 12.21 GB), removes GPU `.item()` syncs,
-> in-place token-chunked rational projection (FFN peak −48.4%), and fast SDPA cross-attn
-> backend (31× faster cross stage). Decoded quality unchanged (SSIM 0.462 vs 0.464).
+> params; code/docs only. Use `revision=v1.0.2`. Highlights: fused SpatialRipple
+> depthwise 3×3×3 Triton kernel (33.7×), FWHT butterfly kernel (11.3×), SageAttention
+> stride no-copy (bitwise identical), sampling-time VAE offload (frees 1.31 GiB GPU).
+> 720P 5s 24-step: 231.23 s (from 283.83 s, −18.5%) and 11.254 GB peak with VAE offload.
 >
-> **V1.0 Flash (4.2190B)**: `revision=v1.0-Flash`. **V1.0 Preview mini (4.5581B)**: `main`.
+> **V1.0.1**: `revision=v1.0.1` (Native Fusion v1). **V1.0 Flash (4.2190B)**:
+> `revision=v1.0-Flash`. **V1.0 Preview mini (4.5581B)**: `main`.
 
-## V1.0.1 — Sakiko Native Fusion (training-free)
+## V1.0.2 — Sakiko Native Fusion v2 (training-free)
+
+| Optimization | Effect |
+|---|---|
+| SpatialRipple fused depthwise 3×3×3 Triton kernel | 108.55 → 3.22 ms (33.7×); full spatial stage 1929.6 → 243.2 ms; 100% bitwise-equal to FP32 truth (BF16 quantized) |
+| FWHT headwise butterfly kernel | 17.88 → 1.59 ms (11.3×); 100% bitwise-equal to FP32 truth |
+| SageAttention stride no-copy | removes 3× `.contiguous()` copies; bitwise identical (maxdiff 0.0) |
+| Sampling-time VAE offload | frees 1.313 GiB GPU; single-step peak 12.321 → 11.227 GB, lat_std unchanged |
+
+Reversible via `PYRAGATE_SPATIAL_FUSION=0`, `PYRAGATE_FWHT_FUSION=0`,
+`PYRAGATE_SAGE_STRIDED=0`, `PYRAGATE_VAE_OFFLOAD=0`. Weights are byte-identical to
+`v1.0-Flash` (4,219,023,246 params). 720P 5s 24-step: 231.23 s (from 283.83 s,
+−18.5%); peak 11.254 GB with VAE offload (from 12.21 GB).
+
+Why 800M fewer parameters did not show up as much lower VRAM: 781M BF16 params =
+1.455 GiB weights (teacher 9.314 GiB vs Flash 7.515 GiB model), but Flash's sampling
+process kept the VAE (1.313 GiB) resident on GPU although sampling never uses it
+(decode runs in a separate process), eating almost all the saving; Flash activation
+peak is ~0.17 GiB higher (ASP-X²/SXPL intermediates + SageAttention quant buffers).
+Offloading VAE during sampling recovers ~1.1 GiB (peak 12.321 → 11.227 GB, lat_std
+unchanged), making Flash's peak ~1.4 GiB below teacher.
+
+## V1.0.1 — Sakiko Native Fusion v1 (training-free)
 
 | Optimization | Effect |
 |---|---|
@@ -41,11 +64,9 @@ pipeline_tag: text-to-video
 | Identity coupling + Clenshaw/Horner + in-place token chunking | FunctionalRipple peak 5.482 → 2.830 GB (−48.4%), rel ≤ 2e-4 |
 | Fast SDPA cross-attn backend | cross-attn 417.9 → 13.36 ms (31×) |
 
-Reversible via `PYRAGATE_NATIVE_FUSION=0` etc. Weights are byte-identical to
-`v1.0-Flash` (4,219,023,246 params). Teacher comparison (Wan2.2 5B =
-`Wan5B_fastwan_m85.safetensors`, 4,999,787,712 params = 5.000B, native euler):
-24-step 283.83 s / 12.21 GB vs teacher 282.83 s / 12.634 GB; 40-step 489.90 s /
-12.21 GB vs teacher 469.41 s / 12.634 GB. Full table in `README.md`.
+Teacher comparison (Wan2.2 5B = `Wan5B_fastwan_m85.safetensors`, 4,999,787,712 params
+= 5.000B, native euler): 24-step 283.83 s / 12.21 GB vs teacher 282.83 s / 12.634 GB;
+40-step 489.90 s / 12.21 GB vs teacher 469.41 s / 12.634 GB. Full table in `README.md`.
 
 
 A structured-extensible propagation video diffusion model — **latest release
@@ -142,6 +163,10 @@ not only by internal research scripts:
 | `CrossX1Cond` gate `.item()` sync removal | `code/cross_x1_cond.py` (`_gate_is_zero` cached once at assembly via `set_gate`; tensor gate in forward) | always on |
 | `CrossX1Cond` chunked-q + default SDPA backend | `code/cross_x1_cond.py` | `PYRAGATE_CROSS_MATH=1` restores MATH, `PYRAGATE_CROSS_CHUNK=N` |
 | Cross-attn K/V cache for FAGCC | `code/cross_x1_cond.py` (`_kv_cache` keyed by `context` object identity, no copy) | `PYRAGATE_CROSS_KV=0` |
+| SpatialRipple depthwise 3×3×3 Triton kernel | `code/sxpl_spatial_fusion.py`, called by `assemble_flash.assemble()` | `PYRAGATE_SPATIAL_FUSION=0` |
+| FWHT headwise butterfly Triton kernel | `code/fwht_fusion.py`, called by `assemble_flash.assemble()` | `PYRAGATE_FWHT_FUSION=0` |
+| SageAttention stride no-copy | `code/unified_engine.py` `apply_sage_attn()` | `PYRAGATE_SAGE_STRIDED=0` |
+| Sampling-time VAE offload | `code/unified_sample.py` (after ref encode, before sampling) | `PYRAGATE_VAE_OFFLOAD=0` |
 
 Note: `_infer_accel.patch_cross_attn_kv_cache()` targets the native `WanT2VCrossAttention.forward`;
 because FAGCC replaces `cross_attn` with `CrossX1Cond`, that particular patch does **not** apply

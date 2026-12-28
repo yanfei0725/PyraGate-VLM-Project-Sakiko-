@@ -189,6 +189,16 @@ if ref_image:
     lat_init, dmask = UE.i2v_init(E, ref_lat)
     print("[sample] ref image loaded:", tuple(ref_lat.shape), flush=True)
 
+# 采样阶段不使用 VAE（正式解码由独立进程 fast_vae_decode.py 完成）。
+# 将 VAE 移出 GPU，释放约 1.31 GiB 常驻显存（单步峰值 12.321→11.227 GiB，lat_std 逐位不变）。
+if os.environ.get("PYRAGATE_VAE_OFFLOAD", "1").strip().lower() not in ("0", "false", "no", "off"):
+    try:
+        E["vae"].first_stage_model.to("cpu")
+        torch.cuda.empty_cache()
+        print("[sample] VAE offloaded to CPU for sampling (frees ~1.31 GiB GPU)", flush=True)
+    except Exception as _exc:
+        print("[sample] VAE offload skipped:", _exc, flush=True)
+
 if use_refgap_online:
     restore, rg_state = UE.apply_refgap_online(
         E, gamma_edit=a.gamma_edit, gamma_keep=a.gamma_keep, region=a.online_region,

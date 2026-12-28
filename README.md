@@ -5,9 +5,9 @@ backbone, with self-developed attention compression (self + cross), structured F
 propagation, frequency-guided detail synthesis, a calibrated lighting-control adapter,
 and training-free sampling enhancements.
 
-> **Latest release — V1.0.1 (4.2190B)**: V1.0 Flash + Sakiko Native Fusion (training-free, zero-new-parameter inference optimizations: SXPL activation-cache fix, `.item()` sync removal, Clenshaw/Horner rational, in-place token-chunked projection, and fast SDPA cross-attn backend). Identical weights (4,219,023,246 backbone params); code/docs only. See the
-> [`v1.0.1` branch / release](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v1.0.1) and
-> [Hugging Face (`revision=v1.0.1`)](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.0.1).
+> **Latest release — V1.0.2 (4.2190B)**: V1.0 Flash + **Sakiko Native Fusion v2** (training-free, zero-new-parameter inference optimization). Adds a fused SpatialRipple depthwise 3×3×3 Triton kernel (33.7×), a FWHT butterfly Triton kernel (11.3×), stride-based SageAttention (no 3× `.contiguous()` copies), and sampling-time VAE offload (frees ~1.31 GiB GPU). Identical weights (4,219,023,246 backbone params); code/docs only. 720P 5s 24-step: **231.23 s** (from 283.83 s, **−18.5%**) and **11.254 GB** peak with VAE offload (from 12.21 GB). See the
+> [`v1.0.2` branch / release](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v1.0.2) and
+> [Hugging Face (`revision=v1.0.2`)](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.0.2).
 >
 > **V1.0 Flash (4.2190B)**: the recommended weight build, with the full
 > cross-attention replacement (FAGCC) and the FAGCC-calibrated LiveLight E1b adapter.
@@ -23,7 +23,8 @@ and training-free sampling enhancements.
 | Release | Backbone params | Cross-attention | Lighting | Branch / tag |
 |---|---:|---|---|---|
 | **V1.0 Flash** (recommended) | **4,219,023,246 (4.2190B)** | FAGCC: 30L `CrossX1`(r=922) + shared `CrossX1Cond`(rank=64) | LiveLight E1b (98,304, FAGCC-calibrated) | `v1.0-Flash` / `v1.0Flash` |
-| **V1.0.1** (recommended, Flash weights) | **4,219,023,246 (4.2190B)** | FAGCC + Native Fusion inference opt | LiveLight E1b | `v1.0.1` / `v1.0.1` |
+| **V1.0.2** (recommended, Flash weights) | **4,219,023,246 (4.2190B)** | FAGCC + Native Fusion v2 (SpatialRipple/FWHT kernels, Sage stride, VAE offload) | LiveLight E1b | `v1.0.2` / `v1.0.2` |
+| V1.0.1 (Flash weights) | 4,219,023,246 (4.2190B) | FAGCC + Native Fusion v1 | LiveLight E1b | `v1.0.1` / `v1.0.1` |
 | V1.0 Preview mini | 4,558,147,469 (4.5581B) | Teacher cross-attention (30L) | LiveLight (~1M) | `main` / `V1.0-Preview-mini` |
 
 ## V1.0 Flash — model at a glance
@@ -165,6 +166,52 @@ dual GEMM + rational + dual-domain coupling), adding 2.70 s. Net result after V1
 optimizations: near-parity speed (24-step equal, 40-step +4.4%) and **0.42 GB lower
 VRAM**, with all frames clear (no snow/overexposure/dead-black).
 
+
+
+## V1.0.2 — Sakiko Native Fusion v2 (training-free, zero new parameters)
+
+V1.0.2 keeps the **exact V1.0 Flash weights** (4,219,023,246 backbone params; no new
+parameters, no training, no change to the model function) and extends the inference path:
+
+| Optimization | Mechanism | Effect |
+|---|---|---|
+| SpatialRipple fused depthwise 3×3×3 | 27-loop shift-conv → one Triton kernel, 27-neighbour FP32 accumulation in registers | 108.55 → 3.22 ms (33.7×); full spatial stage 1929.6 → 243.2 ms (7.94×); 100% bitwise-equal to FP32 truth quantized to BF16 |
+| FWHT headwise kernel | 7 rounds reshape/stack → register butterfly kernel, one load/store | 17.88 → 1.59 ms (11.3×); 100% bitwise-equal to FP32 truth quantized to BF16 |
+| SageAttention stride no-copy | view+transpose real strides instead of 3× `.contiguous()` | bitwise identical (maxdiff 0.0), removes 3 full activation copies |
+| Sampling-time VAE offload | move VAE to CPU before sampling (decode is a separate process) | frees 1.313 GiB GPU; single-step peak 12.321 → 11.227 GB, lat_std unchanged |
+
+Reversible: `PYRAGATE_SPATIAL_FUSION=0`, `PYRAGATE_FWHT_FUSION=0`,
+`PYRAGATE_SAGE_STRIDED=0`, `PYRAGATE_VAE_OFFLOAD=0`.
+
+### 720P 5s 24-step (RX 7900 XT / ROCm)
+
+| Build | Sample time | Peak VRAM | lat_std |
+|---|---:|---:|---:|
+| V1.0.1 Flash | 283.83 s | 12.21 GB | 0.70153 |
+| **V1.0.2 Flash (SF+FWHT+strided, VAE on GPU)** | **233.94 s** | 12.567 GB | 0.70242 |
+| **V1.0.2 Flash (SF+FWHT+strided, VAE offload)** | **231.23 s** | **11.254 GB** | 0.70242 |
+
+### Why 800M fewer parameters did not show up as much lower VRAM
+
+Measured account (RX 7900 XT / ROCm):
+
+| Item | Teacher Wan2.2 5B | V1.0 Flash 4.2190B |
+|---|---:|---:|
+| Parameters | 4,999,787,712 (5.000B) | 4,219,023,246 (4.2190B) |
+| Weight bytes (BF16) | 9.314 GiB | 7.515 GiB (model only) |
+| VAE resident on GPU during sampling | 0 (not loaded in benchmark) | **1.313 GiB** (704.7M params) |
+| Total resident before sampling | 9.314 GiB | **8.828 GiB** |
+| Activation peak delta | 3.320 GiB | 3.493 GiB |
+| **Peak VRAM** | **12.634 GiB** | **12.321 GiB** (11.227 GiB with VAE offload) |
+
+The 781M-parameter difference is **1.455 GiB** of BF16 weights (9.314 → 7.515 GiB model).
+But V1.0 Flash's sampling process also kept the **VAE (1.313 GiB)** resident on GPU even
+though sampling never uses it (decoding runs in a separate process), which ate almost the
+entire weight saving; Flash activation peak is also ~0.17 GiB higher (ASP-X²/SXPL
+intermediates + SageAttention quant buffers). Net: only 0.31 GiB lower peak before the
+VAE fix. Offloading VAE during sampling recovers ~1.1 GiB and makes Flash's peak
+**1.4 GiB lower than teacher**, consistent with the parameter savings.
+
 ### Where each optimization is wired (public `assemble_flash.py`)
 
 All optimizations are enabled by the **official public assembly path** `assemble_flash.assemble()`,
@@ -177,6 +224,10 @@ not only by internal research scripts:
 | `CrossX1Cond` gate `.item()` sync removal | `code/cross_x1_cond.py` (`_gate_is_zero` cached once at assembly via `set_gate`; tensor gate in forward) | always on |
 | `CrossX1Cond` chunked-q + default SDPA backend | `code/cross_x1_cond.py` | `PYRAGATE_CROSS_MATH=1` restores MATH, `PYRAGATE_CROSS_CHUNK=N` |
 | Cross-attn K/V cache for FAGCC | `code/cross_x1_cond.py` (`_kv_cache` keyed by `context` object identity, no copy) | `PYRAGATE_CROSS_KV=0` |
+| SpatialRipple depthwise 3×3×3 Triton kernel | `code/sxpl_spatial_fusion.py`, called by `assemble_flash.assemble()` after `SR.install_rational(rat)` | `PYRAGATE_SPATIAL_FUSION=0` |
+| FWHT headwise butterfly Triton kernel | `code/fwht_fusion.py`, called by `assemble_flash.assemble()` | `PYRAGATE_FWHT_FUSION=0` |
+| SageAttention stride no-copy | `code/unified_engine.py` `apply_sage_attn()` (env `PYRAGATE_SAGE_STRIDED`) | `PYRAGATE_SAGE_STRIDED=0` |
+| Sampling-time VAE offload | `code/unified_sample.py` (after ref-image encode, before sampling) | `PYRAGATE_VAE_OFFLOAD=0` |
 
 Note: `_infer_accel.patch_cross_attn_kv_cache()` targets the native `WanT2VCrossAttention.forward`;
 because FAGCC replaces `cross_attn` with `CrossX1Cond`, that particular patch does **not** apply
