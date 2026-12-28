@@ -1,0 +1,94 @@
+---
+license: other
+license_name: mitnc-1.1
+license_link: LICENSE
+language:
+- en
+- zh
+tags:
+- video-generation
+- diffusion
+- flow-matching
+- text-to-video
+- image-to-video
+- structured-propagation
+- attention-compression
+- cross-attention
+- 8-bit-attention
+- sageattention
+- rope
+- lighting-conditioning
+pipeline_tag: text-to-video
+---
+
+# PyraGate-Sakiko V1.0 Flash
+
+> **Current weights — ready to use (当前权重，可直接使用)** · **Revision `v1.0-Flash`**
+>
+> `PyraGate-Sakiko-V1.0-Flash` (BF16, **4,219,023,246** backbone params) are published in
+> [`weights/`](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.0-Flash/weights)
+> of this revision and can be downloaded and assembled directly — no training required:
+>
+> ```bash
+> pip install -q huggingface_hub
+> huggingface-cli download yanfei0725/PyraGate-VLM-Project-Sakiko \
+>     --repo-type model --revision v1.0-Flash --local-dir ./pyragate-flash
+> python code/assemble_flash.py --weights ./pyragate-flash/weights
+> ```
+>
+> `assemble_flash.py` verifies the skeleton (teacher cross-attention removed), stamps the
+> authoritative Flash identity, and loads all self-developed modules: 27×ASP-X²,
+> 30×BDLR-SXPL FFN, **30×FAGCC CrossX1 + shared CrossX1Cond**, DTCWT6Guide, rational
+> params, and **LiveLight E1b**. Exact sizes and SHA-256 checksums: `weights_manifest.json`.
+
+**4.2190B** single-stream structured-extensible propagation video diffusion model,
+released in **BF16** under **MITNC-1.1 (MIT + No Capture License, Source-Available,
+not OSI Open Source)**. This Flash variant completes the cross-attention replacement
+that V1.0 Preview mini (4.5581B) left on the teacher backbone, and adds a
+FAGCC-calibrated lighting-control adapter.
+
+Key components:
+- **FAGCC cross-attention (30L, new)**: all 30 teacher cross-attention layers (1.133B)
+  replaced by tuned low-rank `CrossX1` (r=922, 793.50M) + shared `CrossX1Cond`
+  (rank=64, gate=0.1) condition-aware projection
+- **ASP-X²** self-attention (27 layers, r-ratio 0.30/0.45/0.60)
+- **SXPL** structured propagation FFN (SpatialRipple + FunctionalRipple + active
+  CrossDomainCoupling + StateUpdate), BDLR-compressed, 30 layers, core width **12800**
+- **DTCWT6Guide** six-orientation high-frequency guidance (L13–15)
+- **LiveLight E1b** lighting adapter (98,304 params): 8D analytic-lighting-coefficient
+  bounded basis, calibrated on the FAGCC backbone under the exact CFG dual-branch
+  sampling path. Neutral light `(0,0,0.5,1,1,1,1)` -> coefficients identically zero ->
+  bitwise pass-through, zero overhead. Set `light` / `strength` in `assemble()` to enable.
+- **8-bit attention**: SageAttention ROCm (INT8 QK + FP16 PV)
+- **Optimized RoPE** + cross-attn K/V step caching
+- **Solvers / three-layer sampling**: **RPU-Solver-X2 (E4_fast, default)** + Euler /
+  UniPC 2M / Flow-WLS / Self-Refining / FlowMo / SADrift; first-frame-anchored I2V,
+  RefGAP online
+
+> **Model identity**: `PyraGate-Sakiko-V1.0-Flash`. ComfyUI reports `WAN22_T2V` with
+> `ffn_dim=14336` from the probe key `blocks.0.ffn.0.weight` — a skeleton detection
+> constant only, **not** our FFN width (real BDLR-SXPL width = 12800).
+> `assemble_flash.verify()` hard-asserts the skeleton and identity before loading.
+
+## Parameter breakdown
+
+| Component | Parameters |
+|---|---:|
+| BDLR-compressed SXPL FFN (30L) | 2,607,589,880 |
+| Backbone body (non-FFN/non-self-attn, teacher cross removed) | 90,823,872 |
+| ASP-X² self-attention (27L) | 612,080,640 |
+| Retained self-attention (L22–24) | 113,301,504 |
+| FAGCC CrossX1 (30L) | 793,497,600 |
+| FAGCC shared CrossX1Cond (incl. gate) | 393,217 |
+| DTCWT6Guide (L13–15) | 1,336,533 |
+| **Total (backbone)** | **4,219,023,246** |
+
+*Plus LiveLight E1b (98,304 params), a pass-through lighting adapter not counted in
+the backbone parameter account (same convention as V1.0 Preview mini's LiveLight).*
+
+See [GitHub](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-) for code
+and full documentation.
+
+## License
+
+MITNC-1.1 (Source-Available, not OSI Open Source). See `LICENSE`.

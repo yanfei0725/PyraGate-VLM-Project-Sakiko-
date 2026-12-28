@@ -68,3 +68,27 @@ gated residual旁路 on the FFN output.
 - **L3** (coordinated): FlowMo training-free variance shrink / SADrift
 
 `sampler_arch.validate_stack` enforces single-value L1 exclusivity and L3 coordination.
+
+---
+
+## V1.0 Flash addendum (4.2190B)
+
+This Flash release differs from V1.0 Preview mini (4.5581B) in two ways:
+
+1. **FAGCC cross-attention** (`cross_x1.py`, `cross_x1_cond.py`): all 30 teacher
+   cross-attention layers (1,133,015,040 params) are replaced by tuned `CrossX1`
+   low-rank cross-attention (r=922, 793,497,600 params) plus a shared
+   `CrossX1Cond` condition-aware projection (rank=64, gate=0.1, 393,217 params
+   including gate). The teacher cross-attention keys are removed from the backbone
+   safetensors. `assemble_flash.verify()` hard-asserts their absence.
+2. **LiveLight E1b** (`livelight_e1b_adapter.py`, 98,304 params): an 8-dimensional
+   analytic-lighting-coefficient bounded basis (`s_max·tanh`) calibrated on the FAGCC
+   backbone under the exact CFG=6 dual-branch sampling path. Polarity is baked into
+   the `Tb` basis in `livelight_e1b_facco.pt`. At neutral light `(0,0,0.5,1,1,1,1)`
+   the coefficients are identically zero, so the adapter is a bitwise pass-through.
+   Verified positive gain at strength=0.10 (brightness ±0.018, R/B separation 0.104,
+   direction 0.047, neutral maxdiff=0.0, no extra overexposure/dead-black).
+   Like Preview mini LiveLight, it is a pass-through module not counted in the
+   backbone parameter account.
+
+Authoritative identity: `PyraGate-Sakiko-V1.0-Flash`, `4,219,023,246` backbone params.
