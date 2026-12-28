@@ -1,0 +1,336 @@
+# -*- coding: utf-8 -*-
+"""PyraGate-Sakiko V1.0 Flash (4.2B FAGCC + LiveLight E1b) 权威型号定义与独立装配入口。
+
+在 V1.0 Preview mini (4.5581B) 基础上：
+  - 30 层教师 cross-attn (1,133,015,040 参) 替换为 CrossX1(r=922, 793,497,600 参)
+    + 30 层共享 CrossX1Cond(rank=64, gate=0.1, 393,217 参) => FAGCC 4,219,023,245 参
+  - LiveLight E1b 解析系数 8 维低维光照基底 (98,304 参, FAGCC 基座 CFG 标定),
+    默认 light=NEUTRAL 时系数全 0 -> 逐位透传、零开销；可通过 light 参数打开。
+主干总参数 4,219,023,246 (4.2190B)；旁挂 LiveLight E1b 98,304 参不计入主干账（与 V1.0 Preview mini 的 LiveLight 999,809 同口径）。
+
+独立装配（不依赖内部研究脚本/教师权重/私有缓存）：
+    python assemble_flash.py --weights ../weights --json
+    from assemble_flash import assemble
+    mp, ident = assemble("../weights", device="cuda", light=DEFAULT_LIGHT)
+"""
+from __future__ import annotations
+import os, re, json
+from pathlib import Path
+
+MODEL_ID = "PyraGate-Sakiko-V1.0-Flash"
+MODEL_NAME = "PyraGate-Sakiko V1.0 Flash"
+LICENSE = "LicenseRef-MITNC-1.1"
+FAGCC_PARAMS = 4_219_023_246  # 实测 count_params: FAGCC 4,219,023,245 + 共享 cond gate 标量 1
+LIVELIGHT_E1B_PARAMS = 98_304  # 旁挂闭包适配器（与 V1.0 Preview mini LiveLight 同口径，不计入主干参数账）
+TOTAL_PARAMS = FAGCC_PARAMS  # 4,219,023,246
+
+SKELETON = {"num_layers": 30, "dim": 3072, "num_heads": 24, "in_dim": 48,
+            "skeleton_probe_ffn_dim": 14336}
+PYRAGATE_SPEC = {
+    "ffn_type": "BDLR-SXPL", "ffn_width": 12800, "ffn_layers": 30,
+    "asp_x2_layers": 27, "retained_backbone_attn": [22, 23, 24],
+    "dtcwt6_guide_layers": [13, 14, 15],
+    "cross_attn": "FAGCC: 30L CrossX1(r=922) + shared CrossX1Cond(rank=64,gate=0.1)",
+    "fagcc_params": FAGCC_PARAMS,
+    "livelight": "E1b analytic-coeff 8D basis (FAGCC-calibrated)",
+    "livelight_params": LIVELIGHT_E1B_PARAMS,
+    "livelight_layers": [0, 1, 2, 3, 4, 5],
+}
+BACKBONE_FILE = f"{MODEL_ID}.safetensors"
+ASP_PLAN = list(range(0, 22)) + list(range(25, 30))
+ASP_R_RATIO = {}
+for _li in (0, 1, 2, 3, 4, 5, 6, 7, 8, 20, 27):
+    ASP_R_RATIO[_li] = 0.30
+for _li in (9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 25, 26, 28, 29):
+    ASP_R_RATIO[_li] = 0.45
+for _li in (19, 21):
+    ASP_R_RATIO[_li] = 0.60
+
+D, NH, G = SKELETON["dim"], SKELETON["num_heads"], 8
+GUIDE_LAYERS = tuple(PYRAGATE_SPEC["dtcwt6_guide_layers"])
+C_CH = 64
+DEFAULT_LIGHT = (0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0)  # 中性光 = 逐位透传
+DEFAULT_STRENGTH = 0.10
+
+
+def identity() -> dict:
+    return {
+        "model_id": MODEL_ID, "model_name": MODEL_NAME, "license": LICENSE,
+        "total_params": TOTAL_PARAMS, "skeleton": dict(SKELETON),
+        "pyragate": dict(PYRAGATE_SPEC),
+        "note": ("ComfyUI model_detection reports WAN22_T2V ffn_dim=14336 (skeleton probe). "
+                 "Real FFN is BDLR-SXPL width=12800; cross-attn is FAGCC CrossX1+CrossX1Cond."),
+    }
+
+
+def _expected_module_files(wdir: Path):
+    items = []
+    for li in ASP_PLAN:
+        items.append((f"asp_x2/asp_x2_L{li:02d}_fa1_dag_all.pt", li))
+    for li in range(SKELETON["num_layers"]):
+        items.append((f"ffn_bdlr/L{li:02d}.pt", None))
+        items.append((f"cross_x1/L{li:02d}.pt", None))
+    for n in ("dtcwt6_guide.pt", "rational.pt", "cross_x1_cond_shared.pt", "livelight_e1b_facco.pt"):
+        items.append((n, None))
+    return items
+
+
+def verify(weights_dir: str | Path, strict: bool = True) -> dict:
+    from safetensors import safe_open
+    wdir = Path(weights_dir)
+    backbone = wdir / BACKBONE_FILE
+    if not backbone.exists():
+        raise FileNotFoundError(f"missing backbone: {backbone}")
+    with safe_open(str(backbone), framework="pt", device="cpu") as f:
+        meta = f.metadata() or {}
+        keys = set(f.keys())
+        probe_shape = f.get_slice("blocks.0.ffn.0.weight").get_shape()
+        q_shape = tuple(f.get_slice("blocks.22.self_attn.q.weight").get_shape())
+        k_shape = tuple(f.get_slice("blocks.22.self_attn.k.weight").get_shape())
+        v_shape = tuple(f.get_slice("blocks.22.self_attn.v.weight").get_shape())
+        o_shape = tuple(f.get_slice("blocks.22.self_attn.o.weight").get_shape())
+        pe_shape = tuple(f.get_slice("patch_embedding.weight").get_shape())
+        block_ids = sorted({int(m.group(1)) for k in keys
+                            if (m := re.match(r"blocks\.(\d+)\.", k))})
+    dim = q_shape[0]
+    attn_shapes_ok = all(len(s) == 2 and s == (dim, dim) for s in (q_shape, k_shape, v_shape, o_shape))
+    in_dim_ok = (len(pe_shape) == 5 and pe_shape[0] == dim and pe_shape[1] == SKELETON["in_dim"])
+    no_teacher_cross = not any(".cross_attn." in k for k in keys)
+    checks = {
+        "block_ids_exact_0_29": (block_ids == list(range(SKELETON["num_layers"])), block_ids[:3]),
+        "num_layers": (len(block_ids) == SKELETON["num_layers"], len(block_ids)),
+        "dim": (dim == SKELETON["dim"], dim),
+        "attn_qkvo_shapes": (attn_shapes_ok, q_shape),
+        "in_dim": (in_dim_ok, list(pe_shape)),
+        "skeleton_probe_ffn_dim": (probe_shape[0] == SKELETON["skeleton_probe_ffn_dim"], probe_shape[0]),
+        "no_teacher_cross_attn": (no_teacher_cross, no_teacher_cross),
+        "model_id": (meta.get("model_id") == MODEL_ID, meta.get("model_id")),
+        "total_params": (meta.get("total_params") == str(TOTAL_PARAMS), meta.get("total_params")),
+        "license": (meta.get("license") == LICENSE, meta.get("license")),
+    }
+    bad = {k: v[1] for k, v in checks.items() if not v[0]}
+    import torch
+    missing, bad_modules = [], {}
+    for rel, li in _expected_module_files(wdir):
+        fp = wdir / rel
+        if not fp.exists():
+            missing.append(rel); continue
+        try:
+            sd = torch.load(str(fp), map_location="cpu", weights_only=False)
+        except Exception as e:  # noqa: BLE001
+            bad_modules[rel] = f"load failed: {type(e).__name__}: {e}"; continue
+        if li is not None:
+            try:
+                r = int(sd["qkv.Vs"].shape[1])
+                exp_r = int(round(SKELETON["dim"] * ASP_R_RATIO[li]))
+                if r != exp_r:
+                    bad_modules[rel] = f"r={r} != expected {exp_r}"
+            except Exception as e:  # noqa: BLE001
+                bad_modules[rel] = f"missing qkv.Vs: {e}"
+    if strict and (bad or missing or bad_modules):
+        raise ValueError(f"integrity failed: bad={bad} missing={missing[:6]} bad_modules={dict(list(bad_modules.items())[:6])}")
+    ident = identity()
+    ident["verified"] = not bool(bad or missing or bad_modules)
+    ident["checks"] = {k: v[1] for k, v in checks.items()}
+    ident["bad"] = bad; ident["missing"] = missing; ident["bad_modules"] = bad_modules
+    ident["weights_dir"] = str(wdir)
+    return ident
+
+
+def stamp_comfy_model(mp, ident: dict | None = None):
+    ident = ident or identity()
+    opts = getattr(mp, "model_options", None)
+    if opts is None: return mp
+    for k in ("pyragate_model_id", "pyragate_model_name", "pyragate_total_params",
+              "pyragate_ffn_type", "pyragate_ffn_width", "skeleton_probe_ffn_dim"):
+        opts[k] = ident["total_params"] if k == "pyragate_total_params" else (
+            ident["model_id"] if k == "pyragate_model_id" else
+            ident["model_name"] if k == "pyragate_model_name" else
+            ident["pyragate"]["ffn_type"] if k == "pyragate_ffn_type" else
+            ident["pyragate"]["ffn_width"] if k == "pyragate_ffn_width" else
+            ident["skeleton"]["skeleton_probe_ffn_dim"])
+    return mp
+
+
+def _make_guide(device, dtype):
+    from dtcwt6_guide import DTCWT6Guide
+    return DTCWT6Guide(d=D, c_ch=C_CH, k=5).to(device, dtype)
+
+
+def _define_adapter():
+    import torch
+    class _SXPLCoreAdapter(torch.nn.Module):
+        def __init__(self, core, guide=None):
+            super().__init__()
+            object.__setattr__(self, "_core", core)
+            self.grid = (9, 15, 22); self.guide = guide
+        def set_grid(self, f, h, w): self.grid = (int(f), int(h), int(w))
+        def forward(self, x, *args, **kwargs):
+            y = self._core(x, grid=self.grid) - x
+            if self.guide is not None:
+                self.guide.float()
+                with torch.autocast(device_type="cuda", enabled=False):
+                    delta, g = self.guide(y.float())
+                y = y + (g.to(y.dtype) * delta.to(y.dtype))
+            return y
+    return _SXPLCoreAdapter
+
+
+def attach_grid_hook(blk, adapter):
+    def hook(mod, args, kwargs):
+        to = kwargs.get("transformer_options", {}) or {}
+        gs = to.get("grid_sizes", None)
+        if gs is not None:
+            try: adapter.set_grid(gs[0], gs[1], gs[2])
+            except Exception: pass
+        return None
+    return blk.register_forward_pre_hook(hook, with_kwargs=True)
+
+
+def _make_core(ck, device, dtype):
+    import torch
+    import sxpl_teacher_init as STI
+    from sxpl_core import SXPLConfig
+    m = int(ck["m"])
+    cfg = SXPLConfig(dim=D, groups=G, group_dim=64, enabled=True)
+    mod = STI.build_full(cfg, hidden=m, groups=G, device="cpu", dtype=dtype)
+    mod.functional.layer_idx = int(ck["li"])
+    mod.functional.out = torch.nn.Identity(); mod.functional.skip_out = True
+    sd = ck["state"]
+    if "spatial.out.B" in sd or "spatial.out.U" in sd:
+        from sxplcore_rational import BlockDiagLowRankLinear
+        for parent, attr, prefix in ((mod.spatial, "out", "spatial.out"),
+                                     (mod.coupling, "s_from_f", "coupling.s_from_f"),
+                                     (mod.coupling, "f_from_s", "coupling.f_from_s")):
+            nb = int(sd[prefix + ".B"].shape[0]); rank = int(sd[prefix + ".U"].shape[1])
+            setattr(parent, attr, BlockDiagLowRankLinear(D, n_blocks=nb, rank=rank, dtype=dtype))
+    missing, unexpected = mod.load_state_dict(sd, strict=False)
+    if missing or unexpected:
+        raise RuntimeError(f"L{ck['li']} 加载不齐: missing={missing[:8]} unexpected={unexpected[:8]}")
+    assert sum(p.numel() for p in mod.parameters()) == sum(v.numel() for v in sd.values())
+    mod.spatial.skip = False; mod.coupling.skip = False
+    return mod.to(device, dtype).eval()
+
+
+def count_params(mp) -> int:
+    import torch
+    model = getattr(mp, "model", mp)
+    n = int(sum(p.numel() for p in model.parameters()))
+    for m in model.modules():
+        core = getattr(m, "_core", None)
+        if isinstance(core, torch.nn.Module):
+            n += int(sum(p.numel() for p in core.parameters()))
+    return n
+
+
+def _apply_fagcc(mods, pref, wdir, device, dtype):
+    import torch
+    from cross_x1 import CrossX1
+    from cross_x1_cond import CrossX1Cond
+    csd = torch.load(wdir / "cross_x1_cond_shared.pt", map_location="cpu", weights_only=False)
+    shared = None  # 30 层真正共享同一套 cond 参数（1 份 393,216 参）
+    for l in range(SKELETON["num_layers"]):
+        orig_ca = mods[f"{pref}blocks.{l}"].cross_attn
+        obj = torch.load(wdir / "cross_x1" / f"L{l:02d}.pt", map_location="cpu", weights_only=False)
+        sd = obj["state_dict"] if isinstance(obj, dict) and "state_dict" in obj else obj
+        sd = {k: v.to(device, dtype) for k, v in sd.items()}
+        w = CrossX1(orig_ca, r=int(sd["Vs_q"].shape[1]), dtype=dtype, device=device, init_sd=sd)
+        w.to(device, dtype).eval()
+        cm = CrossX1Cond(w, rank=int(csd["rank"])).to(device, dtype)
+        if shared is None:
+            with torch.no_grad():
+                cm.w1.weight.copy_(csd["w1.weight"].to(device, dtype))
+                cm.w2.weight.copy_(csd["w2.weight"].to(device, dtype))
+                cm.gate.copy_(csd["gate"].to(device))
+            shared = (cm.w1, cm.w2, cm.gate)
+        else:
+            cm.w1, cm.w2, cm.gate = shared
+        cm.eval()
+        for p in cm.parameters(): p.requires_grad_(False)
+        mods[f"{pref}blocks.{l}"].cross_attn = cm
+    return {"enabled": True, "layers": list(range(30)), "r": 922,
+            "cond_rank": int(csd["rank"]), "cond_gate": float(csd["gate"]),
+            "cond_shared": True}
+
+
+def assemble(weights_dir: str | Path, device: str = "cuda", dtype=None,
+             light=DEFAULT_LIGHT, strength=DEFAULT_STRENGTH):
+    import torch
+    import comfy.sd, comfy.utils
+    from _infer_accel import apply_all
+    from asp_x2 import ASPX2Attention
+    wdir = Path(weights_dir)
+    ident = verify(wdir, strict=True)
+    backbone = wdir / BACKBONE_FILE
+    sd, meta = comfy.utils.load_torch_file(str(backbone), return_metadata=True)
+    mp = comfy.sd.load_diffusion_model_state_dict(sd, model_options={"dtype": dtype},
+                                                  metadata=meta, disable_dynamic=True)
+    mods = dict(mp.model.named_modules())
+    pref = "diffusion_model."
+    dtype = dtype or torch.bfloat16
+
+    for li in ASP_PLAN:
+        st_sd = torch.load(wdir / "asp_x2" / f"asp_x2_L{li:02d}_fa1_dag_all.pt",
+                           map_location="cpu", weights_only=True)
+        rr = st_sd["qkv.Vs"].shape[1] / SKELETON["dim"]
+        att = ASPX2Attention(dim=SKELETON["dim"], num_heads=SKELETON["num_heads"],
+                             eps=1e-6, impl="sdpa", r_ratio=rr,
+                             dynamic_slots=False, qkv_share="joint").to(device, dtype)
+        att.load_state_dict(st_sd, strict=True); att.eval()
+        for p in att.parameters(): p.requires_grad_(False)
+        mods[f"{pref}blocks.{li}"].self_attn = att
+
+    gsd = torch.load(wdir / "dtcwt6_guide.pt", map_location=device, weights_only=False)
+    guides = {}
+    for li in GUIDE_LAYERS:
+        g = _make_guide(device, dtype); g.load_state_dict(gsd[str(li)], strict=True)
+        g.float()
+        for p in g.parameters(): p.requires_grad_(False)
+        guides[li] = g
+
+    import sxplcore_rational as SR
+    rat = SR.load_rational(str(wdir / "rational.pt")).to(device); SR.install_rational(rat)
+    Adapter = _define_adapter()
+    for l in range(SKELETON["num_layers"]):
+        core_sd = torch.load(wdir / "ffn_bdlr" / f"L{l:02d}.pt", map_location="cpu", weights_only=False)
+        ad = Adapter(_make_core(core_sd, device, dtype), guide=guides.get(l)).to(device, dtype)
+        for p in ad.parameters(): p.requires_grad_(False)
+        mods[f"{pref}blocks.{l}"].ffn = ad
+        attach_grid_hook(mods[f"{pref}blocks.{l}"], ad)
+
+    apply_all(mp.model)
+    ident["fagcc"] = _apply_fagcc(mods, pref, wdir, device, dtype)
+
+    import livelight_e1b_adapter as LLB
+    ll_restore, ll_state = LLB.apply_livelight_e1b(
+        {"mods": mods, "pref": pref, "cond": [[torch.zeros(1, device=device)]]},
+        light=light, ckpt=str(wdir / "livelight_e1b_facco.pt"),
+        strength=strength)
+    ident["livelight"] = {"installed": True, "base": ll_state["base"],
+                          "n_params": ll_state["n_params"], "strength": ll_state["strength"],
+                          "light": ll_state["light"], "enabled": ll_state["enabled"]}
+    ident["restore_livelight"] = ll_restore
+
+    n_asm = count_params(mp)
+    ident["assembled_params"] = n_asm
+    if n_asm != TOTAL_PARAMS:
+        raise ValueError(f"assembled parameter count {n_asm:,} != TOTAL_PARAMS {TOTAL_PARAMS:,}")
+    stamp_comfy_model(mp, ident)
+    return mp, ident
+
+
+if __name__ == "__main__":
+    import argparse
+    here = Path(__file__).resolve().parent.parent / "weights"
+    ap = argparse.ArgumentParser(description="Verify PyraGate-Sakiko V1.0 Flash weights")
+    ap.add_argument("--weights", default=str(here))
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args()
+    ident = verify(a.weights, strict=True)
+    if a.json:
+        print(json.dumps(ident, indent=2, ensure_ascii=False))
+    else:
+        print(f"MODEL: {ident['model_name']} ({ident['model_id']})")
+        print(f"TOTAL PARAMS: {ident['total_params']:,}")
+        print(f"PYTHON: FAGCC 30L CrossX1(r=922)+CrossX1Cond + LiveLight E1b (98,304)")
+        print(f"VERIFIED: {ident['verified']}")

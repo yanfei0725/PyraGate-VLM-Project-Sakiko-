@@ -1,0 +1,106 @@
+---
+license: other
+license_name: mitnc-1.1
+license_link: LICENSE
+language:
+- en
+- zh
+tags:
+- video-generation
+- diffusion
+- flow-matching
+- text-to-video
+- image-to-video
+- structured-propagation
+- attention-compression
+- cross-attention
+- 8-bit-attention
+- sageattention
+- rope
+- lighting-conditioning
+pipeline_tag: text-to-video
+---
+
+# PyraGate-Sakiko
+
+A structured-extensible propagation video diffusion model — **latest release
+V1.0 Flash (4.2190B)** with full self+cross attention replacement and a calibrated
+lighting-control adapter.
+
+> **Current weights — ready to use (当前权重，可直接使用)** · **Revision `v1.0-Flash`**
+>
+> `PyraGate-Sakiko-V1.0-Flash` (BF16, **4,219,023,246** backbone params) are published in
+> [`weights/`](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.0-Flash/weights)
+> of the `v1.0-Flash` revision and can be downloaded and assembled directly — no training:
+>
+> ```bash
+> pip install -q huggingface_hub
+> huggingface-cli download yanfei0725/PyraGate-VLM-Project-Sakiko \
+>     --repo-type model --revision v1.0-Flash --local-dir ./pyragate-flash
+> python code/assemble_flash.py --weights ./pyragate-flash/weights
+> ```
+>
+> `assemble_flash.py` verifies the skeleton (teacher cross-attn removed), stamps the
+> authoritative Flash identity, and loads all self-developed modules: 27×ASP-X²,
+> 30×BDLR-SXPL FFN, **30×FAGCC CrossX1 + shared CrossX1Cond**, DTCWT6Guide, rational
+> params, and **LiveLight E1b**. Exact sizes and SHA-256: `weights_manifest.json`.
+>
+> **Previous release**: V1.0 Preview mini (4.5581B, teacher cross-attention) remains on
+> `main` for reproducibility; use `--revision main` + `code/assemble_pyragate.py`.
+
+**4.2190B** single-stream structured-extensible propagation video diffusion model,
+released in **BF16** under **MITNC-1.1 (MIT + No Capture License, Source-Available,
+not OSI Open Source)**.
+
+Key components:
+- **FAGCC cross-attention (30L)**: all 30 teacher cross-attention layers (1.133B)
+  replaced by tuned low-rank `CrossX1` (r=922, 793.50M) + shared `CrossX1Cond`
+  (rank=64, gate=0.1)
+- **ASP-X²** self-attention (27L, r-ratio 0.30/0.45/0.60) + 3 retained backbone layers
+- **SXPL** structured propagation FFN (BDLR-compressed, 30L, core width **12800**)
+- **DTCWT6Guide** six-orientation high-frequency guidance (L13–15)
+- **LiveLight E1b** (98,304 params): 8D analytic-lighting-coefficient bounded basis,
+  calibrated on FAGCC under CFG=6.0; neutral light `(0,0,0.5,1,1,1,1)` = bitwise
+  pass-through, strength 0.10 (brightness ±0.018, R/B sep 0.104, direction 0.047)
+- **8-bit attention**: SageAttention ROCm + optimized bf16 RoPE + K/V caching
+- **RPU-Solver-X2 (E4_fast, default)** + first-frame-anchored I2V + RefGAP online
+
+> **Model identity**: `PyraGate-Sakiko-V1.0-Flash` (`total_params = 4,219,023,246`).
+> ComfyUI reports `WAN22_T2V` with `ffn_dim=14336` from the probe key
+> `blocks.0.ffn.0.weight` — a skeleton detection constant only, **not** our FFN width
+> (real BDLR-SXPL width = 12800). `assemble_flash.verify()` hard-asserts identity.
+
+## Efficiency vs V1.0 Preview mini
+
+RX 7900 XT / ROCm, 12-step euler/simple, CFG 6.0, seed 1234, `[1,48,9,30,44]`,
+sampling and decoding in separate processes, peak allocated VRAM:
+
+| Metric | Preview mini (4.5581B) | V1.0 Flash (4.2190B) | Delta |
+|---|---:|---:|---:|
+| Sampling peak VRAM | 13.017 GB | **11.879 GB** | **−1.138 GB (−8.7%)** |
+| Sampling time | 22.75 s | **17.43 s** | **−23.4%** |
+| Decode peak VRAM | 12.569 GB | 12.569 GB | 0 (independent VAE) |
+| Backbone params | 4,558,147,469 | 4,219,023,246 | −339,124,223 (−7.4%) |
+
+## Parameter breakdown (V1.0 Flash)
+
+| Component | Parameters |
+|---|---:|
+| BDLR-compressed SXPL FFN (30L) | 2,607,589,880 |
+| Backbone body (non-FFN/non-self-attn, teacher cross removed) | 90,823,872 |
+| ASP-X² self-attention (27L) | 612,080,640 |
+| Retained self-attention (L22–24) | 113,301,504 |
+| FAGCC CrossX1 (30L) | 793,497,600 |
+| FAGCC shared CrossX1Cond (incl. gate) | 393,217 |
+| DTCWT6Guide (L13–15) | 1,336,533 |
+| **Total (backbone)** | **4,219,023,246** |
+
+*Plus LiveLight E1b (98,304 params), a pass-through lighting adapter not counted in
+the backbone parameter account (same convention as Preview mini's LiveLight).*
+
+See [GitHub](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-) for code
+and full documentation.
+
+## License
+
+MITNC-1.1 (Source-Available, not OSI Open Source). See `LICENSE`.
