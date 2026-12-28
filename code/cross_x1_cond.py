@@ -66,11 +66,11 @@ class CrossX1Cond(nn.Module):
             v = ((context @ self.x1.Vs_v) @ self.x1.A_v + self.x1.b_v).view(b, m, self.x1.nh, self.x1.hd)
             if use_kv:
                 self._kv_cache = (context, k, v)
-        # 无 GPU→CPU 同步：gate 用张量直接参与；gate==0 时门控分支恒等（可跳过）
-        if self.training or not self._gate_is_zero:
-            cs = context.mean(dim=1).to(self.w1.weight.dtype)             # [B,d]
-            mod = torch.tanh(self.w2(F.silu(self.w1(cs))))                # [B,d]
-            v = v * (1.0 + self.gate.to(v.dtype) * mod.to(v.dtype)).view(b, 1, self.x1.nh, self.x1.hd)
+        # 无 GPU→CPU 同步：gate 用张量直接参与运算，不依赖装配期缓存
+        # （FAGCC gate=0.1 恒非零，本就必须计算 mod；gate=0 时 0*mod=0 亦恒等，数学恒正确）
+        cs = context.mean(dim=1).to(self.w1.weight.dtype)                 # [B,d]
+        mod = torch.tanh(self.w2(F.silu(self.w1(cs))))                    # [B,d]
+        v = v * (1.0 + self.gate.to(v.dtype) * mod.to(v.dtype)).view(b, 1, self.x1.nh, self.x1.hd)
         v = v.transpose(1, 2)
         force_math = os.environ.get("PYRAGATE_CROSS_MATH", "0") == "1"
         chunk = int(os.environ.get("PYRAGATE_CROSS_CHUNK", "4096"))
