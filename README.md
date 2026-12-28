@@ -1,1 +1,166 @@
-IyBQeXJhR2F0ZS1TYWtpa28NCg0KQSBzdHJ1Y3R1cmVkLWV4dGVuc2libGUgcHJvcGFnYXRpb24gdmlkZW8gZGlmZnVzaW9uIG1vZGVsIGJ1aWx0IG9uIGEgNUIgZmxvdy1tYXRjaGluZw0KYmFja2JvbmUsIHdpdGggc2VsZi1kZXZlbG9wZWQgYXR0ZW50aW9uIGNvbXByZXNzaW9uIChzZWxmICsgY3Jvc3MpLCBzdHJ1Y3R1cmVkIEZGTg0KcHJvcGFnYXRpb24sIGZyZXF1ZW5jeS1ndWlkZWQgZGV0YWlsIHN5bnRoZXNpcywgYSBjYWxpYnJhdGVkIGxpZ2h0aW5nLWNvbnRyb2wgYWRhcHRlciwNCmFuZCB0cmFpbmluZy1mcmVlIHNhbXBsaW5nIGVuaGFuY2VtZW50cy4NCg0KPiAqKkxhdGVzdCByZWxlYXNlIOKAlCBWMS4wLjEgKDQuMjE5MEIpKio6IFYxLjAgRmxhc2ggKyBTYWtpa28gTmF0aXZlIEZ1c2lvbiAodHJhaW5pbmctZnJlZSwgemVyby1uZXctcGFyYW1ldGVyIGluZmVyZW5jZSBvcHRpbWl6YXRpb25zOiBTWFBMIGFjdGl2YXRpb24tY2FjaGUgZml4LCBgLml0ZW0oKWAgc3luYyByZW1vdmFsLCBDbGVuc2hhdy9Ib3JuZXIgcmF0aW9uYWwsIGluLXBsYWNlIHRva2VuLWNodW5rZWQgcHJvamVjdGlvbiwgYW5kIGZhc3QgU0RQQSBjcm9zcy1hdHRuIGJhY2tlbmQpLiBJZGVudGljYWwgd2VpZ2h0cyAoNCwyMTksMDIzLDI0NiBiYWNrYm9uZSBwYXJhbXMpOyBjb2RlL2RvY3Mgb25seS4gU2VlIHRoZQ0KPiBbYHYxLjAuMWAgYnJhbmNoIC8gcmVsZWFzZV0oaHR0cHM6Ly9naXRodWIuY29tL3lhbmZlaTA3MjUvUHlyYUdhdGUtVkxNLVByb2plY3QtU2FraWtvLS9yZWxlYXNlcy90YWcvdjEuMC4xKSBhbmQNCj4gW0h1Z2dpbmcgRmFjZSAoYHJldmlzaW9uPXYxLjAuMWApXShodHRwczovL2h1Z2dpbmdmYWNlLmNvL3lhbmZlaTA3MjUvUHlyYUdhdGUtVkxNLVByb2plY3QtU2FraWtvL3RyZWUvdjEuMC4xKS4NCj4NCj4gKipWMS4wIEZsYXNoICg0LjIxOTBCKSoqOiB0aGUgcmVjb21tZW5kZWQgd2VpZ2h0IGJ1aWxkLCB3aXRoIHRoZSBmdWxsDQo+IGNyb3NzLWF0dGVudGlvbiByZXBsYWNlbWVudCAoRkFHQ0MpIGFuZCB0aGUgRkFHQ0MtY2FsaWJyYXRlZCBMaXZlTGlnaHQgRTFiIGFkYXB0ZXIuDQo+IFdlaWdodHMgYXJlIHB1Ymxpc2hlZCBvbiB0aGUNCj4gW2B2MS4wLUZsYXNoYCBicmFuY2ggLyByZWxlYXNlXShodHRwczovL2dpdGh1Yi5jb20veWFuZmVpMDcyNS9QeXJhR2F0ZS1WTE0tUHJvamVjdC1TYWtpa28tL3JlbGVhc2VzL3RhZy92MS4wRmxhc2gpDQo+IGFuZCBvbiBbSHVnZ2luZyBGYWNlIChgcmV2aXNpb249djEuMC1GbGFzaGApXShodHRwczovL2h1Z2dpbmdmYWNlLmNvL3lhbmZlaTA3MjUvUHlyYUdhdGUtVkxNLVByb2plY3QtU2FraWtvL3RyZWUvdjEuMC1GbGFzaCkuDQo+DQo+ICoqUHJldmlvdXMgcmVsZWFzZSDigJQgVjEuMCBQcmV2aWV3IG1pbmkgKDQuNTU4MUIpKio6IHJldGFpbmVkIG9uIGBtYWluYCBmb3INCj4gcmVwcm9kdWNpYmlsaXR5OyBzZWUgW2BWMS4wLVByZXZpZXctbWluaWBdKGh0dHBzOi8vZ2l0aHViLmNvbS95YW5mZWkwNzI1L1B5cmFHYXRlLVZMTS1Qcm9qZWN0LVNha2lrby0vcmVsZWFzZXMvdGFnL1YxLjAtUHJldmlldy1taW5pKS4NCg0KIyMgUmVsZWFzZXMgYXQgYSBnbGFuY2UNCg0KfCBSZWxlYXNlIHwgQmFja2JvbmUgcGFyYW1zIHwgQ3Jvc3MtYXR0ZW50aW9uIHwgTGlnaHRpbmcgfCBCcmFuY2ggLyB0YWcgfA0KfC0tLXwtLS06fC0tLXwtLS18LS0tfA0KfCAqKlYxLjAgRmxhc2gqKiAocmVjb21tZW5kZWQpIHwgKio0LDIxOSwwMjMsMjQ2ICg0LjIxOTBCKSoqIHwgRkFHQ0M6IDMwTCBgQ3Jvc3NYMWAocj05MjIpICsgc2hhcmVkIGBDcm9zc1gxQ29uZGAocmFuaz02NCkgfCBMaXZlTGlnaHQgRTFiICg5OCwzMDQsIEZBR0NDLWNhbGlicmF0ZWQpIHwgYHYxLjAtRmxhc2hgIC8gYHYxLjBGbGFzaGAgfA0KfCAqKlYxLjAuMSoqIChyZWNvbW1lbmRlZCwgRmxhc2ggd2VpZ2h0cykgfCAqKjQsMjE5LDAyMywyNDYgKDQuMjE5MEIpKiogfCBGQUdDQyArIE5hdGl2ZSBGdXNpb24gaW5mZXJlbmNlIG9wdCB8IExpdmVMaWdodCBFMWIgfCBgdjEuMC4xYCAvIGB2MS4wLjFgIHwNCnwgVjEuMCBQcmV2aWV3IG1pbmkgfCA0LDU1OCwxNDcsNDY5ICg0LjU1ODFCKSB8IFRlYWNoZXIgY3Jvc3MtYXR0ZW50aW9uICgzMEwpIHwgTGl2ZUxpZ2h0ICh+MU0pIHwgYG1haW5gIC8gYFYxLjAtUHJldmlldy1taW5pYCB8DQoNCiMjIFYxLjAgRmxhc2gg4oCUIG1vZGVsIGF0IGEgZ2xhbmNlDQoNCnwgSXRlbSB8IFZhbHVlIHwNCnwtLS18LS0tfA0KfCBUb3RhbCBwYXJhbWV0ZXJzIHwgKio0LDIxOSwwMjMsMjQ2ICg0LjIxOTBCKSoqIHwNCnwgV2VpZ2h0IHByZWNpc2lvbiB8ICoqQkYxNioqIHwNCnwgQmFja2JvbmUgfCBXYW4yLjItY29tcGF0aWJsZSAzMEwgZmxvdy1tYXRjaGluZyBEaVQgc2hlbGwgKGRpbSAzMDcyLCAyNCBoZWFkcykgfA0KfCBTZWxmLWRldmVsb3BlZCBGRk4gd2lkdGggfCAqKjEyODAwKiogKEJETFItU1hQTCBjb3JlLCBgbT13aWR0aD0xMjgwMGApIOKAlCBub3QgMTQzMzYgfA0KfCBTZWxmLWF0dGVudGlvbiB8ICoqQVNQLVjCsioqICgyN0wsIHItcmF0aW8gMC4zMC8wLjQ1LzAuNjApICsgMyByZXRhaW5lZCBiYWNrYm9uZSBsYXllcnMgKEwyMuKAkzI0KSB8DQp8IENyb3NzLWF0dGVudGlvbiB8ICoqRkFHQ0MqKjogMzBMIGBDcm9zc1gxYCAocj05MjIsIDc5My41ME0pICsgc2hhcmVkIGBDcm9zc1gxQ29uZGAgKHJhbms9NjQsIGdhdGU9MC4xKSB8DQp8IExpZ2h0aW5nIGNvbnRyb2wgfCAqKkxpdmVMaWdodCBFMWIqKiAoOTgsMzA0IHBhcmFtcyksIDhEIGFuYWx5dGljLWNvZWZmIGJvdW5kZWQgYmFzaXMsIEZBR0NDLWNhbGlicmF0ZWQ7IG5ldXRyYWwgbGlnaHQgPSBiaXR3aXNlIHBhc3MtdGhyb3VnaCwgc3RyZW5ndGggMC4xMCB8DQp8IEZyZXF1ZW5jeSBndWlkYW5jZSB8ICoqRFRDV1Q2R3VpZGUqKiBvbiBMMTMvMTQvMTUgfA0KfCBEZWZhdWx0IHNvbHZlciB8ICoqUlBVLVNvbHZlci1YMiAoRTRfZmFzdCkqKiArIGZpcnN0LWZyYW1lLWFuY2hvcmVkIEkyViArIFJlZkdBUCBvbmxpbmUgKyBTYWdlQXR0ZW50aW9uIFJPQ20gOC1iaXQgKyBiZjE2IFJvUEUgfA0KfCBQZWFrIHNhbXBsaW5nIFZSQU0gfCAqKjExLjg3OSBHQioqICh2cyAxMy4wMTcgR0IgUHJldmlldyBtaW5pOyAqKuKIkjEuMTM4IEdCIC8g4oiSOC43JSoqKSwgMTItc3RlcCBpbiAqKjE3LjQzIHMqKiAoUlggNzkwMCBYVCAvIFJPQ20pIHwNCg0KIyMgRWZmaWNpZW5jeTogVjEuMCBGbGFzaCB2cyBWMS4wIFByZXZpZXcgbWluaQ0KDQpJZGVudGljYWwgc2V0dGluZ3MgKFJYIDc5MDAgWFQgLyBST0NtLCAxMi1zdGVwIGV1bGVyL3NpbXBsZSwgQ0ZHIDYuMCwgc2VlZCAxMjM0LA0KYFsxLDQ4LDksMzAsNDRdYCwgc2FtcGxpbmcgYW5kIGRlY29kaW5nIGluIHNlcGFyYXRlIHByb2Nlc3NlcywgcGVhayBhbGxvY2F0ZWQgVlJBTSk6DQoNCnwgTWV0cmljIHwgUHJldmlldyBtaW5pICg0LjU1ODFCKSB8IFYxLjAgRmxhc2ggKDQuMjE5MEIpIHwgRGVsdGEgfA0KfC0tLXwtLS06fC0tLTp8LS0tOnwNCnwgU2FtcGxpbmcgcGVhayBWUkFNIHwgMTMuMDE3IEdCIHwgKioxMS44NzkgR0IqKiB8ICoq4oiSMS4xMzggR0IgKOKIkjguNyUpKiogfA0KfCBTYW1wbGluZyB0aW1lIHwgMjIuNzUgcyB8ICoqMTcuNDMgcyoqIHwgKiriiJIyMy40JSoqIHwNCnwgRGVjb2RlIHBlYWsgVlJBTSB8IDEyLjU2OSBHQiB8IDEyLjU2OSBHQiB8IDAgKGluZGVwZW5kZW50IFZBRSkgfA0KfCBCYWNrYm9uZSBwYXJhbXMgfCA0LDU1OCwxNDcsNDY5IHwgNCwyMTksMDIzLDI0NiB8IOKIkjMzOSwxMjQsMjIzICjiiJI3LjQlKSB8DQoNClJlcGxhY2luZyB0aGUgMS4xMzNCIGZ1bGwtcmFuayB0ZWFjaGVyIGNyb3NzLWF0dGVudGlvbiB3aXRoIDc5My41ME0gbG93LXJhbmsgYENyb3NzWDFgDQorIHNoYXJlZCBgQ3Jvc3NYMUNvbmRgIHNhdmVzIH4wLjY4IEdCIG9mIEJGMTYgd2VpZ2h0cyBhbmQgc2hyaW5rcyB0aGUgYXR0ZW50aW9uDQpwcm9qZWN0aW9uIGZyb20gYDMwNzLDlzMwNzJgIHRvIGAzMDcy4oaSOTIy4oaSMzA3MmAsIHlpZWxkaW5nIGJvdGggbG93ZXIgVlJBTSBhbmQgZmFzdGVyDQpzYW1wbGluZy4NCg0KIyMgVjEuMCBGbGFzaCBwYXJhbWV0ZXIgYnJlYWtkb3duDQoNCnwgQ29tcG9uZW50IHwgTGF5ZXJzIHwgUGFyYW1ldGVycyB8DQp8LS0tfC0tLTp8LS0tOnwNCnwgQkRMUi1jb21wcmVzc2VkIFNYUEwgRkZOIHwgMzAgfCAyLDYwNyw1ODksODgwIHwNCnwgQmFja2JvbmUgYm9keSAobm9uLUZGTi9ub24tc2VsZi1hdHRuLCB0ZWFjaGVyIGNyb3NzIHJlbW92ZWQpIHwgMzAgfCA5MCw4MjMsODcyIHwNCnwgQVNQLVjCsiBzZWxmLWF0dGVudGlvbiByZXBsYWNlbWVudCB8IDI3IHwgNjEyLDA4MCw2NDAgfA0KfCBSZXRhaW5lZCBiYWNrYm9uZSBzZWxmLWF0dGVudGlvbiB8IDMgKEwyMuKAkzI0KSB8IDExMywzMDEsNTA0IHwNCnwgRkFHQ0MgQ3Jvc3NYMSB8IDMwIHwgNzkzLDQ5Nyw2MDAgfA0KfCBGQUdDQyBzaGFyZWQgQ3Jvc3NYMUNvbmQgKGluY2wuIGdhdGUpIHwgc2hhcmVkIHwgMzkzLDIxNyB8DQp8IERUQ1dUNkd1aWRlIHwgMyAoTDEz4oCTMTUpIHwgMSwzMzYsNTMzIHwNCnwgKipUb3RhbCAoYmFja2JvbmUpKiogfCB8ICoqNCwyMTksMDIzLDI0NioqIHwNCg0KKlBsdXMgTGl2ZUxpZ2h0IEUxYiAoOTgsMzA0IHBhcmFtcyksIGEgcGFzcy10aHJvdWdoIGxpZ2h0aW5nIGFkYXB0ZXIgbm90IGNvdW50ZWQgaW4NCnRoZSBiYWNrYm9uZSBwYXJhbWV0ZXIgYWNjb3VudCAoc2FtZSBjb252ZW50aW9uIGFzIFByZXZpZXcgbWluaSdzIExpdmVMaWdodCkuKg0KDQojIyBNb2RlbCBpZGVudGl0eSAmIENvbWZ5VUkgZGV0ZWN0aW9uDQoNClRoZSBhdXRob3JpdGF0aXZlIGlkZW50aXR5IGZvciBWMS4wIEZsYXNoIGlzICoqYFB5cmFHYXRlLVNha2lrby1WMS4wLUZsYXNoYCoqDQooYHRvdGFsX3BhcmFtcyA9IDQsMjE5LDAyMywyNDZgKSwgZGVjbGFyZWQgaW4gYGNvZGUvYXNzZW1ibGVfZmxhc2gucHlgIGFuZCBzdGFtcGVkDQppbiB0aGUgYmFja2JvbmUgbWV0YWRhdGEuIEJlY2F1c2UgdGhlIERpVCBvdXRlciBzaGVsbCBpcyBwcm90b2NvbC1jb21wYXRpYmxlIHdpdGgNCldhbjIuMi1UMlYtNUIsIENvbWZ5VUkncyBgbW9kZWxfZGV0ZWN0aW9uYCByZXBvcnRzIGBXQU4yMl9UMlZgIGFuZCBpbmZlcnMNCmBmZm5fZGltID0gMTQzMzZgIGZyb20gdGhlIHJldGFpbmVkIHByb2JlIGtleSBgYmxvY2tzLjAuZmZuLjAud2VpZ2h0YC4gKipUaGF0IDE0MzM2DQppcyBhIHNrZWxldG9uIGRldGVjdGlvbiBjb25zdGFudCBvbmx5Kiog4oCUIHRoZSByZWFsIEJETFItU1hQTCBGRk4gd2lkdGggaXMgKioxMjgwMCoqLg0KYGFzc2VtYmxlX2ZsYXNoLnZlcmlmeSgpYCBoYXJkLWFzc2VydHMgdGhlIHNrZWxldG9uLCB0aGUgYWJzZW5jZSBvZiB0ZWFjaGVyDQpjcm9zcy1hdHRlbnRpb24ga2V5cywgYW5kIHRoZSBGbGFzaCBpZGVudGl0eSBiZWZvcmUgbG9hZGluZy4NCg0KIyMgQ29yZSBtb2R1bGVzDQoNCi0gKipGQUdDQyoqIChgY3Jvc3NfeDEucHlgLCBgY3Jvc3NfeDFfY29uZC5weWApOiAzMCB0dW5lZCBgQ3Jvc3NYMWAgbG93LXJhbmsNCiAgY3Jvc3MtYXR0ZW50aW9uIG1vZHVsZXMgKHI9OTIyKSArIHNoYXJlZCBgQ3Jvc3NYMUNvbmRgIGNvbmRpdGlvbi1hd2FyZSBwcm9qZWN0aW9uDQogIChyYW5rPTY0LCBnYXRlPTAuMSk7IHJlcGxhY2VzIGFsbCAzMCB0ZWFjaGVyIGNyb3NzLWF0dGVudGlvbiBsYXllcnMuDQotICoqQVNQLVjCsioqIChgYXNwX3gyLnB5YCk6IEphY29iaWFuLWJhc2lzLWluaXRpYWxpemVkIGxvdy1yYW5rIHN0cnVjdHVyZWQgYXR0ZW50aW9uDQogIChyLXJhdGlvIDAuMzAvMC40NS8wLjYwKSBvbiAyNyBzZWxmLWF0dGVudGlvbiBsYXllcnMuDQotICoqU1hQTCoqIChgc3hwbF9jb3JlLnB5YCwgYHRydWVfc3hwbF9jb3JlX25hdGl2ZS5weWApOiBzdHJ1Y3R1cmVkIHByb3BhZ2F0aW9uIEZGTg0KICAoU3BhdGlhbFJpcHBsZSArIEZ1bmN0aW9uYWxSaXBwbGUgKyBhY3RpdmUgQ3Jvc3NEb21haW5Db3VwbGluZyArIFN0YXRlVXBkYXRlKSwNCiAgQkRMUi1jb21wcmVzc2VkLCAzMCBsYXllcnMsIGNvcmUgd2lkdGggMTI4MDAuDQotICoqRFRDV1Q2R3VpZGUqKiAoYGR0Y3d0Nl9ndWlkZS5weWApOiBzaXgtb3JpZW50YXRpb24gaGlnaC1mcmVxdWVuY3kgZ3VpZGFuY2UgKEwxM+KAkzE1KS4NCi0gKipMaXZlTGlnaHQgRTFiKiogKGBsaXZlbGlnaHRfZTFiX2FkYXB0ZXIucHlgKTogOEQgYW5hbHl0aWMtbGlnaHRpbmctY29lZmZpY2llbnQNCiAgYm91bmRlZCBiYXNpcyAoOTgsMzA0IHBhcmFtcyksIGNhbGlicmF0ZWQgb24gRkFHQ0MgdW5kZXIgQ0ZHPTYuMCBkdWFsLWJyYW5jaA0KICBzYW1wbGluZzsgbmV1dHJhbCBsaWdodCA9IGJpdHdpc2UgcGFzcy10aHJvdWdoOyBwb3NpdGl2ZSBnYWluIGF0IHN0cmVuZ3RoIDAuMTANCiAgKGJyaWdodG5lc3MgwrEwLjAxOCwgUi9CIHNlcGFyYXRpb24gMC4xMDQsIGRpcmVjdGlvbiAwLjA0Nywgbm8gZXh0cmEgb3ZlcmV4cG9zdXJlKS4NCi0gKio4LWJpdCBhdHRlbnRpb24qKiAvICoqb3B0aW1pemVkIFJvUEUqKjogU2FnZUF0dGVudGlvbiBST0NtIChJTlQ4IFFLICsgRlAxNiBQViksDQogIGJmMTYgYGNvbWZ5X2tpdGNoZW4uYXBwbHlfcm9wZTFgICsgY3Jvc3MtYXR0biBLL1Ygc3RlcCBjYWNoaW5nLg0KLSAqKlNvbHZlcnMqKjogUlBVLVNvbHZlci1YMiAoRTRfZmFzdCwgZGVmYXVsdCkgLyBFdWxlciAvIFVuaVBDIDJNIC8gRmxvdy1XTFMgLw0KICBTZWxmLVJlZmluaW5nIC8gRmxvd01vIC8gU0FEcmlmdDsgZmlyc3QtZnJhbWUtYW5jaG9yZWQgSTJWLCBSZWZHQVAgb25saW5lLg0KDQojIyBBc3NlbWJseSAmIHVzYWdlIChWMS4wIEZsYXNoKQ0KDQpgYGBiYXNoDQpwaXAgaW5zdGFsbCAtcSBodWdnaW5nZmFjZV9odWIgdG9yY2ggc2FmZXRlbnNvcnMNCmh1Z2dpbmdmYWNlLWNsaSBkb3dubG9hZCB5YW5mZWkwNzI1L1B5cmFHYXRlLVZMTS1Qcm9qZWN0LVNha2lrbyBcDQogICAgLS1yZXBvLXR5cGUgbW9kZWwgLS1yZXZpc2lvbiB2MS4wLUZsYXNoIC0tbG9jYWwtZGlyIC4vcHlyYWdhdGUtZmxhc2gNCnB5dGhvbiBjb2RlL2Fzc2VtYmxlX2ZsYXNoLnB5IC0td2VpZ2h0cyAuL3B5cmFnYXRlLWZsYXNoL3dlaWdodHMgLS1qc29uDQpgYGANCg0KYGBgcHl0aG9uDQpmcm9tIGFzc2VtYmxlX2ZsYXNoIGltcG9ydCBhc3NlbWJsZSwgREVGQVVMVF9MSUdIVA0KbXAsIGlkZW50ID0gYXNzZW1ibGUoIi4vcHlyYWdhdGUtZmxhc2gvd2VpZ2h0cyIsIGRldmljZT0iY3VkYSIsDQogICAgICAgICAgICAgICAgICAgICBsaWdodD1ERUZBVUxUX0xJR0hULCBzdHJlbmd0aD0wLjEwKQ0KIyBOZXV0cmFsIGxpZ2h0IChkZWZhdWx0KSA9IGJpdHdpc2UgcGFzcy10aHJvdWdoOyB0byBlbmFibGUgbGlnaHRpbmcgY29udHJvbDoNCiMgbXAsIGlkZW50ID0gYXNzZW1ibGUoLi4uLCBsaWdodD0oMC4wLCAwLjAsIDAuNSwgMS41LCAxLjAsIDEuMCwgMS4wKSkNCmBgYA0KDQpGb3IgdGhlIGVhcmxpZXIgNC41NTgxQiBidWlsZCwgc2VlIGBkb2NzL0FSQ0hJVEVDVFVSRS5tZGAgKFYxLjAgUHJldmlldyBtaW5pIHNlY3Rpb24pDQphbmQgdGhlIGBWMS4wLVByZXZpZXctbWluaWAgcmVsZWFzZS4gKipMaWNlbnNlKio6IE1JVE5DLTEuMSAoTUlUICsgTm8gQ2FwdHVyZSBMaWNlbnNlLA0KU291cmNlLUF2YWlsYWJsZSwgbm90IE9TSSBPcGVuIFNvdXJjZSkg4oCUIHNlZSBgTElDRU5TRWAuDQoNCg0KIyMgVjEuMC4xIOKAlCBTYWtpa28gTmF0aXZlIEZ1c2lvbiAodHJhaW5pbmctZnJlZSwgemVybyBuZXcgcGFyYW1ldGVycykNCg0KVjEuMC4xIGtlZXBzIHRoZSAqKmV4YWN0IFYxLjAgRmxhc2ggd2VpZ2h0cyoqICg0LDIxOSwwMjMsMjQ2IGJhY2tib25lIHBhcmFtczsgbm8gbmV3DQpwYXJhbWV0ZXJzLCBubyB0cmFpbmluZywgbm8gY2hhbmdlIHRvIHRoZSBtb2RlbCBmdW5jdGlvbikgYW5kIGhhcmRlbnMgdGhlIGluZmVyZW5jZSBwYXRoOg0KDQp8IE9wdGltaXphdGlvbiB8IE1lY2hhbmlzbSB8IEVmZmVjdCB8DQp8LS0tfC0tLXwtLS18DQp8IEFjdGl2YXRpb24tY2FjaGUgZml4IHwgU3RvcCBjYWNoaW5nIGBTWFBMQ29yZS5sYXN0X3Bfcy9sYXN0X3BfZmAgb24gdGhlIG1vZHVsZSBpbnN0YW5jZSBkdXJpbmcgZXZhbCB8ICoqNzIwUCA1cyAyNC1zdGVwOiAxOS40NCBHQiBPT00g4oaSIDEyLjc2NyBHQioqIChkZWNpc2l2ZSkgfA0KfCBgLml0ZW0oKWAgc3luYyByZW1vdmFsIHwgR2F0ZSBgQ3Jvc3NEb21haW5Db3VwbGluZ2AgdGVsZW1ldHJ5IGJlaGluZCBgc2VsZi50cmFpbmluZ2AgfCBSZW1vdmVzIH4yNDAgR1BV4oaSQ1BVIHN5bmNzL3N0ZXAgfA0KfCBJZGVudGl0eSBjb3VwbGluZyB8IGBhX2Jhc2U9ZXllKDgpYCwgYGNvbmQ9Tm9uZWAg4oaSIHNraXAgOMOXOCBjb3VwbGluZywgd3JpdGUgYHJgIGRpcmVjdGx5IHwgQml0d2lzZSBpZGVudGljYWwgfA0KfCBDbGVuc2hhdyArIEhvcm5lciB8IENsZW5zaGF3IHJlY3VycmVuY2UgZm9yIENoZWIgbnVtZXJhdG9yLCBIb3JuZXIgZm9yIGRlbm9taW5hdG9yIHwgRlAzMiBkaWZmIDFlLTYsIEJGMTYg4omkMSBVTFAgfA0KfCBJbi1wbGFjZSB0b2tlbi1jaHVua2VkIHByb2plY3Rpb24gfCBCaWFzICsgQ2hlYlJhdGlvbmFsIHdyaXR0ZW4gaW4tcGxhY2UgaW50byB0aGUgYGdyb3VwX21hcGAgYnVmZmVyIHwgRnVuY3Rpb25hbFJpcHBsZSBwZWFrICoqNS40ODIg4oaSIDIuODMwIEdCICjiiJI0OC40JSkqKiB8DQp8IEZhc3QgU0RQQSBjcm9zcy1hdHRuIGJhY2tlbmQgfCBDaHVua2VkLXEgYENyb3NzWDFDb25kYCB3aXRoIGRlZmF1bHQgU0RQQSBiYWNrZW5kICh3YXMgZm9yY2VkIE1BVEgpIHwgY3Jvc3MtYXR0biBzdGFnZSAqKjQxNy45IOKGkiAxMy4zNiBtcyAoMzHDlykqKjsgYml0d2lzZS1zYWZlIHBlciBkZWNvZGVkIHF1YWxpdHkgfA0KDQpBbGwgc3dpdGNoZXMgYXJlIHJldmVyc2libGUgKGBQWVJBR0FURV9OQVRJVkVfRlVTSU9OPTBgLCBgUFlSQUdBVEVfTkFUSVZFX0NMRU5TSEFXPTBgLA0KYFBZUkFHQVRFX05BVElWRV9DSFVOSz1OYCwgYFBZUkFHQVRFX05BVElWRV9DT1VQTEU9MGAsIGBQWVJBR0FURV9HRU1NX0ZVU0lPTj0wYCkuDQpFcXVpdmFsZW5jZSB2cyB0aGUgb3JpZ2luYWwgcGF0aDogb3V0cHV0IHJlbCDiiaQgMmUtNCwgYml0d2lzZSDiiaUgOTkuODUlLCBkZWNvZGVkIHZpZGVvDQptZXRyaWNzIHVuY2hhbmdlZCAoU1NJTSAwLjQ2MiB2cyAwLjQ2NCkuDQoNCiMjIyA3MjBQIDVzICg4MSBmcmFtZXMpIOKAlCB0ZWFjaGVyIFdhbjIuMiA1QiB2cyBWMS4wLjEgRmxhc2ggKFJYIDc5MDAgWFQgLyBST0NtKQ0KDQpUZWFjaGVyID0gYFdhbjVCX2Zhc3R3YW5fbTg1LnNhZmV0ZW5zb3JzYCAoNCw5OTksNzg3LDcxMiBwYXJhbXMgPSA1LjAwMEIpLCBuYXRpdmUNCkNvbWZ5VUkgZXVsZXIsIG5vIHNlbGYtZGV2ZWxvcGVkIHNvbHZlciwgbm8gbW9kdWxlIHJlcGxhY2VtZW50Lg0KDQp8IEJ1aWxkIHwgU3RlcHMgfCBTYW1wbGUgdGltZSB8IFBlYWsgVlJBTSB8IFBTTlIgKHZzIHRlYWNoZXIgczI0KSB8IFNTSU01IHwNCnwtLS18LS0tOnwtLS06fC0tLTp8LS0tOnwtLS06fA0KfCBUZWFjaGVyIFdhbjIuMiA1QiB8IDI0IHwgMjgyLjgzIHMgfCAxMi42MzQgR0IgfCDigJQgfCAxLjAwMCB8DQp8IFRlYWNoZXIgV2FuMi4yIDVCIHwgNDAgfCA0NjkuNDEgcyB8IDEyLjYzNCBHQiB8IDExLjk4IHwgMC40MzIgfA0KfCBWMS4wLjEgRmxhc2ggKDQuMjE5MEIpIHwgMjQgfCAqKjI4My44MyBzKiogfCAqKjEyLjIxIEdCKiogfCAxMy4wMSB8IDAuNDYyIHwNCnwgVjEuMC4xIEZsYXNoICg0LjIxOTBCKSB8IDQwIHwgKio0ODkuOTAgcyoqIHwgKioxMi4yMSBHQioqIHwgMTIuNTUgfCAwLjQyNSB8DQoNCldoeSBmZXdlciBwYXJhbXMgKyA4LWJpdCBhdHRlbnRpb24gaXMgbm90IHN0cmljdGx5IGZhc3RlcjogcGVyLWxheWVyIHByb2ZpbGluZyBzaG93cw0KOC1iaXQgU2FnZUF0dGVudGlvbiBtYWtlcyBzZWxmLWF0dG4gKioyMC41JSBmYXN0ZXIqKiAoMS42OCBzIHNhdmVkKSwgYnV0IHRoZSBTWFBMIEZGTg0KaGFzICoqMi4wNsOXIHRoZSBGTE9QcyoqIG9mIHRoZSB0ZWFjaGVyIE1MUCAoMjcgc3BhdGlhbCAzw5czw5czIHNoaWZ0cyArIDEyODAwLXdpZGUNCmR1YWwgR0VNTSArIHJhdGlvbmFsICsgZHVhbC1kb21haW4gY291cGxpbmcpLCBhZGRpbmcgMi43MCBzLiBOZXQgcmVzdWx0IGFmdGVyIFYxLjAuMQ0Kb3B0aW1pemF0aW9uczogbmVhci1wYXJpdHkgc3BlZWQgKDI0LXN0ZXAgZXF1YWwsIDQwLXN0ZXAgKzQuNCUpIGFuZCAqKjAuNDIgR0IgbG93ZXINClZSQU0qKiwgd2l0aCBhbGwgZnJhbWVzIGNsZWFyIChubyBzbm93L292ZXJleHBvc3VyZS9kZWFkLWJsYWNrKS4NCg==
+# PyraGate-Sakiko
+
+A structured-extensible propagation video diffusion model built on a 5B flow-matching
+backbone, with self-developed attention compression (self + cross), structured FFN
+propagation, frequency-guided detail synthesis, a calibrated lighting-control adapter,
+and training-free sampling enhancements.
+
+> **Latest release — V1.0.1 (4.2190B)**: V1.0 Flash + Sakiko Native Fusion (training-free, zero-new-parameter inference optimizations: SXPL activation-cache fix, `.item()` sync removal, Clenshaw/Horner rational, in-place token-chunked projection, and fast SDPA cross-attn backend). Identical weights (4,219,023,246 backbone params); code/docs only. See the
+> [`v1.0.1` branch / release](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v1.0.1) and
+> [Hugging Face (`revision=v1.0.1`)](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.0.1).
+>
+> **V1.0 Flash (4.2190B)**: the recommended weight build, with the full
+> cross-attention replacement (FAGCC) and the FAGCC-calibrated LiveLight E1b adapter.
+> Weights are published on the
+> [`v1.0-Flash` branch / release](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v1.0Flash)
+> and on [Hugging Face (`revision=v1.0-Flash`)](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.0-Flash).
+>
+> **Previous release — V1.0 Preview mini (4.5581B)**: retained on `main` for
+> reproducibility; see [`V1.0-Preview-mini`](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/V1.0-Preview-mini).
+
+## Releases at a glance
+
+| Release | Backbone params | Cross-attention | Lighting | Branch / tag |
+|---|---:|---|---|---|
+| **V1.0 Flash** (recommended) | **4,219,023,246 (4.2190B)** | FAGCC: 30L `CrossX1`(r=922) + shared `CrossX1Cond`(rank=64) | LiveLight E1b (98,304, FAGCC-calibrated) | `v1.0-Flash` / `v1.0Flash` |
+| **V1.0.1** (recommended, Flash weights) | **4,219,023,246 (4.2190B)** | FAGCC + Native Fusion inference opt | LiveLight E1b | `v1.0.1` / `v1.0.1` |
+| V1.0 Preview mini | 4,558,147,469 (4.5581B) | Teacher cross-attention (30L) | LiveLight (~1M) | `main` / `V1.0-Preview-mini` |
+
+## V1.0 Flash — model at a glance
+
+| Item | Value |
+|---|---|
+| Total parameters | **4,219,023,246 (4.2190B)** |
+| Weight precision | **BF16** |
+| Backbone | Wan2.2-compatible 30L flow-matching DiT shell (dim 3072, 24 heads) |
+| Self-developed FFN width | **12800** (BDLR-SXPL core, `m=width=12800`) — not 14336 |
+| Self-attention | **ASP-X²** (27L, r-ratio 0.30/0.45/0.60) + 3 retained backbone layers (L22–24) |
+| Cross-attention | **FAGCC**: 30L `CrossX1` (r=922, 793.50M) + shared `CrossX1Cond` (rank=64, gate=0.1) |
+| Lighting control | **LiveLight E1b** (98,304 params), 8D analytic-coeff bounded basis, FAGCC-calibrated; neutral light = bitwise pass-through, strength 0.10 |
+| Frequency guidance | **DTCWT6Guide** on L13/14/15 |
+| Default solver | **RPU-Solver-X2 (E4_fast)** + first-frame-anchored I2V + RefGAP online + SageAttention ROCm 8-bit + bf16 RoPE |
+| Peak sampling VRAM | **11.879 GB** (vs 13.017 GB Preview mini; **−1.138 GB / −8.7%**), 12-step in **17.43 s** (RX 7900 XT / ROCm) |
+
+## Efficiency: V1.0 Flash vs V1.0 Preview mini
+
+Identical settings (RX 7900 XT / ROCm, 12-step euler/simple, CFG 6.0, seed 1234,
+`[1,48,9,30,44]`, sampling and decoding in separate processes, peak allocated VRAM):
+
+| Metric | Preview mini (4.5581B) | V1.0 Flash (4.2190B) | Delta |
+|---|---:|---:|---:|
+| Sampling peak VRAM | 13.017 GB | **11.879 GB** | **−1.138 GB (−8.7%)** |
+| Sampling time | 22.75 s | **17.43 s** | **−23.4%** |
+| Decode peak VRAM | 12.569 GB | 12.569 GB | 0 (independent VAE) |
+| Backbone params | 4,558,147,469 | 4,219,023,246 | −339,124,223 (−7.4%) |
+
+Replacing the 1.133B full-rank teacher cross-attention with 793.50M low-rank `CrossX1`
++ shared `CrossX1Cond` saves ~0.68 GB of BF16 weights and shrinks the attention
+projection from `3072×3072` to `3072→922→3072`, yielding both lower VRAM and faster
+sampling.
+
+## V1.0 Flash parameter breakdown
+
+| Component | Layers | Parameters |
+|---|---:|---:|
+| BDLR-compressed SXPL FFN | 30 | 2,607,589,880 |
+| Backbone body (non-FFN/non-self-attn, teacher cross removed) | 30 | 90,823,872 |
+| ASP-X² self-attention replacement | 27 | 612,080,640 |
+| Retained backbone self-attention | 3 (L22–24) | 113,301,504 |
+| FAGCC CrossX1 | 30 | 793,497,600 |
+| FAGCC shared CrossX1Cond (incl. gate) | shared | 393,217 |
+| DTCWT6Guide | 3 (L13–15) | 1,336,533 |
+| **Total (backbone)** | | **4,219,023,246** |
+
+*Plus LiveLight E1b (98,304 params), a pass-through lighting adapter not counted in
+the backbone parameter account (same convention as Preview mini's LiveLight).*
+
+## Model identity & ComfyUI detection
+
+The authoritative identity for V1.0 Flash is **`PyraGate-Sakiko-V1.0-Flash`**
+(`total_params = 4,219,023,246`), declared in `code/assemble_flash.py` and stamped
+in the backbone metadata. Because the DiT outer shell is protocol-compatible with
+Wan2.2-T2V-5B, ComfyUI's `model_detection` reports `WAN22_T2V` and infers
+`ffn_dim = 14336` from the retained probe key `blocks.0.ffn.0.weight`. **That 14336
+is a skeleton detection constant only** — the real BDLR-SXPL FFN width is **12800**.
+`assemble_flash.verify()` hard-asserts the skeleton, the absence of teacher
+cross-attention keys, and the Flash identity before loading.
+
+## Core modules
+
+- **FAGCC** (`cross_x1.py`, `cross_x1_cond.py`): 30 tuned `CrossX1` low-rank
+  cross-attention modules (r=922) + shared `CrossX1Cond` condition-aware projection
+  (rank=64, gate=0.1); replaces all 30 teacher cross-attention layers.
+- **ASP-X²** (`asp_x2.py`): Jacobian-basis-initialized low-rank structured attention
+  (r-ratio 0.30/0.45/0.60) on 27 self-attention layers.
+- **SXPL** (`sxpl_core.py`, `true_sxpl_core_native.py`): structured propagation FFN
+  (SpatialRipple + FunctionalRipple + active CrossDomainCoupling + StateUpdate),
+  BDLR-compressed, 30 layers, core width 12800.
+- **DTCWT6Guide** (`dtcwt6_guide.py`): six-orientation high-frequency guidance (L13–15).
+- **LiveLight E1b** (`livelight_e1b_adapter.py`): 8D analytic-lighting-coefficient
+  bounded basis (98,304 params), calibrated on FAGCC under CFG=6.0 dual-branch
+  sampling; neutral light = bitwise pass-through; positive gain at strength 0.10
+  (brightness ±0.018, R/B separation 0.104, direction 0.047, no extra overexposure).
+- **8-bit attention** / **optimized RoPE**: SageAttention ROCm (INT8 QK + FP16 PV),
+  bf16 `comfy_kitchen.apply_rope1` + cross-attn K/V step caching.
+- **Solvers**: RPU-Solver-X2 (E4_fast, default) / Euler / UniPC 2M / Flow-WLS /
+  Self-Refining / FlowMo / SADrift; first-frame-anchored I2V, RefGAP online.
+
+## Assembly & usage (V1.0 Flash)
+
+```bash
+pip install -q huggingface_hub torch safetensors
+huggingface-cli download yanfei0725/PyraGate-VLM-Project-Sakiko \
+    --repo-type model --revision v1.0-Flash --local-dir ./pyragate-flash
+python code/assemble_flash.py --weights ./pyragate-flash/weights --json
+```
+
+```python
+from assemble_flash import assemble, DEFAULT_LIGHT
+mp, ident = assemble("./pyragate-flash/weights", device="cuda",
+                     light=DEFAULT_LIGHT, strength=0.10)
+# Neutral light (default) = bitwise pass-through; to enable lighting control:
+# mp, ident = assemble(..., light=(0.0, 0.0, 0.5, 1.5, 1.0, 1.0, 1.0))
+```
+
+For the earlier 4.5581B build, see `docs/ARCHITECTURE.md` (V1.0 Preview mini section)
+and the `V1.0-Preview-mini` release. **License**: MITNC-1.1 (MIT + No Capture License,
+Source-Available, not OSI Open Source) — see `LICENSE`.
+
+
+## V1.0.1 — Sakiko Native Fusion (training-free, zero new parameters)
+
+V1.0.1 keeps the **exact V1.0 Flash weights** (4,219,023,246 backbone params; no new
+parameters, no training, no change to the model function) and hardens the inference path:
+
+| Optimization | Mechanism | Effect |
+|---|---|---|
+| Activation-cache fix | Stop caching `SXPLCore.last_p_s/last_p_f` on the module instance during eval | **720P 5s 24-step: 19.44 GB OOM → 12.767 GB** (decisive) |
+| `.item()` sync removal | Gate `CrossDomainCoupling` telemetry behind `self.training` | Removes ~240 GPU→CPU syncs/step |
+| Identity coupling | `a_base=eye(8)`, `cond=None` → skip 8×8 coupling, write `r` directly | Bitwise identical |
+| Clenshaw + Horner | Clenshaw recurrence for Cheb numerator, Horner for denominator | FP32 diff 1e-6, BF16 ≤1 ULP |
+| In-place token-chunked projection | Bias + ChebRational written in-place into the `group_map` buffer | FunctionalRipple peak **5.482 → 2.830 GB (−48.4%)** |
+| Fast SDPA cross-attn backend | Chunked-q `CrossX1Cond` with default SDPA backend (was forced MATH) | cross-attn stage **417.9 → 13.36 ms (31×)**; bitwise-safe per decoded quality |
+
+All switches are reversible (`PYRAGATE_NATIVE_FUSION=0`, `PYRAGATE_NATIVE_CLENSHAW=0`,
+`PYRAGATE_NATIVE_CHUNK=N`, `PYRAGATE_NATIVE_COUPLE=0`, `PYRAGATE_GEMM_FUSION=0`).
+Equivalence vs the original path: output rel ≤ 2e-4, bitwise ≥ 99.85%, decoded video
+metrics unchanged (SSIM 0.462 vs 0.464).
+
+### 720P 5s (81 frames) — teacher Wan2.2 5B vs V1.0.1 Flash (RX 7900 XT / ROCm)
+
+Teacher = `Wan5B_fastwan_m85.safetensors` (4,999,787,712 params = 5.000B), native
+ComfyUI euler, no self-developed solver, no module replacement.
+
+| Build | Steps | Sample time | Peak VRAM | PSNR (vs teacher s24) | SSIM5 |
+|---|---:|---:|---:|---:|---:|
+| Teacher Wan2.2 5B | 24 | 282.83 s | 12.634 GB | — | 1.000 |
+| Teacher Wan2.2 5B | 40 | 469.41 s | 12.634 GB | 11.98 | 0.432 |
+| V1.0.1 Flash (4.2190B) | 24 | **283.83 s** | **12.21 GB** | 13.01 | 0.462 |
+| V1.0.1 Flash (4.2190B) | 40 | **489.90 s** | **12.21 GB** | 12.55 | 0.425 |
+
+Why fewer params + 8-bit attention is not strictly faster: per-layer profiling shows
+8-bit SageAttention makes self-attn **20.5% faster** (1.68 s saved), but the SXPL FFN
+has **2.06× the FLOPs** of the teacher MLP (27 spatial 3×3×3 shifts + 12800-wide
+dual GEMM + rational + dual-domain coupling), adding 2.70 s. Net result after V1.0.1
+optimizations: near-parity speed (24-step equal, 40-step +4.4%) and **0.42 GB lower
+VRAM**, with all frames clear (no snow/overexposure/dead-black).

@@ -1,1 +1,173 @@
-IyAtKi0gY29kaW5nOiB1dGYtOCAtKi0KIiIiU2FraWtvIE5hdGl2ZSBGdXNpb24g4oCUIEtlcm5lbCAwMTogZ3JvdXBfbWFwIEdFTU0gKyBiaWFzICsgQ2hlYlJhdGlvbmFsIGVwaWxvZ3Vl44CCCgrljp8gRnVuY3Rpb25hbFJpcHBsZSDot6/lvoTvvIgzIOaute+8jOeJqeWMluWujOaVtCB6IFtCLE4sMTI4MDBdIOS4jiB6cCDkuKTku73lpKflvKDph4/vvInvvJoKICAgIHogID0geCBAIFcxLlQgICAgICAgICAgICAgICAgICAgICAgIyBncm91cF9tYXAgR0VNTSwgQkYxNiDovpPlh7ogW0IsTiwxMjgwMF0KICAgIHonID0gKHogKyBtYXBfYmlhcykgICAgICAgICAgICAgICAgIyBCRjE2IGFkZAogICAgciAgPSBSX2woeicpICAgICAgICAgICAgICAgICAgICAgICAjIENoZWJSYXRpb25hbCwgRlAzMiDnrpcgLT4gQkYxNiDovpPlh7oKICAgIHkgID0gZ3JvdXBfb3V0KHIpICsgb3V0X2JpYXMgICAgICAgIyBhPUkg5oGS562JLCDml6DnvqTogKblkIgKCktlcm5lbCAwMSDmiorliY3kuInmrrXono3miJDkuIDkuKogR0VNTSBlcGlsb2d1ZSBrZXJuZWzvvJoKICAgIHRpbGUgR0VNTSAoRlAzMiBhY2MpIC0+IEJGMTYg6IiN5YWlIC0+ICtiaWFzIEJGMTYg6IiN5YWlIC0+IENsZW5zaGF3L0hvcm5lciAtPiBCRjE2IHN0b3JlCuebtOaOpei+k+WHuiBy77yM5LiN5YaN5Y2V54us54mp5YyWIHogLyB6cO+8jOecgeS4gOS7vSBbQixOLDEyODAwXSDkuK3pl7TlvKDph4/kuI7kuIDmrKEgSEJNIOW+gOi/lOOAggoK6Zu25paw5aKe5Y+C5pWw44CB5YWN6K6t57uD44CB5a6M5pW056ig5a+G6K6h566X77yb5L+d55WZ5Y6fIEJGMTYg6IiN5YWl6K+t5LmJ77yI5LiOIGZ1c2VkX3JhdGlvbmFsX3RyaXRvbiDlkIzlj6PlvoTvvInjgIIK5byA5YWzOiBQWVJBR0FURV9HRU1NX0ZVU0lPTj0wIOWbnumAgOWOnyBncm91cF9tYXAgKyBOYXRpdmVSYXRpb25hbEFjdGl2YXRvciDot6/lvoTjgIIKICAgICAgUFlSQUdBVEVfR0VNTV9CTS9CTi9CSyDosIMgdGlsZTsgUFlSQUdBVEVfR0VNTV9XQVJQUyDosIMgbnVtX3dhcnBz44CCCiIiIgppbXBvcnQgb3MKaW1wb3J0IHRvcmNoCmltcG9ydCB0b3JjaC5ubi5mdW5jdGlvbmFsIGFzIEYKCnRyeToKICAgIGltcG9ydCB0cml0b24KICAgIGltcG9ydCB0cml0b24ubGFuZ3VhZ2UgYXMgdGwKICAgIF9IQVNfVFJJVE9OID0gVHJ1ZQpleGNlcHQgRXhjZXB0aW9uOgogICAgX0hBU19UUklUT04gPSBGYWxzZQoKCmlmIF9IQVNfVFJJVE9OOgogICAgQHRyaXRvbi5qaXQKICAgIGRlZiBfZ2VtbV9iaWFzX3JhdF9lcGlsb2d1ZSgKICAgICAgICBYLCBXLCBCSUFTLCBPLAogICAgICAgIE06IHRsLmNvbnN0ZXhwciwgTjogdGwuY29uc3RleHByLCBLOiB0bC5jb25zdGV4cHIsCiAgICAgICAgQk06IHRsLmNvbnN0ZXhwciwgQk46IHRsLmNvbnN0ZXhwciwgQks6IHRsLmNvbnN0ZXhwciwKICAgICAgICBIQVNfQklBUzogdGwuY29uc3RleHByLCBDTEVOU0hBVzogdGwuY29uc3RleHByLAogICAgICAgIEEwOiB0bC5jb25zdGV4cHIsIEExOiB0bC5jb25zdGV4cHIsIEEyOiB0bC5jb25zdGV4cHIsCiAgICAgICAgQTM6IHRsLmNvbnN0ZXhwciwgQTQ6IHRsLmNvbnN0ZXhwciwgQTU6IHRsLmNvbnN0ZXhwciwKICAgICAgICBEMTogdGwuY29uc3RleHByLCBEMjogdGwuY29uc3RleHByLCBEMzogdGwuY29uc3RleHByLAogICAgICAgIE1VOiB0bC5jb25zdGV4cHIsIElOVl9TOiB0bC5jb25zdGV4cHIsIFVfQ0xBTVA6IHRsLmNvbnN0ZXhwciwKICAgICk6CiAgICAgICAgIiIiT1tNLE5dID0gUl9sKCAoWFtNLEtdIEAgV1tOLEtdLlQgLT4gYmYxNikgKyBiaWFzW05dICksIOmAkCB0aWxlIOiejeWQiOOAgiIiIgogICAgICAgIHBpZF9tID0gdGwucHJvZ3JhbV9pZCgwKQogICAgICAgIHBpZF9uID0gdGwucHJvZ3JhbV9pZCgxKQogICAgICAgIG9mZnNfbSA9IHBpZF9tICogQk0gKyB0bC5hcmFuZ2UoMCwgQk0pCiAgICAgICAgb2Zmc19uID0gcGlkX24gKiBCTiArIHRsLmFyYW5nZSgwLCBCTikKICAgICAgICBvZmZzX2sgPSB0bC5hcmFuZ2UoMCwgQkspCiAgICAgICAgbWFza19tID0gb2Zmc19tIDwgTQogICAgICAgIGFjYyA9IHRsLnplcm9zKChCTSwgQk4pLCBkdHlwZT10bC5mbG9hdDMyKQogICAgICAgIGZvciBrIGluIHJhbmdlKDAsIEssIEJLKToKICAgICAgICAgICAgYSA9IHRsLmxvYWQoWCArIG9mZnNfbVs6LCBOb25lXSAqIEsgKyAoayArIG9mZnNfaylbTm9uZSwgOl0sCiAgICAgICAgICAgICAgICAgICAgICAgIG1hc2s9bWFza19tWzosIE5vbmVdLCBvdGhlcj0wLjApCiAgICAgICAgICAgIGIgPSB0bC5sb2FkKFcgKyBvZmZzX25bOiwgTm9uZV0gKiBLICsgKGsgKyBvZmZzX2spW05vbmUsIDpdKQogICAgICAgICAgICBhY2MgKz0gdGwuZG90KGEsIHRsLnRyYW5zKGIpKQogICAgICAgICMg5aSN546wIGdyb3VwX21hcCBHRU1NIOeahCBCRjE2IOi+k+WHuuiIjeWFpQogICAgICAgIHogPSBhY2MudG8odGwuYmZsb2F0MTYpLnRvKHRsLmZsb2F0MzIpCiAgICAgICAgaWYgSEFTX0JJQVM6CiAgICAgICAgICAgIGJpYXMgPSB0bC5sb2FkKEJJQVMgKyBvZmZzX24pLnRvKHRsLmZsb2F0MzIpCiAgICAgICAgICAgIHggPSAoeiArIGJpYXNbTm9uZSwgOl0pLnRvKHRsLmJmbG9hdDE2KS50byh0bC5mbG9hdDMyKSAgIyDlpI3njrAgbWFwX2JpYXMgQkYxNiDoiI3lhaUKICAgICAgICBlbHNlOgogICAgICAgICAgICB4ID0gegogICAgICAgIHUgPSB0bC5taW5pbXVtKHRsLm1heGltdW0oKHggLSBNVSkgKiBJTlZfUywgLVVfQ0xBTVApLCBVX0NMQU1QKQogICAgICAgIGlmIENMRU5TSEFXOgogICAgICAgICAgICBjNSA9IEE1ICsgdGwuemVyb3MoKEJNLCBCTiksIHRsLmZsb2F0MzIpCiAgICAgICAgICAgIGM0ID0gMi4wICogdSAqIGM1ICsgQTQKICAgICAgICAgICAgYzMgPSAyLjAgKiB1ICogYzQgLSBjNSArIEEzCiAgICAgICAgICAgIGMyID0gMi4wICogdSAqIGMzIC0gYzQgKyBBMgogICAgICAgICAgICBjMSA9IDIuMCAqIHUgKiBjMiAtIGMzICsgQTEKICAgICAgICAgICAgUCA9IHUgKiBjMSAtIGMyICsgQTAKICAgICAgICAgICAgdiA9IHUgKiB1CiAgICAgICAgICAgIFEgPSAxLjAgKyB2ICogKEQxICsgdiAqIChEMiArIHYgKiBEMykpCiAgICAgICAgZWxzZToKICAgICAgICAgICAgdTIgPSB1ICogdTsgdTQgPSB1MiAqIHUyOyB1NiA9IHU0ICogdTIKICAgICAgICAgICAgVDAgPSB0bC5mdWxsKChCTSwgQk4pLCAxLjAsIHRsLmZsb2F0MzIpOyBUMSA9IHUKICAgICAgICAgICAgVDIgPSAyLjAgKiB1ICogVDEgLSBUMDsgVDMgPSAyLjAgKiB1ICogVDIgLSBUMQogICAgICAgICAgICBUNCA9IDIuMCAqIHUgKiBUMyAtIFQyOyBUNSA9IDIuMCAqIHUgKiBUNCAtIFQzCiAgICAgICAgICAgIFAgPSBBMCAqIFQwICsgQTEgKiBUMSArIEEyICogVDIgKyBBMyAqIFQzICsgQTQgKiBUNCArIEE1ICogVDUKICAgICAgICAgICAgUSA9IDEuMCArIEQxICogdTIgKyBEMiAqIHU0ICsgRDMgKiB1NgogICAgICAgIHIgPSAoUCAvIFEpLnRvKHRsLmJmbG9hdDE2KQogICAgICAgIHRsLnN0b3JlKE8gKyBvZmZzX21bOiwgTm9uZV0gKiBOICsgb2Zmc19uW05vbmUsIDpdLCByLCBtYXNrPW1hc2tfbVs6LCBOb25lXSkKCiAgICBjbGFzcyBGdXNlZEdlbW1SYXRpb25hbDoKICAgICAgICAiIiLmjIkgbGF5ZXJfaWR4IOeJueWMlueahCBncm91cF9tYXArYmlhcytDaGViUmF0aW9uYWwg6J6N5ZCIIGtlcm5lbOOAgiIiIgogICAgICAgIGRlZiBfX2luaXRfXyhzZWxmLCByYXQsIEJNPTY0LCBCTj0xMjgsIEJLPTY0LCBudW1fd2FycHM9NCwgY2xlbnNoYXc9VHJ1ZSwgbnVtX3N0YWdlcz0yKToKICAgICAgICAgICAgYXNzZXJ0IGdldGF0dHIocmF0LCAibW9kZSIsICJyMCIpID09ICJyMCIgYW5kIGdldGF0dHIocmF0LCAibl9ncm91cHMiLCAxKSA9PSAxCiAgICAgICAgICAgIHNlbGYucmF0ID0gcmF0CiAgICAgICAgICAgIHNlbGYuQk0sIHNlbGYuQk4sIHNlbGYuQksgPSBpbnQoQk0pLCBpbnQoQk4pLCBpbnQoQkspCiAgICAgICAgICAgIHNlbGYubnVtX3dhcnBzID0gaW50KG51bV93YXJwcykKICAgICAgICAgICAgc2VsZi5udW1fc3RhZ2VzID0gaW50KG51bV9zdGFnZXMpCiAgICAgICAgICAgIHNlbGYuY2xlbnNoYXcgPSBib29sKGNsZW5zaGF3KQogICAgICAgICAgICBhX2VmZiA9IChyYXQuYSAvIHJhdC50c2NhbGUpLmRldGFjaCgpCiAgICAgICAgICAgIGQgPSBGLnNvZnRwbHVzKHJhdC5iLmRldGFjaCgpKQogICAgICAgICAgICBzZWxmLl9jb2VmcyA9IFtdCiAgICAgICAgICAgIGZvciBsaSBpbiByYW5nZShyYXQubl9sYXllcnMpOgogICAgICAgICAgICAgICAgYWUsIGJkID0gYV9lZmZbbGksIDBdLCBkW2xpLCAwXQogICAgICAgICAgICAgICAgc2VsZi5fY29lZnMuYXBwZW5kKCgKICAgICAgICAgICAgICAgICAgICBmbG9hdChhZVswXSksIGZsb2F0KGFlWzFdKSwgZmxvYXQoYWVbMl0pLAogICAgICAgICAgICAgICAgICAgIGZsb2F0KGFlWzNdKSwgZmxvYXQoYWVbNF0pLCBmbG9hdChhZVs1XSksCiAgICAgICAgICAgICAgICAgICAgZmxvYXQoYmRbMF0pLCBmbG9hdChiZFsxXSksIGZsb2F0KGJkWzJdKSwKICAgICAgICAgICAgICAgICAgICBmbG9hdChyYXQubXVbbGksIDBdKSwKICAgICAgICAgICAgICAgICAgICAxLjAgLyAoZmxvYXQocmF0LnNpZ21hW2xpLCAwXSkgKyByYXQuZXBzKSwKICAgICAgICAgICAgICAgICAgICBmbG9hdChyYXQudV9jbGFtcCksCiAgICAgICAgICAgICAgICApKQoKICAgICAgICBkZWYgX19jYWxsX18oc2VsZiwgeDJkLCBXLCBiaWFzLCBsaSk6CiAgICAgICAgICAgICIiIngyZCBbTSwzMDcyXSBCRjE2OyBXIFsxMjgwMCwzMDcyXSBCRjE2OyBiaWFzIFsxMjgwMF0gQkYxNiDmiJYgTm9uZSAtPiByIFtNLDEyODAwXSBCRjE244CCIiIiCiAgICAgICAgICAgIE0sIEsgPSB4MmQuc2hhcGUKICAgICAgICAgICAgTiA9IFcuc2hhcGVbMF0KICAgICAgICAgICAgbyA9IHRvcmNoLmVtcHR5KChNLCBOKSwgZGV2aWNlPXgyZC5kZXZpY2UsIGR0eXBlPXgyZC5kdHlwZSkKICAgICAgICAgICAgYyA9IHNlbGYuX2NvZWZzW2ludChsaSkgJSBsZW4oc2VsZi5fY29lZnMpXQogICAgICAgICAgICBfZ2VtbV9iaWFzX3JhdF9lcGlsb2d1ZVsodHJpdG9uLmNkaXYoTSwgc2VsZi5CTSksIHRyaXRvbi5jZGl2KE4sIHNlbGYuQk4pKV0oCiAgICAgICAgICAgICAgICB4MmQsIFcsIGJpYXMgaWYgYmlhcyBpcyBub3QgTm9uZSBlbHNlIHgyZCwgbywKICAgICAgICAgICAgICAgIE09TSwgTj1OLCBLPUssIEJNPXNlbGYuQk0sIEJOPXNlbGYuQk4sIEJLPXNlbGYuQkssCiAgICAgICAgICAgICAgICBIQVNfQklBUz1iaWFzIGlzIG5vdCBOb25lLCBDTEVOU0hBVz1zZWxmLmNsZW5zaGF3LAogICAgICAgICAgICAgICAgQTA9Y1swXSwgQTE9Y1sxXSwgQTI9Y1syXSwgQTM9Y1szXSwgQTQ9Y1s0XSwgQTU9Y1s1XSwKICAgICAgICAgICAgICAgIEQxPWNbNl0sIEQyPWNbN10sIEQzPWNbOF0sIE1VPWNbOV0sIElOVl9TPWNbMTBdLCBVX0NMQU1QPWNbMTFdLAogICAgICAgICAgICAgICAgbnVtX3dhcnBzPXNlbGYubnVtX3dhcnBzLCBudW1fc3RhZ2VzPXNlbGYubnVtX3N0YWdlcywKICAgICAgICAgICAgKQogICAgICAgICAgICByZXR1cm4gbwplbHNlOgogICAgRnVzZWRHZW1tUmF0aW9uYWwgPSBOb25lCgoKZGVmIGluc3RhbGxfZ2VtbV9mdXNpb24ocmF0LCBjaHVuaz1Ob25lLCBjbGVuc2hhdz1Ob25lLAogICAgICAgICAgICAgICAgICAgICAgICBCTT1Ob25lLCBCTj1Ob25lLCBCSz1Ob25lLCBudW1fd2FycHM9Tm9uZSwgbnVtX3N0YWdlcz1Ob25lKToKICAgICIiIuaKiiBGdW5jdGlvbmFsUmlwcGxlLmZvcndhcmQg5o2i5oiQIEtlcm5lbCAwMe+8iEdFTU0gZXBpbG9ndWXvvIkrIGdyb3VwX291dCDliIblnZfjgIIKCiAgICDku4XlvZMgYV9iYXNlPWV5ZShHKeOAgWNvbmQ9Tm9uZeOAgXF1ZXJ5X2lkeD1Ob25l44CBRnVzZWRHZW1tUmF0aW9uYWwg5Y+v55So5pe25ZCv55So77ybCiAgICDlkKbliJnlm57pgIDljp/ot6/lvoTjgILpm7bmlrDlop7lj4LmlbDjgIIKICAgICIiIgogICAgaW1wb3J0IHN4cGxfY29yZSBhcyBTQwogICAgZnJvbSBzeHBsX25hdGl2ZV9mdXNpb24gaW1wb3J0IF9pc19pZGVudGl0eV9jb3VwbGluZwogICAgY2h1bmsgPSBpbnQoY2h1bmsgb3Igb3MuZW52aXJvbi5nZXQoIlBZUkFHQVRFX05BVElWRV9DSFVOSyIsICIxNjM4NCIpKQogICAgY2xlbnNoYXcgPSAob3MuZW52aXJvbi5nZXQoIlBZUkFHQVRFX05BVElWRV9DTEVOU0hBVyIsICIxIikgIT0gIjAiKSBpZiBjbGVuc2hhdyBpcyBOb25lIGVsc2UgYm9vbChjbGVuc2hhdykKICAgIEJNID0gaW50KEJNIG9yIG9zLmVudmlyb24uZ2V0KCJQWVJBR0FURV9HRU1NX0JNIiwgIjY0IikpCiAgICBCTiA9IGludChCTiBvciBvcy5lbnZpcm9uLmdldCgiUFlSQUdBVEVfR0VNTV9CTiIsICIxMjgiKSkKICAgIEJLID0gaW50KEJLIG9yIG9zLmVudmlyb24uZ2V0KCJQWVJBR0FURV9HRU1NX0JLIiwgIjY0IikpCiAgICBudW1fd2FycHMgPSBpbnQobnVtX3dhcnBzIG9yIG9zLmVudmlyb24uZ2V0KCJQWVJBR0FURV9HRU1NX1dBUlBTIiwgIjQiKSkKICAgIG51bV9zdGFnZXMgPSBpbnQobnVtX3N0YWdlcyBvciBvcy5lbnZpcm9uLmdldCgiUFlSQUdBVEVfR0VNTV9TVEFHRVMiLCAiMiIpKQogICAgZ2VtbSA9IEZ1c2VkR2VtbVJhdGlvbmFsKHJhdCwgQk09Qk0sIEJOPUJOLCBCSz1CSywgbnVtX3dhcnBzPW51bV93YXJwcywKICAgICAgICAgICAgICAgICAgICAgICAgICAgICBjbGVuc2hhdz1jbGVuc2hhdywgbnVtX3N0YWdlcz1udW1fc3RhZ2VzKSBpZiBfSEFTX1RSSVRPTiBlbHNlIE5vbmUKICAgIG9yaWcgPSBTQy5GdW5jdGlvbmFsUmlwcGxlLmZvcndhcmQKCiAgICBkZWYgZnJfZ2VtbShzZWxmLCB4LCBjb25kPU5vbmUsIHF1ZXJ5X2lkeD1Ob25lLCBrdl9pZHg9Tm9uZSk6CiAgICAgICAgaWYgKGdlbW0gaXMgTm9uZSBvciBxdWVyeV9pZHggaXMgbm90IE5vbmUgb3IgY29uZCBpcyBub3QgTm9uZQogICAgICAgICAgICAgICAgb3Igbm90IF9pc19pZGVudGl0eV9jb3VwbGluZyhzZWxmLCBjb25kKSk6CiAgICAgICAgICAgIHJldHVybiBvcmlnKHNlbGYsIHgsIGNvbmQ9Y29uZCwgcXVlcnlfaWR4PXF1ZXJ5X2lkeCwga3ZfaWR4PWt2X2lkeCkKICAgICAgICBiLCBuLCBkID0geC5zaGFwZQogICAgICAgIGcsIGRnID0gc2VsZi5jZmcuZ3JvdXBzLCBzZWxmLmNmZy5ncm91cF9kaW0KICAgICAgICBNID0gZyAqIGRnCiAgICAgICAgbGkgPSBpbnQoZ2V0YXR0cihzZWxmLCAibGF5ZXJfaWR4IiwgMCkpCiAgICAgICAgYmlhcyA9IHNlbGYubWFwX2JpYXMudG8oeC5kdHlwZSkgaWYgaGFzYXR0cihzZWxmLCAibWFwX2JpYXMiKSBlbHNlIE5vbmUKICAgICAgICBza2lwX291dCA9IGdldGF0dHIoc2VsZiwgInNraXBfb3V0IiwgRmFsc2UpCiAgICAgICAgb3V0X2JpYXMgPSBzZWxmLm91dF9iaWFzLnZpZXcoMSwgZCkudG8oeC5kdHlwZSkgaWYgaGFzYXR0cihzZWxmLCAib3V0X2JpYXMiKSBlbHNlIE5vbmUKICAgICAgICBXMSA9IHNlbGYuZ3JvdXBfbWFwLndlaWdodAogICAgICAgIFcyID0gc2VsZi5ncm91cF9vdXQud2VpZ2h0CiAgICAgICAgeSA9IHRvcmNoLmVtcHR5KChiLCBuLCBkKSwgZGV2aWNlPXguZGV2aWNlLCBkdHlwZT14LmR0eXBlKQogICAgICAgIGZvciBpIGluIHJhbmdlKDAsIG4sIGNodW5rKToKICAgICAgICAgICAgY2kgPSBtaW4oY2h1bmssIG4gLSBpKQogICAgICAgICAgICB4cyA9IHhbOiwgaTppICsgY2ksIDpdLnJlc2hhcGUoYiAqIGNpLCBkKQogICAgICAgICAgICByID0gZ2VtbSh4cywgVzEsIGJpYXMsIGxpKSAgICAgICAgICAgICAgICMgR0VNTStiaWFzK0NoZWJSYXRpb25hbCDljZUga2VybmVsCiAgICAgICAgICAgIHlpID0gdG9yY2gubm4uZnVuY3Rpb25hbC5saW5lYXIociwgVzIpICAgIyBncm91cF9vdXQgR0VNTQogICAgICAgICAgICBpZiBub3Qgc2tpcF9vdXQ6CiAgICAgICAgICAgICAgICB5aSA9IHNlbGYub3V0KHlpKQogICAgICAgICAgICBpZiBvdXRfYmlhcyBpcyBub3QgTm9uZToKICAgICAgICAgICAgICAgIHlpID0geWkgKyBvdXRfYmlhcwogICAgICAgICAgICB5WzosIGk6aSArIGNpLCA6XSA9IHlpLnJlc2hhcGUoYiwgY2ksIGQpCiAgICAgICAgcmV0dXJuIHkKCiAgICBTQy5GdW5jdGlvbmFsUmlwcGxlLmZvcndhcmQgPSBmcl9nZW1tCiAgICByZXR1cm4geyJrZXJuZWwwMSI6IFRydWUsICJCTSI6IEJNLCAiQk4iOiBCTiwgIkJLIjogQkssCiAgICAgICAgICAgICJudW1fd2FycHMiOiBudW1fd2FycHMsICJudW1fc3RhZ2VzIjogbnVtX3N0YWdlcywKICAgICAgICAgICAgImNodW5rIjogY2h1bmssICJjbGVuc2hhdyI6IGNsZW5zaGF3fQo=
+# -*- coding: utf-8 -*-
+"""Sakiko Native Fusion — Kernel 01: group_map GEMM + bias + ChebRational epilogue。
+
+原 FunctionalRipple 路径（3 段，物化完整 z [B,N,12800] 与 zp 两份大张量）：
+    z  = x @ W1.T                      # group_map GEMM, BF16 输出 [B,N,12800]
+    z' = (z + map_bias)                # BF16 add
+    r  = R_l(z')                       # ChebRational, FP32 算 -> BF16 输出
+    y  = group_out(r) + out_bias       # a=I 恒等, 无群耦合
+
+Kernel 01 把前三段融成一个 GEMM epilogue kernel：
+    tile GEMM (FP32 acc) -> BF16 舍入 -> +bias BF16 舍入 -> Clenshaw/Horner -> BF16 store
+直接输出 r，不再单独物化 z / zp，省一份 [B,N,12800] 中间张量与一次 HBM 往返。
+
+零新增参数、免训练、完整稠密计算；保留原 BF16 舍入语义（与 fused_rational_triton 同口径）。
+开关: PYRAGATE_GEMM_FUSION=0 回退原 group_map + NativeRationalActivator 路径。
+      PYRAGATE_GEMM_BM/BN/BK 调 tile; PYRAGATE_GEMM_WARPS 调 num_warps。
+"""
+import os
+import torch
+import torch.nn.functional as F
+
+try:
+    import triton
+    import triton.language as tl
+    _HAS_TRITON = True
+except Exception:
+    _HAS_TRITON = False
+
+
+if _HAS_TRITON:
+    @triton.jit
+    def _gemm_bias_rat_epilogue(
+        X, W, BIAS, O,
+        M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
+        BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
+        HAS_BIAS: tl.constexpr, CLENSHAW: tl.constexpr,
+        A0: tl.constexpr, A1: tl.constexpr, A2: tl.constexpr,
+        A3: tl.constexpr, A4: tl.constexpr, A5: tl.constexpr,
+        D1: tl.constexpr, D2: tl.constexpr, D3: tl.constexpr,
+        MU: tl.constexpr, INV_S: tl.constexpr, U_CLAMP: tl.constexpr,
+    ):
+        """O[M,N] = R_l( (X[M,K] @ W[N,K].T -> bf16) + bias[N] ), 逐 tile 融合。"""
+        pid_m = tl.program_id(0)
+        pid_n = tl.program_id(1)
+        offs_m = pid_m * BM + tl.arange(0, BM)
+        offs_n = pid_n * BN + tl.arange(0, BN)
+        offs_k = tl.arange(0, BK)
+        mask_m = offs_m < M
+        acc = tl.zeros((BM, BN), dtype=tl.float32)
+        for k in range(0, K, BK):
+            a = tl.load(X + offs_m[:, None] * K + (k + offs_k)[None, :],
+                        mask=mask_m[:, None], other=0.0)
+            b = tl.load(W + offs_n[:, None] * K + (k + offs_k)[None, :])
+            acc += tl.dot(a, tl.trans(b))
+        # 复现 group_map GEMM 的 BF16 输出舍入
+        z = acc.to(tl.bfloat16).to(tl.float32)
+        if HAS_BIAS:
+            bias = tl.load(BIAS + offs_n).to(tl.float32)
+            x = (z + bias[None, :]).to(tl.bfloat16).to(tl.float32)  # 复现 map_bias BF16 舍入
+        else:
+            x = z
+        u = tl.minimum(tl.maximum((x - MU) * INV_S, -U_CLAMP), U_CLAMP)
+        if CLENSHAW:
+            c5 = A5 + tl.zeros((BM, BN), tl.float32)
+            c4 = 2.0 * u * c5 + A4
+            c3 = 2.0 * u * c4 - c5 + A3
+            c2 = 2.0 * u * c3 - c4 + A2
+            c1 = 2.0 * u * c2 - c3 + A1
+            P = u * c1 - c2 + A0
+            v = u * u
+            Q = 1.0 + v * (D1 + v * (D2 + v * D3))
+        else:
+            u2 = u * u; u4 = u2 * u2; u6 = u4 * u2
+            T0 = tl.full((BM, BN), 1.0, tl.float32); T1 = u
+            T2 = 2.0 * u * T1 - T0; T3 = 2.0 * u * T2 - T1
+            T4 = 2.0 * u * T3 - T2; T5 = 2.0 * u * T4 - T3
+            P = A0 * T0 + A1 * T1 + A2 * T2 + A3 * T3 + A4 * T4 + A5 * T5
+            Q = 1.0 + D1 * u2 + D2 * u4 + D3 * u6
+        r = (P / Q).to(tl.bfloat16)
+        tl.store(O + offs_m[:, None] * N + offs_n[None, :], r, mask=mask_m[:, None])
+
+    class FusedGemmRational:
+        """按 layer_idx 特化的 group_map+bias+ChebRational 融合 kernel。"""
+        def __init__(self, rat, BM=64, BN=128, BK=64, num_warps=4, clenshaw=True, num_stages=2):
+            assert getattr(rat, "mode", "r0") == "r0" and getattr(rat, "n_groups", 1) == 1
+            self.rat = rat
+            self.BM, self.BN, self.BK = int(BM), int(BN), int(BK)
+            self.num_warps = int(num_warps)
+            self.num_stages = int(num_stages)
+            self.clenshaw = bool(clenshaw)
+            a_eff = (rat.a / rat.tscale).detach()
+            d = F.softplus(rat.b.detach())
+            self._coefs = []
+            for li in range(rat.n_layers):
+                ae, bd = a_eff[li, 0], d[li, 0]
+                self._coefs.append((
+                    float(ae[0]), float(ae[1]), float(ae[2]),
+                    float(ae[3]), float(ae[4]), float(ae[5]),
+                    float(bd[0]), float(bd[1]), float(bd[2]),
+                    float(rat.mu[li, 0]),
+                    1.0 / (float(rat.sigma[li, 0]) + rat.eps),
+                    float(rat.u_clamp),
+                ))
+
+        def __call__(self, x2d, W, bias, li):
+            """x2d [M,3072] BF16; W [12800,3072] BF16; bias [12800] BF16 或 None -> r [M,12800] BF16。"""
+            M, K = x2d.shape
+            N = W.shape[0]
+            o = torch.empty((M, N), device=x2d.device, dtype=x2d.dtype)
+            c = self._coefs[int(li) % len(self._coefs)]
+            _gemm_bias_rat_epilogue[(triton.cdiv(M, self.BM), triton.cdiv(N, self.BN))](
+                x2d, W, bias if bias is not None else x2d, o,
+                M=M, N=N, K=K, BM=self.BM, BN=self.BN, BK=self.BK,
+                HAS_BIAS=bias is not None, CLENSHAW=self.clenshaw,
+                A0=c[0], A1=c[1], A2=c[2], A3=c[3], A4=c[4], A5=c[5],
+                D1=c[6], D2=c[7], D3=c[8], MU=c[9], INV_S=c[10], U_CLAMP=c[11],
+                num_warps=self.num_warps, num_stages=self.num_stages,
+            )
+            return o
+else:
+    FusedGemmRational = None
+
+
+def install_gemm_fusion(rat, chunk=None, clenshaw=None,
+                        BM=None, BN=None, BK=None, num_warps=None, num_stages=None):
+    """把 FunctionalRipple.forward 换成 Kernel 01（GEMM epilogue）+ group_out 分块。
+
+    仅当 a_base=eye(G)、cond=None、query_idx=None、FusedGemmRational 可用时启用；
+    否则回退原路径。零新增参数。
+    """
+    import sxpl_core as SC
+    from sxpl_native_fusion import _is_identity_coupling
+    chunk = int(chunk or os.environ.get("PYRAGATE_NATIVE_CHUNK", "16384"))
+    clenshaw = (os.environ.get("PYRAGATE_NATIVE_CLENSHAW", "1") != "0") if clenshaw is None else bool(clenshaw)
+    BM = int(BM or os.environ.get("PYRAGATE_GEMM_BM", "64"))
+    BN = int(BN or os.environ.get("PYRAGATE_GEMM_BN", "128"))
+    BK = int(BK or os.environ.get("PYRAGATE_GEMM_BK", "64"))
+    num_warps = int(num_warps or os.environ.get("PYRAGATE_GEMM_WARPS", "4"))
+    num_stages = int(num_stages or os.environ.get("PYRAGATE_GEMM_STAGES", "2"))
+    gemm = FusedGemmRational(rat, BM=BM, BN=BN, BK=BK, num_warps=num_warps,
+                             clenshaw=clenshaw, num_stages=num_stages) if _HAS_TRITON else None
+    orig = SC.FunctionalRipple.forward
+
+    def fr_gemm(self, x, cond=None, query_idx=None, kv_idx=None):
+        if (gemm is None or query_idx is not None or cond is not None
+                or not _is_identity_coupling(self, cond)):
+            return orig(self, x, cond=cond, query_idx=query_idx, kv_idx=kv_idx)
+        b, n, d = x.shape
+        g, dg = self.cfg.groups, self.cfg.group_dim
+        M = g * dg
+        li = int(getattr(self, "layer_idx", 0))
+        bias = self.map_bias.to(x.dtype) if hasattr(self, "map_bias") else None
+        skip_out = getattr(self, "skip_out", False)
+        out_bias = self.out_bias.view(1, d).to(x.dtype) if hasattr(self, "out_bias") else None
+        W1 = self.group_map.weight
+        W2 = self.group_out.weight
+        y = torch.empty((b, n, d), device=x.device, dtype=x.dtype)
+        for i in range(0, n, chunk):
+            ci = min(chunk, n - i)
+            xs = x[:, i:i + ci, :].reshape(b * ci, d)
+            r = gemm(xs, W1, bias, li)               # GEMM+bias+ChebRational 单 kernel
+            yi = torch.nn.functional.linear(r, W2)   # group_out GEMM
+            if not skip_out:
+                yi = self.out(yi)
+            if out_bias is not None:
+                yi = yi + out_bias
+            y[:, i:i + ci, :] = yi.reshape(b, ci, d)
+        return y
+
+    SC.FunctionalRipple.forward = fr_gemm
+    return {"kernel01": True, "BM": BM, "BN": BN, "BK": BK,
+            "num_warps": num_warps, "num_stages": num_stages,
+            "chunk": chunk, "clenshaw": clenshaw}

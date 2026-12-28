@@ -1,1 +1,356 @@
-IiIiU1hQTCDigJQgRHVhbC1Eb21haW4gUHJvcGFnYXRpb24gTGF5ZXLvvIjlj4zln5/kvKDmkq3lsYLvvIxQMC0yIENvcmXvvIkKCuaMieeUqOaItyAyMDI2LTEyLTA4IOaWueahiO+8muato+W8j+aRkuW8gyBGRk4g5ZG95ZCN77yMU1hQTCDmmK8gRGlUIEJsb2NrIOWGhemDqOeLrOeri+eahOeJueW+geS8oOaSreiuoeeul+WxguOAggrmnKzmlofku7blj6rlrp7njrAgKipTWFBMIENvcmUg5Zub6YOo5YiGKirvvIzmmK/ni6znq4vmqKHlnZfvvJrkuI0gaW1wb3J0IHNha2lrb+OAgeS4jeaOpeato+W8j+WJjeWQkeOAgeS4jeaUuSBja3B044CCCgrlm5vpg6jliIbvvIjmlrnmoYggwqcy77yJ77yaCiAgMS4gU3BhdGlhbFJpcHBsZSAgICAgIOWxgOmDqCAzeDN4MyBEV0NvbnYgKyBTcGFjZSBNYXNr77yITWFzayDlj6rmjqfmnInmlYjojIPlm7TvvIzkuI3lhpLlhYXnnIHorqHnrpfvvIkKICAyLiBGdW5jdGlvbmFsUmlwcGxlICAgRyDkuKrlj6/lrabkuaDlip/og73nvqTkvZMgKyDkvY7np6nliqjmgIHogKblkIggQV9mKEMpICsg6YCJ5oup5oCnIFF1ZXJ5L0tWIEdhdGhlcgogIDMuIENyb3NzRG9tYWluQ291cGxpbmcg5Y+M5ZCR5pyJ55WM6LCD5Yi2IFDMg19zPVBfc+KKmSgxK86zX2bCt3RhbmgoUF9mKSkgLyBQzINfZiDlr7nnp7DvvIzOs+KIiCgwLDEpCiAgNC4gU3RhdGVVcGRhdGUgICAgICAgIOS4gOmYtuWNleatpSBRJz1RK2FscGhhwrdOb3JtKFBfU1hQTCnvvIzml6DlhajlsYDkuozpmLYgViDnirbmgIEKCuehrOe6puadn++8iOaWueahiCDCp+WNgS4xICsg55So5oi35p625p6E6ZOB5b6L77yJ77yaCiAgLSDkuI3mnoTlu7rlhajlsYAgTsOXTiDnqKDlr4bnqbrpl7TpgrvmjqXnn6npmLXvvJtQMCDkuI3lgZrlpJrova7kvKDmkq3jgIHkuI3kv53nlZkgVuOAggogIC0g5LiN5YGa5Lyg57ufIEZGTiDnmoQgRXhwYW5zaW9u4oaSQWN0aXZhdGlvbuKGkkNvbXByZXNzaW9u77yI5pegIDREIOaJqeW8oO+8ieOAggogIC0g5LiN5YGa6YCQIHRva2VuIOWkp+WeiyBHw5dHIOiApuWQiOefqemYte+8iOeUqOWFseS6q+S9juenqeiwg+WItu+8ieOAggogIC0gU3RlcC0wIOS4peagvOaBkuetie+8mm91dF9nYW1tYSDpm7botbfmraXvvIxQX1NYUEwg6L6T5Ye65LmYIHRhbmgob3V0X2dhbW1hKT0w44CCCiAgLSDpu5jorqTlvIDlkK/vvIxQWVJBR0FURV9TWFBMPTAg5oiWIGRpc2FibGUoKSDlj6/lm57mu5rjgIIKICAtIOWvuem9kCA0YjVzZHMgLyBTRFMgLyBTRFNYQ29uZmlnIOWPo+W+hO+8iGRpbSDmjIkgNjQg5a+56b2Q77yM5LiN5byV5YWlIFVWaVQg6K+t5LmJ77yJ44CCCgrmlbDmja7luIPlsYDvvJrovpPlhaUgW0IsRixILFcsRF3vvIjkv53nlZnml7bnqbrnvZHmoLzvvInmiJYgW0IsTixEXe+8iE49RipIKlfvvIzpnIDnu5kgZ3JpZO+8ieOAggoiIiIKZnJvbSBfX2Z1dHVyZV9fIGltcG9ydCBhbm5vdGF0aW9ucwoKaW1wb3J0IG1hdGgKaW1wb3J0IG9zCmZyb20gZGF0YWNsYXNzZXMgaW1wb3J0IGRhdGFjbGFzcwpmcm9tIHR5cGluZyBpbXBvcnQgT3B0aW9uYWwsIFR1cGxlCgppbXBvcnQgdG9yY2gKaW1wb3J0IHRvcmNoLm5uIGFzIG5uCmltcG9ydCB0b3JjaC5ubi5mdW5jdGlvbmFsIGFzIEYKCl9fYWxsX18gPSBbCiAgICAiU1hQTENvbmZpZyIsICJTcGF0aWFsUmlwcGxlIiwgIkZ1bmN0aW9uYWxSaXBwbGUiLAogICAgIkNyb3NzRG9tYWluQ291cGxpbmciLCAiU3RhdGVVcGRhdGUiLCAiU1hQTENvcmUiLApdCgoKZGVmIF9lbnZfb24obmFtZTogc3RyLCBkZWZhdWx0OiBib29sID0gVHJ1ZSkgLT4gYm9vbDoKICAgIHJhdyA9IHN0cihvcy5lbnZpcm9uLmdldChuYW1lLCAiMSIgaWYgZGVmYXVsdCBlbHNlICIwIikpLmxvd2VyKCkKICAgIHJldHVybiByYXcgbm90IGluICgiMCIsICJmYWxzZSIsICJubyIsICJvZmYiKQoKCkBkYXRhY2xhc3MKY2xhc3MgU1hQTENvbmZpZzoKICAgIGRpbTogaW50CiAgICBncm91cHM6IGludCA9IDggICAgICAgICAgICAgICAgICMg5Yqf6IO9576k5L2T5pWwIEfvvIznlLHlrqHorqHlkI7phY3nva7lhrPlrprvvIjkuI3lhpnmrbvor63kuYnvvIkKICAgIGdyb3VwX2RpbTogaW50ID0gNjQgICAgICAgICAgICAgIyDmr4/nvqTkvZPnu7TluqYgZF9n77yMRypkX2cgPD0gZGltCiAgICBrZXJuZWw6IGludCA9IDMgICAgICAgICAgICAgICAgICMgU3BhdGlhbCBSaXBwbGUgRFdDb252M0Qga2VybmVs77yIM3gzeDPvvIkKICAgIGFsaWduOiBpbnQgPSA2NCAgICAgICAgICAgICAgICAgIyBTRFMg5Y+j5b6EIDY0IOWvuem9kAogICAgY291cGxpbmdfcmFuazogaW50ID0gMTYgICAgICAgICAjIEFfZihDKSDkvY7np6nosIPliLbnmoTnp6nvvIjlhbHkuqvvvIzkuI3mmK/pgJAgdG9rZW7vvIkKICAgIGNvdXBsaW5nX2dhbW1hOiBmbG9hdCA9IDAuNSAgICAgIyDmnInnlYzosIPliLbluYXluqbkuIrnlYzvvIwwPGdhbW1hPDEKICAgIGRvbWFpbl9nYW1tYTogZmxvYXQgPSAwLjUgICAgICAgIyDlj4zln5/kuqTlj4nosIPliLbluYXluqbkuIrnlYwKICAgIGFscGhhX2luaXQ6IGZsb2F0ID0gMC4wICAgICAgICAgIyBTdGF0ZSBVcGRhdGUg6LW354K5IDAgLT4gU3RlcC0wIOaBkuetiQogICAgc2VsZWN0aW9uX3RvcGs6IGludCA9IDAgICAgICAgICAjIDA95LiN6KOB5YmqKOWFqOmHjyBidXQg5pegTsOXTuefqemYtSnvvJs+MD3pgInmi6nmgKcgR2F0aGVyCiAgICAjIDIwMjYtMTItMDggQUNU77ya5LiOIFNYUExTaGFkb3dDb25maWcuYWN0IC8gUFlSQUdBVEVfU1hQTF9BQ1Qg5ZCM5rqQ44CCCiAgICAjIOm7mOiupCBUcnVl77yb5pi+5byPIEZhbHNlIOaIliBlbnY9MCDml7YgY291cGxpbmcgZ2FtbWEg5Zue5Yiw5pen5Y+j5b6EIDAuOTk544CCCiAgICBhY3Q6IGJvb2wgPSBUcnVlCiAgICBlbmFibGVkOiBib29sID0gVHJ1ZQoKICAgIEBjbGFzc21ldGhvZAogICAgZGVmIGZyb21fZW52KGNscywgZGltOiBpbnQsIGdyb3VwczogaW50ID0gOCkgLT4gIlNYUExDb25maWciOgogICAgICAgIGEgPSBtYXgoMSwgaW50KGNscy5hbGlnbikpCiAgICAgICAgZCA9ICgoaW50KGRpbSkgKyBhIC0gMSkgLy8gYSkgKiBhCiAgICAgICAgZyA9IG1heCgxLCBpbnQoZ3JvdXBzKSkKICAgICAgICByZXR1cm4gY2xzKGRpbT1kLCBncm91cHM9ZywKICAgICAgICAgICAgICAgICAgIGVuYWJsZWQ9X2Vudl9vbigiUFlSQUdBVEVfU1hQTCIsIFRydWUpKQoKICAgIGRlZiBzdW1tYXJ5KHNlbGYpIC0+IGRpY3Q6CiAgICAgICAgcmV0dXJuIHsKICAgICAgICAgICAgImRpbSI6IHNlbGYuZGltLCAiZ3JvdXBzIjogc2VsZi5ncm91cHMsICJncm91cF9kaW0iOiBzZWxmLmdyb3VwX2RpbSwKICAgICAgICAgICAgImtlcm5lbCI6IHNlbGYua2VybmVsLCAiY291cGxpbmdfcmFuayI6IHNlbGYuY291cGxpbmdfcmFuaywKICAgICAgICAgICAgImRvbWFpbl9nYW1tYSI6IHNlbGYuZG9tYWluX2dhbW1hLAogICAgICAgICAgICAic3RhdGVfb3JkZXIiOiAxLCAicHJvcGFnYXRpb25fc3RlcHMiOiAxLAogICAgICAgICAgICAibm9fZ2xvYmFsX2FkamFjZW5jeSI6IFRydWUsICJub19mZm5fZXhwYW5zaW9uIjogVHJ1ZSwKICAgICAgICAgICAgImFjdCI6IHNlbGYuYWN0LCAiZW5hYmxlZCI6IHNlbGYuZW5hYmxlZCwKICAgICAgICB9CgoKY2xhc3MgU3BhdGlhbFJpcHBsZShubi5Nb2R1bGUpOgogICAgIiIi56m66Ze05raf5ryq77ya5bGA6YOoIDN4M3gzIERlcHRod2lzZSBDb252ICsgU3BhY2UgTWFza+OAggoKICAgIOazqOaEj++8muWNt+enr+eUn+aIkOWxgOmDqOS8oOaSreeJueW+ge+8jFNwYWNlIE1hc2sg5Y+q5o6n5Yi25pyJ5pWI6IyD5Zu077ybCiAgICDnnJ/mraPnnIHorqHnrpfpnaAgUmFzdGVyVGlsZS1YIOeahCBUaWxlIFBhY2tpbmfvvIhQMC0z77yJ77yM6L+Z6YeM5LiN5YaS5YWF44CCCiAgICDkuI3lgZrlhajlsYDnqbrpl7Tms6jmhI/lipvnn6npmLXjgIIKICAgICIiIgoKICAgIGRlZiBfX2luaXRfXyhzZWxmLCBjZmc6IFNYUExDb25maWcpOgogICAgICAgIHN1cGVyKCkuX19pbml0X18oKQogICAgICAgIHNlbGYuY2ZnID0gY2ZnCiAgICAgICAgayA9IGludChjZmcua2VybmVsKQogICAgICAgIGlmIGsgJSAyID09IDA6CiAgICAgICAgICAgIHJhaXNlIFZhbHVlRXJyb3IoZiJEV0NvbnYzRCBrZXJuZWwg5b+F6aG75Li65aWH5pWw77yM5b6X5YiwIHtrfSIpCiAgICAgICAgc2VsZi5kd2NvbnYgPSBubi5Db252M2QoY2ZnLmRpbSwgY2ZnLmRpbSwga2VybmVsX3NpemU9aywKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBwYWRkaW5nPWsgLy8gMiwgZ3JvdXBzPWNmZy5kaW0sIGJpYXM9RmFsc2UpCiAgICAgICAgc2VsZi5vdXQgPSBubi5MaW5lYXIoY2ZnLmRpbSwgY2ZnLmRpbSwgYmlhcz1GYWxzZSkKICAgICAgICAjIFN0ZXAtMCDmgZLnrYnvvJpvdXQg6Zu25Yid5aeL5YyW77yI5LiN5pivIEZGTiDmianlvKDvvIzlj6rmmK/lkIznu7TluqbmipXlvbHvvIkKICAgICAgICBubi5pbml0Lnplcm9zXyhzZWxmLm91dC53ZWlnaHQpCgogICAgZGVmIGZvcndhcmQoc2VsZiwgeDogdG9yY2guVGVuc29yLCBzcGFjZV9tYXNrOiBPcHRpb25hbFt0b3JjaC5UZW5zb3JdID0gTm9uZSwKICAgICAgICAgICAgICAgIGdyaWQ6IE9wdGlvbmFsW1R1cGxlW2ludCwgaW50LCBpbnRdXSA9IE5vbmUpIC0+IHRvcmNoLlRlbnNvcjoKICAgICAgICAiIiJ4OiBbQixGLEgsVyxEXSDmiJYgW0IsTixEXSgrZ3JpZCnjgILov5Tlm57lkIzlvaLkvKDmkq3nibnlvoHjgIIiIiIKICAgICAgICBpZiB4Lm5kaW0gPT0gMzoKICAgICAgICAgICAgaWYgZ3JpZCBpcyBOb25lOgogICAgICAgICAgICAgICAgcmFpc2UgVmFsdWVFcnJvcigiU3BhdGlhbFJpcHBsZSDovpPlhaUgW0IsTixEXSDml7blv4Xpobvmj5DkvpsgZ3JpZD0oRixILFcpIikKICAgICAgICAgICAgYiwgbiwgZCA9IHguc2hhcGUKICAgICAgICAgICAgZiwgaCwgdyA9IGdyaWQKICAgICAgICAgICAgaWYgbiAhPSBmICogaCAqIHc6CiAgICAgICAgICAgICAgICByYWlzZSBWYWx1ZUVycm9yKGYiTj17bn0gIT0gRipIKlc9e2YqaCp3fSIpCiAgICAgICAgICAgIHg1ID0geC5yZXNoYXBlKGIsIGYsIGgsIHcsIGQpCiAgICAgICAgICAgIGZsYXQgPSBUcnVlCiAgICAgICAgZWxpZiB4Lm5kaW0gPT0gNToKICAgICAgICAgICAgeDUgPSB4CiAgICAgICAgICAgIGZsYXQgPSBGYWxzZQogICAgICAgIGVsc2U6CiAgICAgICAgICAgIHJhaXNlIFZhbHVlRXJyb3IoZiJTcGF0aWFsUmlwcGxlIOi+k+WFpemhu+S4uiBbQixGLEgsVyxEXSDmiJYgW0IsTixEXe+8jOW+l+WIsCB7dHVwbGUoeC5zaGFwZSl9IikKICAgICAgICBiLCBmLCBoLCB3LCBkID0geDUuc2hhcGUKICAgICAgICBpZiBkICE9IHNlbGYuY2ZnLmRpbToKICAgICAgICAgICAgcmFpc2UgVmFsdWVFcnJvcihmIui+k+WFpee7tOW6piB7ZH0gIT0gY2ZnLmRpbSB7c2VsZi5jZmcuZGltfSIpCiAgICAgICAgIyBDb252M2Qg6ZyA6KaBIFtCLEQsRixILFddCiAgICAgICAgeSA9IHNlbGYuZHdjb252KHg1LnBlcm11dGUoMCwgNCwgMSwgMiwgMykpLnBlcm11dGUoMCwgMiwgMywgNCwgMSkKICAgICAgICB5ID0gc2VsZi5vdXQoeSkKICAgICAgICBpZiBzcGFjZV9tYXNrIGlzIG5vdCBOb25lOgogICAgICAgICAgICBtID0gc3BhY2VfbWFzawogICAgICAgICAgICBpZiBtLm5kaW0gPT0gNDoKICAgICAgICAgICAgICAgIG0gPSBtLnVuc3F1ZWV6ZSgtMSkKICAgICAgICAgICAgaWYgbS5uZGltICE9IDU6CiAgICAgICAgICAgICAgICByYWlzZSBWYWx1ZUVycm9yKGYic3BhY2VfbWFzayDpobvkuLogW0IsRixILFddIOaIliBbQixGLEgsVywxXe+8jOW+l+WIsCB7dHVwbGUobS5zaGFwZSl9IikKICAgICAgICAgICAgeSA9IHkgKiBtLnRvKHkuZHR5cGUpCiAgICAgICAgcmV0dXJuIHkucmVzaGFwZShiLCBmICogaCAqIHcsIGQpIGlmIGZsYXQgZWxzZSB5CgoKY2xhc3MgRnVuY3Rpb25hbFJpcHBsZShubi5Nb2R1bGUpOgogICAgIiIi5Yqf6IO95raf5ryq77yaRyDkuKrlj6/lrabkuaDlip/og73nvqTkvZMgKyDlhbHkuqvkvY7np6nliqjmgIHogKblkIggQV9mKEMpICsg6YCJ5oup5oCnIEdhdGhlcuOAggoKICAgIOS4jeaYryLpgJrpgZPliIbnu4QgKyBHYXRlIu+8mue+pOS9k+iBjOi0o+eUseiuree7g+W9ouaIkO+8jOS4jeehrOe8lueggeivreS5ieOAggogICAg5LiN5Li65q+P5LiqIHRva2VuIOW7uuWkp+Wei+iApuWQiOe9kee7nO+8m+ivreS5ieWinumHj+i1sOWFseS6q+S9juenqeaYoOWwhOOAggogICAgIiIiCgogICAgZGVmIF9faW5pdF9fKHNlbGYsIGNmZzogU1hQTENvbmZpZyk6CiAgICAgICAgc3VwZXIoKS5fX2luaXRfXygpCiAgICAgICAgc2VsZi5jZmcgPSBjZmcKICAgICAgICBnLCBkZywgZCA9IGNmZy5ncm91cHMsIGNmZy5ncm91cF9kaW0sIGNmZy5kaW0KICAgICAgICBpZiBnICogZGcgPiBkOgogICAgICAgICAgICByYWlzZSBWYWx1ZUVycm9yKGYiRypkX2c9e2cqZGd9ID4gZGltPXtkfe+8jOS4jeWFgeiuuCBGRk4g5byP5omp5bygIikKICAgICAgICBzZWxmLmdyb3VwX21hcCA9IG5uLkxpbmVhcihkLCBnICogZGcsIGJpYXM9RmFsc2UpCiAgICAgICAgc2VsZi5ncm91cF9vdXQgPSBubi5MaW5lYXIoZyAqIGRnLCBkLCBiaWFzPUZhbHNlKQogICAgICAgICMg5Z+656GA576k5L2T6ICm5ZCIIEFfZl4w77yaR8OXR++8iOe+pOS9k+e6p++8jOS4jeaYryB0b2tlbiDnuqfvvIkKICAgICAgICBzZWxmLmFfYmFzZSA9IG5uLlBhcmFtZXRlcih0b3JjaC56ZXJvcyhnLCBnKSkKICAgICAgICB3aXRoIHRvcmNoLm5vX2dyYWQoKToKICAgICAgICAgICAgc2VsZi5hX2Jhc2UuZmlsbF8oMS4wIC8gZykKICAgICAgICAjIOivreS5ieadoeS7tiBDIOeahOS9juenqeWinumHj++8mkNfZGltIC0+IHIgLT4gRypH77yI5YWx5Lqr77yJCiAgICAgICAgc2VsZi5jb25kX2Rvd24gPSBubi5MaW5lYXIoZCwgY2ZnLmNvdXBsaW5nX3JhbmssIGJpYXM9RmFsc2UpCiAgICAgICAgc2VsZi5jb25kX3VwID0gbm4uTGluZWFyKGNmZy5jb3VwbGluZ19yYW5rLCBnICogZywgYmlhcz1GYWxzZSkKICAgICAgICBubi5pbml0Lnplcm9zXyhzZWxmLmNvbmRfdXAud2VpZ2h0KQogICAgICAgIHNlbGYub3V0ID0gbm4uTGluZWFyKGQsIGQsIGJpYXM9RmFsc2UpCiAgICAgICAgbm4uaW5pdC56ZXJvc18oc2VsZi5vdXQud2VpZ2h0KQoKICAgIGRlZiBmb3J3YXJkKHNlbGYsIHg6IHRvcmNoLlRlbnNvciwgY29uZDogT3B0aW9uYWxbdG9yY2guVGVuc29yXSA9IE5vbmUsCiAgICAgICAgICAgICAgICBxdWVyeV9pZHg6IE9wdGlvbmFsW3RvcmNoLlRlbnNvcl0gPSBOb25lLAogICAgICAgICAgICAgICAga3ZfaWR4OiBPcHRpb25hbFt0b3JjaC5UZW5zb3JdID0gTm9uZSkgLT4gdG9yY2guVGVuc29yOgogICAgICAgICIiIng6IFtCLE4sRF3jgIJjb25kOiBbQixEXe+8iOWPr+mAieivreS5ieadoeS7tu+8ieOAgmlkeDogW0IsS10g6YCJ5oup5oCnIEdhdGhlcuOAgiIiIgogICAgICAgIGlmIHgubmRpbSAhPSAzOgogICAgICAgICAgICByYWlzZSBWYWx1ZUVycm9yKGYiRnVuY3Rpb25hbFJpcHBsZSDovpPlhaXpobvkuLogW0IsTixEXe+8jOW+l+WIsCB7dHVwbGUoeC5zaGFwZSl9IikKICAgICAgICBiLCBuLCBkID0geC5zaGFwZQogICAgICAgIGcsIGRnID0gc2VsZi5jZmcuZ3JvdXBzLCBzZWxmLmNmZy5ncm91cF9kaW0KICAgICAgICB6ID0gc2VsZi5ncm91cF9tYXAoeCkucmVzaGFwZShiLCBuLCBnLCBkZykKICAgICAgICAjIEFfZihDKSA9IEFfZl4wICsgzpRBX2YoQynvvIzkvY7np6nlhbHkuqvvvIzpnZ7pgJAgdG9rZW4KICAgICAgICBhID0gc2VsZi5hX2Jhc2UKICAgICAgICBpZiBjb25kIGlzIG5vdCBOb25lOgogICAgICAgICAgICBpZiBjb25kLm5kaW0gPT0gMjoKICAgICAgICAgICAgICAgIGMgPSBjb25kCiAgICAgICAgICAgIGVsaWYgY29uZC5uZGltID09IDM6CiAgICAgICAgICAgICAgICBjID0gY29uZC5tZWFuKGRpbT0xKQogICAgICAgICAgICBlbHNlOgogICAgICAgICAgICAgICAgcmFpc2UgVmFsdWVFcnJvcihmImNvbmQg6aG75Li6IFtCLERdIOaIliBbQixMLERd77yM5b6X5YiwIHt0dXBsZShjb25kLnNoYXBlKX0iKQogICAgICAgICAgICBkZWx0YSA9IHNlbGYuY29uZF91cChGLnNpbHUoc2VsZi5jb25kX2Rvd24oYykpKS5yZXNoYXBlKGIsIGcsIGcpCiAgICAgICAgICAgIGEgPSBhLnVuc3F1ZWV6ZSgwKSArIGRlbHRhICAgICAgICAgICAjIFtCLEcsR10KICAgICAgICAjIOe+pOS9k+mXtOS8oOaSre+8mnogQCBBXlTvvIjlj6rlnKggRyDnu7TvvIzml6AgTsOXTu+8iQogICAgICAgIGlmIGEuZGltKCkgPT0gMzoKICAgICAgICAgICAgenAgPSB0b3JjaC5laW5zdW0oImJuZ2QsYmdoLT5ibmhkIiwgeiwgYSkgICAgICAjIHpbQixOLEcsZGddLCBhW0IsRyxHXQogICAgICAgIGVsc2U6CiAgICAgICAgICAgIHpwID0gdG9yY2guZWluc3VtKCJibmdkLGdoLT5ibmhkIiwgeiwgYSkgICAgICAgIyBhW0csR10g576k5L2T57qn5YWx5LqrCiAgICAgICAgIyDpgInmi6nmgKcgUXVlcnkvS1YgR2F0aGVy77yI5pa55qGIIMKnMi4z77yJ77ya5LiN5a+55omA5pyJIHF1ZXJ5IOWBmuWFqOmHj+aTjeS9nAogICAgICAgIGlmIHF1ZXJ5X2lkeCBpcyBub3QgTm9uZToKICAgICAgICAgICAgaWYgcXVlcnlfaWR4Lm5kaW0gIT0gMjoKICAgICAgICAgICAgICAgIHJhaXNlIFZhbHVlRXJyb3IoInF1ZXJ5X2lkeCDpobvkuLogW0IsS10iKQogICAgICAgICAgICBrID0gcXVlcnlfaWR4LnNpemUoMSkKICAgICAgICAgICAgeGcgPSB4LmdhdGhlcigxLCBxdWVyeV9pZHgudW5zcXVlZXplKC0xKS5leHBhbmQoLTEsIC0xLCBkKSkKICAgICAgICAgICAgenAzID0genAucmVzaGFwZShiLCBuLCBnICogZGcpICAgIyBbQixOLEcqZGddIDNEIOWGjSBnYXRoZXIKICAgICAgICAgICAgemcgPSB6cDMuZ2F0aGVyKDEsIHF1ZXJ5X2lkeC51bnNxdWVlemUoLTEpLmV4cGFuZCgtMSwgLTEsIGcgKiBkZykpCiAgICAgICAgICAgIHkgPSBzZWxmLmdyb3VwX291dCh6ZykgKyB4ZwogICAgICAgICAgICAjIHNjYXR0ZXIg5Zue77ya5LuF5pu05paw6KKr6YCJ5Lit55qEIHF1ZXJ577yI5YW25L2Z5L2N572u5L+d5oyBIDAg5aKe6YeP77yJCiAgICAgICAgICAgIG91dCA9IHRvcmNoLnplcm9zX2xpa2UoeCkKICAgICAgICAgICAgb3V0LnNjYXR0ZXJfKDEsIHF1ZXJ5X2lkeC51bnNxdWVlemUoLTEpLmV4cGFuZCgtMSwgLTEsIGQpLCB5KQogICAgICAgICAgICByZXR1cm4gc2VsZi5vdXQob3V0KQogICAgICAgIHJldHVybiBzZWxmLm91dChzZWxmLmdyb3VwX291dCh6cC5yZXNoYXBlKGIsIG4sIGcgKiBkZykpKQoKCmNsYXNzIENyb3NzRG9tYWluQ291cGxpbmcobm4uTW9kdWxlKToKICAgICIiIuWPjOWfn+S6pOWPieiApuWQiO+8muacieeVjOWPjOWQkeiwg+WItu+8jOS4jeaYr+eugOWNleebuOWKoOOAggoKICAgIFDMg19zID0gUF9zIOKKmSAoMSArIM6zX3PCt3RhbmgoUHJvaihQX2YpKSkKICAgIFDMg19mID0gUF9mIOKKmSAoMSArIM6zX2bCt3RhbmgoUHJvaihQX3MpKSkKICAgIFBfU1hQTCA9IFDMg19zICsgUMyDX2YKICAgIM6zIOmAmui/hyB0YW5oIOWPguaVsOWMluS/neivgSB8zrN8IDwgMe+8jOmBv+WFjeW5heWAvOaXoOe6puadn+WinumVv+OAggogICAgIiIiCgogICAgZGVmIF9faW5pdF9fKHNlbGYsIGNmZzogU1hQTENvbmZpZyk6CiAgICAgICAgc3VwZXIoKS5fX2luaXRfXygpCiAgICAgICAgc2VsZi5jZmcgPSBjZmcKICAgICAgICBkID0gY2ZnLmRpbQogICAgICAgIHNlbGYuc19mcm9tX2YgPSBubi5MaW5lYXIoZCwgZCwgYmlhcz1GYWxzZSkKICAgICAgICBzZWxmLmZfZnJvbV9zID0gbm4uTGluZWFyKGQsIGQsIGJpYXM9RmFsc2UpCiAgICAgICAgc2VsZi5sb2dfZ2FtbWFfcyA9IG5uLlBhcmFtZXRlcih0b3JjaC50ZW5zb3IobWF0aC5sb2coY2ZnLmRvbWFpbl9nYW1tYSkpKQogICAgICAgIHNlbGYubG9nX2dhbW1hX2YgPSBubi5QYXJhbWV0ZXIodG9yY2gudGVuc29yKG1hdGgubG9nKGNmZy5kb21haW5fZ2FtbWEpKSkKICAgICAgICAjIDIwMjYtMTItMDggQUNUIOesrOS4gOWIgO+8iOm7mOiupOW8gO+8ie+8muaKiuecn+ato+WPguS4jiBTWFBMQ29yZSDliY3lkJHnmoTogKblkIjluYXluqYKICAgICAgICAjIOS7jiA8MC45OTkg5pS25YiwIDwwLjHvvIhUcnVzdFJlZ2lvbkNvdXBsaW5nLmFscGhhX21heO+8ie+8jOW5tuWKoCBjb3VwbGluZyB3YXJtdXDjgIIKICAgICAgICAjIOS5i+WJjeeahCBBQ1Qg5Y+q5Zyo54us56uL6ISa5pys6YeM566XIGxvc3PvvIzkuLvnur8gU1hQTENvcmUg55qEIHJobyDku43lj6/mlL7lpKfliLAgMS4xOO+8jAogICAgICAgICMg5bGe5LqO5a2k5YS/5qih5Z2X44CC6L+Z6YeM5omN5pivIHJobyDnuqbmnZ/nnJ/mraPnlJ/mlYjnmoTkvY3nva7jgIIKICAgICAgICAjIOWbnua7mu+8mlBZUkFHQVRFX1NYUExfQUNUPTAg4oaSIGdhbW1hX2NhcD0wLjk5OeOAgXdhcm11cD0x77yI5pen6KGM5Li66YCQ5L2N5LiA6Ie077yJ44CCCiAgICAgICAgc2VsZi5hY3Rfb24gPSBib29sKGdldGF0dHIoY2ZnLCAiYWN0IiwgVHJ1ZSkpIGFuZCBfZW52X29uKCJQWVJBR0FURV9TWFBMX0FDVCIsIFRydWUpCiAgICAgICAgc2VsZi5nYW1tYV9jYXAgPSAwLjEgaWYgc2VsZi5hY3Rfb24gZWxzZSAwLjk5OQogICAgICAgIHNlbGYud2FybXVwX3N0ZXBzID0gbWF4KDEsIGludChmbG9hdChvcy5lbnZpcm9uLmdldCgKICAgICAgICAgICAgIlBZUkFHQVRFX1NYUExfQUNUX1dBUk1VUF9GUkFDIiwgIjAuMiIpKSAqIDEwMCkpCgogICAgQHByb3BlcnR5CiAgICBkZWYgZ2FtbWFfcyhzZWxmKSAtPiB0b3JjaC5UZW5zb3I6CiAgICAgICAgIyBBQ1TvvJowIDwgZ2FtbWEgPCAwLjHvvJvml6fooYzkuLrvvJowIDwgZ2FtbWEgPCAwLjk5OQogICAgICAgIGlmIHNlbGYuYWN0X29uOgogICAgICAgICAgICByZXR1cm4gdG9yY2guc2lnbW9pZChzZWxmLmxvZ19nYW1tYV9zKSAqIHNlbGYuZ2FtbWFfY2FwCiAgICAgICAgcmV0dXJuIHRvcmNoLnNpZ21vaWQoc2VsZi5sb2dfZ2FtbWFfcykgKiAwLjk5OSArIDFlLTQKCiAgICBAcHJvcGVydHkKICAgIGRlZiBnYW1tYV9mKHNlbGYpIC0+IHRvcmNoLlRlbnNvcjoKICAgICAgICBpZiBzZWxmLmFjdF9vbjoKICAgICAgICAgICAgcmV0dXJuIHRvcmNoLnNpZ21vaWQoc2VsZi5sb2dfZ2FtbWFfZikgKiBzZWxmLmdhbW1hX2NhcAogICAgICAgIHJldHVybiB0b3JjaC5zaWdtb2lkKHNlbGYubG9nX2dhbW1hX2YpICogMC45OTkgKyAxZS00CgogICAgZGVmIGZvcndhcmQoc2VsZiwgcF9zOiB0b3JjaC5UZW5zb3IsIHBfZjogdG9yY2guVGVuc29yLAogICAgICAgICAgICAgICAgc3RlcDogaW50ID0gMCkgLT4gVHVwbGVbdG9yY2guVGVuc29yLCB0b3JjaC5UZW5zb3IsIGRpY3RdOgogICAgICAgIGlmIHBfcy5zaGFwZSAhPSBwX2Yuc2hhcGU6CiAgICAgICAgICAgIHJhaXNlIFZhbHVlRXJyb3IoZiLlj4zln5/lvaLnirblv4XpobvkuIDoh7TvvJp7dHVwbGUocF9zLnNoYXBlKX0gdnMge3R1cGxlKHBfZi5zaGFwZSl9IikKICAgICAgICBncywgZ2YgPSBzZWxmLmdhbW1hX3MudG8ocF9zLmR0eXBlKSwgc2VsZi5nYW1tYV9mLnRvKHBfZi5kdHlwZSkKICAgICAgICAjIEFDVCBjb3VwbGluZyB3YXJtdXDvvJrliY0gMjAlIOatpeS7jiAwIOe6v+aAp+WNh+WIsCAx77yM6Ziy5pep5pyf6ICm5ZCI5pS+5aSnCiAgICAgICAgZyA9IG1pbigxLjAsIChpbnQoc3RlcCkgKyAxKSAvIGZsb2F0KHNlbGYud2FybXVwX3N0ZXBzKSkgaWYgc2VsZi5hY3Rfb24gZWxzZSAxLjAKICAgICAgICBtcyA9IDEuMCArIGcgKiBncyAqIHRvcmNoLnRhbmgoc2VsZi5zX2Zyb21fZihwX2YpKQogICAgICAgIG1mID0gMS4wICsgZyAqIGdmICogdG9yY2gudGFuaChzZWxmLmZfZnJvbV9zKHBfcykpCiAgICAgICAgcHMsIHBmID0gcF9zICogbXMsIHBfZiAqIG1mCiAgICAgICAgIyBUZWxlbWV0cnnvvJpSTVMg5pS+5aSn5q+UIM+BX3MgLyDPgV9m77yM6Ziy6ICm5ZCI5aSx5o6n44CCCiAgICAgICAgIyAuaXRlbSgpIOinpuWPkSBHUFUtPkNQVSDlkIzmraXvvIhDRkcg5Y+M5YiG5pSvIDMwIOWxgiB+MjQwIOasoS/mraXvvInvvJvmjqjnkIbmnJ/ot7Pov4fjgIIKICAgICAgICBpZiBzZWxmLnRyYWluaW5nIGFuZCBnZXRhdHRyKHNlbGYsICJjb2xsZWN0X3RlbGVtZXRyeSIsIFRydWUpOgogICAgICAgICAgICBlcHMgPSAxZS02CiAgICAgICAgICAgIHJob19zID0gKHBzLmZsb2F0KCkuc3F1YXJlKCkubWVhbigpLnNxcnQoKSAvIChwX3MuZmxvYXQoKS5zcXVhcmUoKS5tZWFuKCkuc3FydCgpICsgZXBzKSkuaXRlbSgpCiAgICAgICAgICAgIHJob19mID0gKHBmLmZsb2F0KCkuc3F1YXJlKCkubWVhbigpLnNxcnQoKSAvIChwX2YuZmxvYXQoKS5zcXVhcmUoKS5tZWFuKCkuc3FydCgpICsgZXBzKSkuaXRlbSgpCiAgICAgICAgICAgIHJldHVybiBwcywgcGYsIHsicmhvX3MiOiByaG9fcywgInJob19mIjogcmhvX2YsCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAiZ2FtbWFfcyI6IGZsb2F0KGdzLml0ZW0oKSksICJnYW1tYV9mIjogZmxvYXQoZ2YuaXRlbSgpKSwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICJjb3VwbGluZ193YXJtdXAiOiBnfQogICAgICAgIHJldHVybiBwcywgcGYsIHsicmhvX3MiOiAxLjAsICJyaG9fZiI6IDEuMCwKICAgICAgICAgICAgICAgICAgICAgICAgImdhbW1hX3MiOiAwLjAsICJnYW1tYV9mIjogMC4wLAogICAgICAgICAgICAgICAgICAgICAgICAiY291cGxpbmdfd2FybXVwIjogZ30KCgpjbGFzcyBTdGF0ZVVwZGF0ZShubi5Nb2R1bGUpOgogICAgIiIi5LiA6Zi25Y2V5q2l54q25oCB5pu05paw77yaUScgPSBRICsgYWxwaGEgKiBOb3JtKFBfU1hQTCnjgIIKCiAgICBhbHBoYSDnlLEgdGFuaChsb2dfYWxwaGEpIOWPguaVsOWMluW5tuS/neaMgeWwj+W5heW6pu+8m2xvZ19hbHBoYSDotbfngrkgLWluZiDlr7nlupQgYWxwaGE9MAogICAg4oaSIFN0ZXAtMCDkuKXmoLzmgZLnrYnjgILkuI3kv53nlZnlhajlsYDkuozpmLbpgJ/luqbnirbmgIEgVuOAggogICAgIiIiCgogICAgZGVmIF9faW5pdF9fKHNlbGYsIGNmZzogU1hQTENvbmZpZyk6CiAgICAgICAgc3VwZXIoKS5fX2luaXRfXygpCiAgICAgICAgc2VsZi5jZmcgPSBjZmcKICAgICAgICBzZWxmLmxvZ19hbHBoYSA9IG5uLlBhcmFtZXRlcih0b3JjaC50ZW5zb3IoLTYuMCkpICAjIHRhbmgoLTYp4omILTEsIOeUqCBzb2Z0cGx1cyDmm7TnqLMKICAgICAgICAjIOeUqCBzb2Z0cGx1cyDkv53or4EgYWxwaGE+MCDkuJTotbfngrnmjqXov5EgMAogICAgICAgIHdpdGggdG9yY2gubm9fZ3JhZCgpOgogICAgICAgICAgICBzZWxmLmxvZ19hbHBoYS5maWxsXygtNi4wKQogICAgICAgIHNlbGYubm9ybSA9IG5uLkxheWVyTm9ybShjZmcuZGltLCBlbGVtZW50d2lzZV9hZmZpbmU9RmFsc2UpCgogICAgQHByb3BlcnR5CiAgICBkZWYgYWxwaGEoc2VsZikgLT4gdG9yY2guVGVuc29yOgogICAgICAgIHJldHVybiBGLnNvZnRwbHVzKHNlbGYubG9nX2FscGhhKQoKICAgIGRlZiBmb3J3YXJkKHNlbGYsIHE6IHRvcmNoLlRlbnNvciwgcF9zeHBsOiB0b3JjaC5UZW5zb3IpIC0+IHRvcmNoLlRlbnNvcjoKICAgICAgICBpZiBxLnNoYXBlICE9IHBfc3hwbC5zaGFwZToKICAgICAgICAgICAgcmFpc2UgVmFsdWVFcnJvcihmIueKtuaAgeW9oueKtuS4jeS4gOiHtO+8mnt0dXBsZShxLnNoYXBlKX0gdnMge3R1cGxlKHBfc3hwbC5zaGFwZSl9IikKICAgICAgICBhID0gc2VsZi5hbHBoYS50byhxLmR0eXBlKQogICAgICAgIHJldHVybiBxICsgYSAqIHNlbGYubm9ybShwX3N4cGwpCgoKY2xhc3MgU1hQTENvcmUobm4uTW9kdWxlKToKICAgICIiIlNYUEwg5Zub6YOo5YiG57uE5ZCI77yIUDAtMiBDb3Jl77yJ44CCCgogICAg54us56uL5qih5Z2X77ya5LiN5o6l5q2j5byP5YmN5ZCR44CC6buY6K6k5byA5ZCv77ybZGlzYWJsZSgpIC8gUFlSQUdBVEVfU1hQTD0wIOWbnua7muOAggogICAgU3RlcC0w77yaU3BhdGlhbFJpcHBsZS5vdXQgLyBGdW5jdGlvbmFsUmlwcGxlLm91dCDpm7bliJ3lp4vljJYgKyBTdGF0ZVVwZGF0ZS5hbHBoYeKJiDAKICAgICAgICAgICAg4oaSIFBfU1hQTCDmlbDlgLzotKHnjK4g4omIIDDvvIxRJyDiiYggUe+8iOS4peagvOaBkuetieeUsSBzZWxmdGVzdCDmlq3oqIDvvInjgIIKICAgICIiIgoKICAgIGRlZiBfX2luaXRfXyhzZWxmLCBjZmc6IFNYUExDb25maWcpOgogICAgICAgIHN1cGVyKCkuX19pbml0X18oKQogICAgICAgIHNlbGYuY2ZnID0gY2ZnCiAgICAgICAgc2VsZi5zcGF0aWFsID0gU3BhdGlhbFJpcHBsZShjZmcpCiAgICAgICAgc2VsZi5mdW5jdGlvbmFsID0gRnVuY3Rpb25hbFJpcHBsZShjZmcpCiAgICAgICAgc2VsZi5jb3VwbGluZyA9IENyb3NzRG9tYWluQ291cGxpbmcoY2ZnKQogICAgICAgIHNlbGYudXBkYXRlID0gU3RhdGVVcGRhdGUoY2ZnKQogICAgICAgIHNlbGYuZW5hYmxlZCA9IGJvb2woY2ZnLmVuYWJsZWQpCiAgICAgICAgc2VsZi50ZWxlbWV0cnk6IGRpY3QgPSB7fQoKICAgIGRlZiBkaXNhYmxlKHNlbGYpIC0+ICJTWFBMQ29yZSI6CiAgICAgICAgc2VsZi5lbmFibGVkID0gRmFsc2UKICAgICAgICByZXR1cm4gc2VsZgoKICAgIGRlZiBlbmFibGUoc2VsZikgLT4gIlNYUExDb3JlIjoKICAgICAgICBzZWxmLmVuYWJsZWQgPSBUcnVlCiAgICAgICAgcmV0dXJuIHNlbGYKCiAgICBkZWYgZm9yd2FyZChzZWxmLCB4OiB0b3JjaC5UZW5zb3IsIGNvbmQ6IE9wdGlvbmFsW3RvcmNoLlRlbnNvcl0gPSBOb25lLAogICAgICAgICAgICAgICAgc3BhY2VfbWFzazogT3B0aW9uYWxbdG9yY2guVGVuc29yXSA9IE5vbmUsCiAgICAgICAgICAgICAgICBncmlkOiBPcHRpb25hbFtUdXBsZVtpbnQsIGludCwgaW50XV0gPSBOb25lLAogICAgICAgICAgICAgICAgcXVlcnlfaWR4OiBPcHRpb25hbFt0b3JjaC5UZW5zb3JdID0gTm9uZSwKICAgICAgICAgICAgICAgIGt2X2lkeDogT3B0aW9uYWxbdG9yY2guVGVuc29yXSA9IE5vbmUsCiAgICAgICAgICAgICAgICBzdGVwOiBpbnQgPSAwKSAtPiB0b3JjaC5UZW5zb3I6CiAgICAgICAgIiIieDogW0IsRixILFcsRF0g5oiWIFtCLE4sRF0oK2dyaWQp44CC6L+U5Zue5ZCM5b2i5pu05paw5ZCO55qE54q25oCB44CCCgogICAgICAgIHN0ZXAg5LuF55So5LqOIEFDVCBjb3VwbGluZyB3YXJtdXDvvJvpu5jorqQgMCDkv53mjIHml6fosIPnlKjmlrnooYzkuLrjgIIKICAgICAgICAiIiIKICAgICAgICBpZiBub3Qgc2VsZi5lbmFibGVkOgogICAgICAgICAgICByZXR1cm4geAogICAgICAgIGZsYXQgPSAoeC5uZGltID09IDMpCiAgICAgICAgaWYgZmxhdDoKICAgICAgICAgICAgYiwgbiwgZCA9IHguc2hhcGUKICAgICAgICAgICAgaWYgZ3JpZCBpcyBOb25lOgogICAgICAgICAgICAgICAgcmFpc2UgVmFsdWVFcnJvcigiU1hQTENvcmUg6L6T5YWlIFtCLE4sRF0g5pe25b+F6aG75o+Q5L6bIGdyaWQ9KEYsSCxXKSIpCiAgICAgICAgICAgIGYsIGgsIHcgPSBncmlkCiAgICAgICAgZWxzZToKICAgICAgICAgICAgYiwgZiwgaCwgdywgZCA9IHguc2hhcGUKICAgICAgICAgICAgbiA9IGYgKiBoICogdwogICAgICAgIHhmID0geC5yZXNoYXBlKGIsIG4sIGQpCiAgICAgICAgcF9zID0gc2VsZi5zcGF0aWFsKHhmLCBzcGFjZV9tYXNrPXNwYWNlX21hc2ssIGdyaWQ9KGYsIGgsIHcpKQogICAgICAgIHBfZiA9IHNlbGYuZnVuY3Rpb25hbCh4ZiwgY29uZD1jb25kLCBxdWVyeV9pZHg9cXVlcnlfaWR4LCBrdl9pZHg9a3ZfaWR4KQogICAgICAgIHBzLCBwZiwgdGVsID0gc2VsZi5jb3VwbGluZyhwX3MsIHBfZiwgc3RlcD1zdGVwKQogICAgICAgICMg5L6bIEFDVCDmipfloYznvKkgbG9zc++8iFZJQ1JlZyAvIFNJR1JlZyAvIOato+S6pO+8ieivu+WPluWPjOWfn+aKleW9se+8jAogICAgICAgICMg5L+d55WZ6K6h566X5Zu+77yIc2hhZG93IOWPjeS8oOWPquabtOaWsCBTWFBML0FDVCDoh6rlt7HnmoTlj4LmlbDvvInjgIIKICAgICAgICAjIOaOqOeQhihldmFsKeacn+aXoOmcgOi/meS6m+WujOaVtCBbQixOLERdIOaKleW9see8k+WtmO+8m+ino+mZpOW8leeUqOmBv+WFjemAkOWxguaYvuWtmOeVmeWtmOOAggogICAgICAgIGlmIHNlbGYudHJhaW5pbmcgYW5kIGdldGF0dHIoc2VsZiwgImNhcHR1cmVfcHJvamVjdGlvbnMiLCBUcnVlKToKICAgICAgICAgICAgc2VsZi5sYXN0X3Bfcywgc2VsZi5sYXN0X3BfZiA9IHBzLCBwZgogICAgICAgIGVsc2U6CiAgICAgICAgICAgIHNlbGYubGFzdF9wX3MgPSBOb25lCiAgICAgICAgICAgIHNlbGYubGFzdF9wX2YgPSBOb25lCiAgICAgICAgcF9zeHBsID0gcHMgKyBwZgogICAgICAgIHNlbGYudGVsZW1ldHJ5ID0geyJyaG9fcyI6IHRlbFsicmhvX3MiXSwgInJob19mIjogdGVsWyJyaG9fZiJdLAogICAgICAgICAgICAgICAgICAgICAgICAgICJjb3VwbGluZ193YXJtdXAiOiB0ZWwuZ2V0KCJjb3VwbGluZ193YXJtdXAiLCAxLjApLAogICAgICAgICAgICAgICAgICAgICAgICAgICJhY3RpdmVfY292ZXJhZ2UiOiAxLjAgaWYgcXVlcnlfaWR4IGlzIE5vbmUKICAgICAgICAgICAgICAgICAgICAgICAgICBlbHNlIGZsb2F0KHF1ZXJ5X2lkeC5udW1lbCgpKSAvIG1heCgxLCBiICogbil9CiAgICAgICAgeSA9IHNlbGYudXBkYXRlKHhmLCBwX3N4cGwpCiAgICAgICAgcmV0dXJuIHkucmVzaGFwZShiLCBmLCBoLCB3LCBkKSBpZiBub3QgZmxhdCBlbHNlIHkK
+"""SXPL — Dual-Domain Propagation Layer（双域传播层，P0-2 Core）
+
+按用户 2026-12-08 方案：正式摒弃 FFN 命名，SXPL 是 DiT Block 内部独立的特征传播计算层。
+本文件只实现 **SXPL Core 四部分**，是独立模块：不 import sakiko、不接正式前向、不改 ckpt。
+
+四部分（方案 §2）：
+  1. SpatialRipple      局部 3x3x3 DWConv + Space Mask（Mask 只控有效范围，不冒充省计算）
+  2. FunctionalRipple   G 个可学习功能群体 + 低秩动态耦合 A_f(C) + 选择性 Query/KV Gather
+  3. CrossDomainCoupling 双向有界调制 P̃_s=P_s⊙(1+γ_f·tanh(P_f)) / P̃_f 对称，γ∈(0,1)
+  4. StateUpdate        一阶单步 Q'=Q+alpha·Norm(P_SXPL)，无全局二阶 V 状态
+
+硬约束（方案 §十.1 + 用户架构铁律）：
+  - 不构建全局 N×N 稠密空间邻接矩阵；P0 不做多轮传播、不保留 V。
+  - 不做传统 FFN 的 Expansion→Activation→Compression（无 4D 扩张）。
+  - 不做逐 token 大型 G×G 耦合矩阵（用共享低秩调制）。
+  - Step-0 严格恒等：out_gamma 零起步，P_SXPL 输出乘 tanh(out_gamma)=0。
+  - 默认开启，PYRAGATE_SXPL=0 或 disable() 可回滚。
+  - 对齐 4b5sds / SDS / SDSXConfig 口径（dim 按 64 对齐，不引入 UViT 语义）。
+
+数据布局：输入 [B,F,H,W,D]（保留时空网格）或 [B,N,D]（N=F*H*W，需给 grid）。
+"""
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass
+from typing import Optional, Tuple
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+__all__ = [
+    "SXPLConfig", "SpatialRipple", "FunctionalRipple",
+    "CrossDomainCoupling", "StateUpdate", "SXPLCore",
+]
+
+
+def _env_on(name: str, default: bool = True) -> bool:
+    raw = str(os.environ.get(name, "1" if default else "0")).lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+@dataclass
+class SXPLConfig:
+    dim: int
+    groups: int = 8                 # 功能群体数 G，由审计后配置决定（不写死语义）
+    group_dim: int = 64             # 每群体维度 d_g，G*d_g <= dim
+    kernel: int = 3                 # Spatial Ripple DWConv3D kernel（3x3x3）
+    align: int = 64                 # SDS 口径 64 对齐
+    coupling_rank: int = 16         # A_f(C) 低秩调制的秩（共享，不是逐 token）
+    coupling_gamma: float = 0.5     # 有界调制幅度上界，0<gamma<1
+    domain_gamma: float = 0.5       # 双域交叉调制幅度上界
+    alpha_init: float = 0.0         # State Update 起点 0 -> Step-0 恒等
+    selection_topk: int = 0         # 0=不裁剪(全量 but 无N×N矩阵)；>0=选择性 Gather
+    # 2026-12-08 ACT：与 SXPLShadowConfig.act / PYRAGATE_SXPL_ACT 同源。
+    # 默认 True；显式 False 或 env=0 时 coupling gamma 回到旧口径 0.999。
+    act: bool = True
+    enabled: bool = True
+
+    @classmethod
+    def from_env(cls, dim: int, groups: int = 8) -> "SXPLConfig":
+        a = max(1, int(cls.align))
+        d = ((int(dim) + a - 1) // a) * a
+        g = max(1, int(groups))
+        return cls(dim=d, groups=g,
+                   enabled=_env_on("PYRAGATE_SXPL", True))
+
+    def summary(self) -> dict:
+        return {
+            "dim": self.dim, "groups": self.groups, "group_dim": self.group_dim,
+            "kernel": self.kernel, "coupling_rank": self.coupling_rank,
+            "domain_gamma": self.domain_gamma,
+            "state_order": 1, "propagation_steps": 1,
+            "no_global_adjacency": True, "no_ffn_expansion": True,
+            "act": self.act, "enabled": self.enabled,
+        }
+
+
+class SpatialRipple(nn.Module):
+    """空间涟漪：局部 3x3x3 Depthwise Conv + Space Mask。
+
+    注意：卷积生成局部传播特征，Space Mask 只控制有效范围；
+    真正省计算靠 RasterTile-X 的 Tile Packing（P0-3），这里不冒充。
+    不做全局空间注意力矩阵。
+    """
+
+    def __init__(self, cfg: SXPLConfig):
+        super().__init__()
+        self.cfg = cfg
+        k = int(cfg.kernel)
+        if k % 2 == 0:
+            raise ValueError(f"DWConv3D kernel 必须为奇数，得到 {k}")
+        self.dwconv = nn.Conv3d(cfg.dim, cfg.dim, kernel_size=k,
+                                padding=k // 2, groups=cfg.dim, bias=False)
+        self.out = nn.Linear(cfg.dim, cfg.dim, bias=False)
+        # Step-0 恒等：out 零初始化（不是 FFN 扩张，只是同维度投影）
+        nn.init.zeros_(self.out.weight)
+
+    def forward(self, x: torch.Tensor, space_mask: Optional[torch.Tensor] = None,
+                grid: Optional[Tuple[int, int, int]] = None) -> torch.Tensor:
+        """x: [B,F,H,W,D] 或 [B,N,D](+grid)。返回同形传播特征。"""
+        if x.ndim == 3:
+            if grid is None:
+                raise ValueError("SpatialRipple 输入 [B,N,D] 时必须提供 grid=(F,H,W)")
+            b, n, d = x.shape
+            f, h, w = grid
+            if n != f * h * w:
+                raise ValueError(f"N={n} != F*H*W={f*h*w}")
+            x5 = x.reshape(b, f, h, w, d)
+            flat = True
+        elif x.ndim == 5:
+            x5 = x
+            flat = False
+        else:
+            raise ValueError(f"SpatialRipple 输入须为 [B,F,H,W,D] 或 [B,N,D]，得到 {tuple(x.shape)}")
+        b, f, h, w, d = x5.shape
+        if d != self.cfg.dim:
+            raise ValueError(f"输入维度 {d} != cfg.dim {self.cfg.dim}")
+        # Conv3d 需要 [B,D,F,H,W]
+        y = self.dwconv(x5.permute(0, 4, 1, 2, 3)).permute(0, 2, 3, 4, 1)
+        y = self.out(y)
+        if space_mask is not None:
+            m = space_mask
+            if m.ndim == 4:
+                m = m.unsqueeze(-1)
+            if m.ndim != 5:
+                raise ValueError(f"space_mask 须为 [B,F,H,W] 或 [B,F,H,W,1]，得到 {tuple(m.shape)}")
+            y = y * m.to(y.dtype)
+        return y.reshape(b, f * h * w, d) if flat else y
+
+
+class FunctionalRipple(nn.Module):
+    """功能涟漪：G 个可学习功能群体 + 共享低秩动态耦合 A_f(C) + 选择性 Gather。
+
+    不是"通道分组 + Gate"：群体职责由训练形成，不硬编码语义。
+    不为每个 token 建大型耦合网络；语义增量走共享低秩映射。
+    """
+
+    def __init__(self, cfg: SXPLConfig):
+        super().__init__()
+        self.cfg = cfg
+        g, dg, d = cfg.groups, cfg.group_dim, cfg.dim
+        if g * dg > d:
+            raise ValueError(f"G*d_g={g*dg} > dim={d}，不允许 FFN 式扩张")
+        self.group_map = nn.Linear(d, g * dg, bias=False)
+        self.group_out = nn.Linear(g * dg, d, bias=False)
+        # 基础群体耦合 A_f^0：G×G（群体级，不是 token 级）
+        self.a_base = nn.Parameter(torch.zeros(g, g))
+        with torch.no_grad():
+            self.a_base.fill_(1.0 / g)
+        # 语义条件 C 的低秩增量：C_dim -> r -> G*G（共享）
+        self.cond_down = nn.Linear(d, cfg.coupling_rank, bias=False)
+        self.cond_up = nn.Linear(cfg.coupling_rank, g * g, bias=False)
+        nn.init.zeros_(self.cond_up.weight)
+        self.out = nn.Linear(d, d, bias=False)
+        nn.init.zeros_(self.out.weight)
+
+    def forward(self, x: torch.Tensor, cond: Optional[torch.Tensor] = None,
+                query_idx: Optional[torch.Tensor] = None,
+                kv_idx: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """x: [B,N,D]。cond: [B,D]（可选语义条件）。idx: [B,K] 选择性 Gather。"""
+        if x.ndim != 3:
+            raise ValueError(f"FunctionalRipple 输入须为 [B,N,D]，得到 {tuple(x.shape)}")
+        b, n, d = x.shape
+        g, dg = self.cfg.groups, self.cfg.group_dim
+        z = self.group_map(x).reshape(b, n, g, dg)
+        # A_f(C) = A_f^0 + ΔA_f(C)，低秩共享，非逐 token
+        a = self.a_base
+        if cond is not None:
+            if cond.ndim == 2:
+                c = cond
+            elif cond.ndim == 3:
+                c = cond.mean(dim=1)
+            else:
+                raise ValueError(f"cond 须为 [B,D] 或 [B,L,D]，得到 {tuple(cond.shape)}")
+            delta = self.cond_up(F.silu(self.cond_down(c))).reshape(b, g, g)
+            a = a.unsqueeze(0) + delta           # [B,G,G]
+        # 群体间传播：z @ A^T（只在 G 维，无 N×N）
+        if a.dim() == 3:
+            zp = torch.einsum("bngd,bgh->bnhd", z, a)      # z[B,N,G,dg], a[B,G,G]
+        else:
+            zp = torch.einsum("bngd,gh->bnhd", z, a)       # a[G,G] 群体级共享
+        # 选择性 Query/KV Gather（方案 §2.3）：不对所有 query 做全量操作
+        if query_idx is not None:
+            if query_idx.ndim != 2:
+                raise ValueError("query_idx 须为 [B,K]")
+            k = query_idx.size(1)
+            xg = x.gather(1, query_idx.unsqueeze(-1).expand(-1, -1, d))
+            zp3 = zp.reshape(b, n, g * dg)   # [B,N,G*dg] 3D 再 gather
+            zg = zp3.gather(1, query_idx.unsqueeze(-1).expand(-1, -1, g * dg))
+            y = self.group_out(zg) + xg
+            # scatter 回：仅更新被选中的 query（其余位置保持 0 增量）
+            out = torch.zeros_like(x)
+            out.scatter_(1, query_idx.unsqueeze(-1).expand(-1, -1, d), y)
+            return self.out(out)
+        return self.out(self.group_out(zp.reshape(b, n, g * dg)))
+
+
+class CrossDomainCoupling(nn.Module):
+    """双域交叉耦合：有界双向调制，不是简单相加。
+
+    P̃_s = P_s ⊙ (1 + γ_s·tanh(Proj(P_f)))
+    P̃_f = P_f ⊙ (1 + γ_f·tanh(Proj(P_s)))
+    P_SXPL = P̃_s + P̃_f
+    γ 通过 tanh 参数化保证 |γ| < 1，避免幅值无约束增长。
+    """
+
+    def __init__(self, cfg: SXPLConfig):
+        super().__init__()
+        self.cfg = cfg
+        d = cfg.dim
+        self.s_from_f = nn.Linear(d, d, bias=False)
+        self.f_from_s = nn.Linear(d, d, bias=False)
+        self.log_gamma_s = nn.Parameter(torch.tensor(math.log(cfg.domain_gamma)))
+        self.log_gamma_f = nn.Parameter(torch.tensor(math.log(cfg.domain_gamma)))
+        # 2026-12-08 ACT 第一刀（默认开）：把真正参与 SXPLCore 前向的耦合幅度
+        # 从 <0.999 收到 <0.1（TrustRegionCoupling.alpha_max），并加 coupling warmup。
+        # 之前的 ACT 只在独立脚本里算 loss，主线 SXPLCore 的 rho 仍可放大到 1.18，
+        # 属于孤儿模块。这里才是 rho 约束真正生效的位置。
+        # 回滚：PYRAGATE_SXPL_ACT=0 → gamma_cap=0.999、warmup=1（旧行为逐位一致）。
+        self.act_on = bool(getattr(cfg, "act", True)) and _env_on("PYRAGATE_SXPL_ACT", True)
+        self.gamma_cap = 0.1 if self.act_on else 0.999
+        self.warmup_steps = max(1, int(float(os.environ.get(
+            "PYRAGATE_SXPL_ACT_WARMUP_FRAC", "0.2")) * 100))
+
+    @property
+    def gamma_s(self) -> torch.Tensor:
+        # ACT：0 < gamma < 0.1；旧行为：0 < gamma < 0.999
+        if self.act_on:
+            return torch.sigmoid(self.log_gamma_s) * self.gamma_cap
+        return torch.sigmoid(self.log_gamma_s) * 0.999 + 1e-4
+
+    @property
+    def gamma_f(self) -> torch.Tensor:
+        if self.act_on:
+            return torch.sigmoid(self.log_gamma_f) * self.gamma_cap
+        return torch.sigmoid(self.log_gamma_f) * 0.999 + 1e-4
+
+    def forward(self, p_s: torch.Tensor, p_f: torch.Tensor,
+                step: int = 0) -> Tuple[torch.Tensor, torch.Tensor, dict]:
+        if p_s.shape != p_f.shape:
+            raise ValueError(f"双域形状必须一致：{tuple(p_s.shape)} vs {tuple(p_f.shape)}")
+        gs, gf = self.gamma_s.to(p_s.dtype), self.gamma_f.to(p_f.dtype)
+        # ACT coupling warmup：前 20% 步从 0 线性升到 1，防早期耦合放大
+        g = min(1.0, (int(step) + 1) / float(self.warmup_steps)) if self.act_on else 1.0
+        ms = 1.0 + g * gs * torch.tanh(self.s_from_f(p_f))
+        mf = 1.0 + g * gf * torch.tanh(self.f_from_s(p_s))
+        ps, pf = p_s * ms, p_f * mf
+        # Telemetry：RMS 放大比 ρ_s / ρ_f，防耦合失控。
+        # .item() 触发 GPU->CPU 同步（CFG 双分支 30 层 ~240 次/步）；推理期跳过。
+        if self.training and getattr(self, "collect_telemetry", True):
+            eps = 1e-6
+            rho_s = (ps.float().square().mean().sqrt() / (p_s.float().square().mean().sqrt() + eps)).item()
+            rho_f = (pf.float().square().mean().sqrt() / (p_f.float().square().mean().sqrt() + eps)).item()
+            return ps, pf, {"rho_s": rho_s, "rho_f": rho_f,
+                            "gamma_s": float(gs.item()), "gamma_f": float(gf.item()),
+                            "coupling_warmup": g}
+        return ps, pf, {"rho_s": 1.0, "rho_f": 1.0,
+                        "gamma_s": 0.0, "gamma_f": 0.0,
+                        "coupling_warmup": g}
+
+
+class StateUpdate(nn.Module):
+    """一阶单步状态更新：Q' = Q + alpha * Norm(P_SXPL)。
+
+    alpha 由 tanh(log_alpha) 参数化并保持小幅度；log_alpha 起点 -inf 对应 alpha=0
+    → Step-0 严格恒等。不保留全局二阶速度状态 V。
+    """
+
+    def __init__(self, cfg: SXPLConfig):
+        super().__init__()
+        self.cfg = cfg
+        self.log_alpha = nn.Parameter(torch.tensor(-6.0))  # tanh(-6)≈-1, 用 softplus 更稳
+        # 用 softplus 保证 alpha>0 且起点接近 0
+        with torch.no_grad():
+            self.log_alpha.fill_(-6.0)
+        self.norm = nn.LayerNorm(cfg.dim, elementwise_affine=False)
+
+    @property
+    def alpha(self) -> torch.Tensor:
+        return F.softplus(self.log_alpha)
+
+    def forward(self, q: torch.Tensor, p_sxpl: torch.Tensor) -> torch.Tensor:
+        if q.shape != p_sxpl.shape:
+            raise ValueError(f"状态形状不一致：{tuple(q.shape)} vs {tuple(p_sxpl.shape)}")
+        a = self.alpha.to(q.dtype)
+        return q + a * self.norm(p_sxpl)
+
+
+class SXPLCore(nn.Module):
+    """SXPL 四部分组合（P0-2 Core）。
+
+    独立模块：不接正式前向。默认开启；disable() / PYRAGATE_SXPL=0 回滚。
+    Step-0：SpatialRipple.out / FunctionalRipple.out 零初始化 + StateUpdate.alpha≈0
+            → P_SXPL 数值贡献 ≈ 0，Q' ≈ Q（严格恒等由 selftest 断言）。
+    """
+
+    def __init__(self, cfg: SXPLConfig):
+        super().__init__()
+        self.cfg = cfg
+        self.spatial = SpatialRipple(cfg)
+        self.functional = FunctionalRipple(cfg)
+        self.coupling = CrossDomainCoupling(cfg)
+        self.update = StateUpdate(cfg)
+        self.enabled = bool(cfg.enabled)
+        self.telemetry: dict = {}
+
+    def disable(self) -> "SXPLCore":
+        self.enabled = False
+        return self
+
+    def enable(self) -> "SXPLCore":
+        self.enabled = True
+        return self
+
+    def forward(self, x: torch.Tensor, cond: Optional[torch.Tensor] = None,
+                space_mask: Optional[torch.Tensor] = None,
+                grid: Optional[Tuple[int, int, int]] = None,
+                query_idx: Optional[torch.Tensor] = None,
+                kv_idx: Optional[torch.Tensor] = None,
+                step: int = 0) -> torch.Tensor:
+        """x: [B,F,H,W,D] 或 [B,N,D](+grid)。返回同形更新后的状态。
+
+        step 仅用于 ACT coupling warmup；默认 0 保持旧调用方行为。
+        """
+        if not self.enabled:
+            return x
+        flat = (x.ndim == 3)
+        if flat:
+            b, n, d = x.shape
+            if grid is None:
+                raise ValueError("SXPLCore 输入 [B,N,D] 时必须提供 grid=(F,H,W)")
+            f, h, w = grid
+        else:
+            b, f, h, w, d = x.shape
+            n = f * h * w
+        xf = x.reshape(b, n, d)
+        p_s = self.spatial(xf, space_mask=space_mask, grid=(f, h, w))
+        p_f = self.functional(xf, cond=cond, query_idx=query_idx, kv_idx=kv_idx)
+        ps, pf, tel = self.coupling(p_s, p_f, step=step)
+        # 供 ACT 抗塌缩 loss（VICReg / SIGReg / 正交）读取双域投影，
+        # 保留计算图（shadow 反传只更新 SXPL/ACT 自己的参数）。
+        # 推理(eval)期无需这些完整 [B,N,D] 投影缓存；解除引用避免逐层显存留存。
+        if self.training and getattr(self, "capture_projections", True):
+            self.last_p_s, self.last_p_f = ps, pf
+        else:
+            self.last_p_s = None
+            self.last_p_f = None
+        p_sxpl = ps + pf
+        self.telemetry = {"rho_s": tel["rho_s"], "rho_f": tel["rho_f"],
+                          "coupling_warmup": tel.get("coupling_warmup", 1.0),
+                          "active_coverage": 1.0 if query_idx is None
+                          else float(query_idx.numel()) / max(1, b * n)}
+        y = self.update(xf, p_sxpl)
+        return y.reshape(b, f, h, w, d) if not flat else y

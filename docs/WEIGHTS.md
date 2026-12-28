@@ -1,1 +1,36 @@
-IyBXZWlnaHRzIOKAlCBQeXJhR2F0ZS1TYWtpa28gVjEuMCBGbGFzaCAoQkYxNikKCkFsbCByZWxlYXNlZCB0ZW5zb3JzIGFyZSAqKkJGMTYqKi4gQXV0aG9yaXRhdGl2ZSBpZGVudGl0eToKYFB5cmFHYXRlLVNha2lrby1WMS4wLUZsYXNoYCwgYDQsMjE5LDAyMywyNDZgIGJhY2tib25lIHBhcmFtcywgYExpY2Vuc2VSZWYtTUlUTkMtMS4xYC4KU2VlIGB3ZWlnaHRzX21hbmlmZXN0Lmpzb25gIGZvciBleGFjdCBieXRlIHNpemVzIGFuZCBTSEEtMjU2IGNoZWNrc3Vtcy4KCnwgRmlsZSB8IERlc2NyaXB0aW9uIHwgQXBwcm94IHNpemUgfAp8LS0tfC0tLXwtLS06fAp8IGBQeXJhR2F0ZS1TYWtpa28tVjEuMC1GbGFzaC5zYWZldGVuc29yc2AgfCBwcnVuZWQgQkYxNiBEaVQgc2tlbGV0b246IG5vbi1GRk4vbm9uLXNlbGYtYXR0biBib2R5ICsgcmV0YWluZWQgTDIy4oCTMjQgc2VsZi1hdHRuICsgYGJsb2Nrcy4wLmZmbi4wLndlaWdodGAgZGV0ZWN0aW9uIHByb2JlOyAqKnRlYWNoZXIgY3Jvc3MtYXR0biByZW1vdmVkKiogKDEzNiBsaXZlIGtleXMpIHwgMC40OTYgR0IgfAp8IGBjcm9zc194MS9Me3h4fS5wdGAgfCAzMCBGQUdDQyBgQ3Jvc3NYMWAgbG93LXJhbmsgY3Jvc3MtYXR0ZW50aW9uIG1vZHVsZXMgKHI9OTIyLCBCRjE2KSB8IDEuNTg3IEdCIHwKfCBgY3Jvc3NfeDFfY29uZF9zaGFyZWQucHRgIHwgc2hhcmVkIGBDcm9zc1gxQ29uZGAgY29uZGl0aW9uLWF3YXJlIHByb2plY3Rpb24gKHJhbms9NjQsIGdhdGU9MC4xKSB8IDEuNSBNQiB8CnwgYGxpdmVsaWdodF9lMWJfZmFjY28ucHRgIHwgTGl2ZUxpZ2h0IEUxYiBsaWdodGluZyBhZGFwdGVyICg5OCwzMDQgcGFyYW1zLCBGQUdDQy1jYWxpYnJhdGVkKSB8IDAuMiBNQiB8CnwgYGFzcF94Mi9hc3BfeDJfTHt4eH1fZmExX2RhZ19hbGwucHRgIHwgMjcgQVNQLVjCsiBzZWxmLWF0dGVudGlvbiBtb2R1bGVzIChCRjE2KSB8IDEuMTUgR0IgfAp8IGBmZm5fYmRsci9Me3h4fS5wdGAgfCAzMCBCRExSLWNvbXByZXNzZWQgU1hQTCBGRk4gbW9kdWxlcyAoQkYxNiwgd2lkdGg9MTI4MDApIHwgNC45IEdCIHwKfCBgZHRjd3Q2X2d1aWRlLnB0YCB8IERUQ1dUNkd1aWRlIGZvciBMMTMvMTQvMTUgfCA1LjEgTUIgfAp8IGByYXRpb25hbC5wdGAgfCBDaGVieXNoZXYtcmF0aW9uYWwgcGFyYW1ldGVycyB8IDYgS0IgfAoKKipEaWZmZXJlbmNlIHZzIFYxLjAgUHJldmlldyBtaW5pKio6IHRoZSAxLDEzMywwMTUsMDQwIHRlYWNoZXIgY3Jvc3MtYXR0ZW50aW9uIHdlaWdodHMKYXJlIHJlbW92ZWQgZnJvbSB0aGUgYmFja2JvbmUgYW5kIHJlcGxhY2VkIGJ5IGBjcm9zc194MS9gICg3OTMsNDk3LDYwMCBwYXJhbXMpICsgYQpzaGFyZWQgYGNyb3NzX3gxX2NvbmRfc2hhcmVkLnB0YC4gVGhlIG9sZCB+MU0gYGxpdmVsaWdodF9hbmFseXRpYy5wdGAgaXMgcmVwbGFjZWQgYnkKdGhlIEZBR0NDLWNhbGlicmF0ZWQgYGxpdmVsaWdodF9lMWJfZmFjY28ucHRgLgoKIyMgQXNzZW1ibHkgJiBpZGVudGl0eSB2ZXJpZmljYXRpb24KCmBgYGJhc2gKcHl0aG9uIGNvZGUvYXNzZW1ibGVfZmxhc2gucHkgLS13ZWlnaHRzIHdlaWdodHMKYGBgCgpgYXNzZW1ibGVfZmxhc2gudmVyaWZ5KClgIHJlYWRzIG9ubHkgdGhlIHNhZmV0ZW5zb3JzIGhlYWRlciBhbmQgaGFyZC1hc3NlcnRzOgozMEwgLyBkaW0gMzA3MiAvIDI0IGhlYWRzIC8gaW5fZGltIDQ4IC8gcHJvYmUgMTQzMzYsICoqYWJzZW5jZSBvZiB0ZWFjaGVyCmNyb3NzLWF0dGVudGlvbiBrZXlzKiosIGFuZCB0aGUgRmxhc2ggbWV0YWRhdGEgKGBtb2RlbF9pZGAsCmB0b3RhbF9wYXJhbXM9NDIxOTAyMzI0NmAsIGBsaWNlbnNlYCkuIGBhc3NlbWJsZV9mbGFzaC5hc3NlbWJsZSgpYCBsb2FkcyB0aGUgcHJ1bmVkCmJhY2tib25lLCAyNyBBU1AtWMKyLCAzMCBCRExSLVNYUEwgRkZOLCAzMCBDcm9zc1gxICsgc2hhcmVkIENyb3NzWDFDb25kLCBEVENXVDZHdWlkZSwKcmF0aW9uYWwgcGFyYW1zLCBhbmQgTGl2ZUxpZ2h0IEUxYiwgYXBwbGllcyBpbmZlcmVuY2UgYWNjZWxlcmF0aW9uLCB2ZXJpZmllcyB0aGUKYXNzZW1ibGVkIHBhcmFtZXRlciBjb3VudCBlcXVhbHMgYFRPVEFMX1BBUkFNU2AsIGFuZCBzdGFtcHMgdGhlIGF1dGhvcml0YXRpdmUgaWRlbnRpdHkKb250byB0aGUgQ29tZnlVSSBgTW9kZWxQYXRjaGVyYC4K
+# Weights — PyraGate-Sakiko V1.0 Flash (BF16)
+
+All released tensors are **BF16**. Authoritative identity:
+`PyraGate-Sakiko-V1.0-Flash`, `4,219,023,246` backbone params, `LicenseRef-MITNC-1.1`.
+See `weights_manifest.json` for exact byte sizes and SHA-256 checksums.
+
+| File | Description | Approx size |
+|---|---|---:|
+| `PyraGate-Sakiko-V1.0-Flash.safetensors` | pruned BF16 DiT skeleton: non-FFN/non-self-attn body + retained L22–24 self-attn + `blocks.0.ffn.0.weight` detection probe; **teacher cross-attn removed** (136 live keys) | 0.496 GB |
+| `cross_x1/L{xx}.pt` | 30 FAGCC `CrossX1` low-rank cross-attention modules (r=922, BF16) | 1.587 GB |
+| `cross_x1_cond_shared.pt` | shared `CrossX1Cond` condition-aware projection (rank=64, gate=0.1) | 1.5 MB |
+| `livelight_e1b_facco.pt` | LiveLight E1b lighting adapter (98,304 params, FAGCC-calibrated) | 0.2 MB |
+| `asp_x2/asp_x2_L{xx}_fa1_dag_all.pt` | 27 ASP-X² self-attention modules (BF16) | 1.15 GB |
+| `ffn_bdlr/L{xx}.pt` | 30 BDLR-compressed SXPL FFN modules (BF16, width=12800) | 4.9 GB |
+| `dtcwt6_guide.pt` | DTCWT6Guide for L13/14/15 | 5.1 MB |
+| `rational.pt` | Chebyshev-rational parameters | 6 KB |
+
+**Difference vs V1.0 Preview mini**: the 1,133,015,040 teacher cross-attention weights
+are removed from the backbone and replaced by `cross_x1/` (793,497,600 params) + a
+shared `cross_x1_cond_shared.pt`. The old ~1M `livelight_analytic.pt` is replaced by
+the FAGCC-calibrated `livelight_e1b_facco.pt`.
+
+## Assembly & identity verification
+
+```bash
+python code/assemble_flash.py --weights weights
+```
+
+`assemble_flash.verify()` reads only the safetensors header and hard-asserts:
+30L / dim 3072 / 24 heads / in_dim 48 / probe 14336, **absence of teacher
+cross-attention keys**, and the Flash metadata (`model_id`,
+`total_params=4219023246`, `license`). `assemble_flash.assemble()` loads the pruned
+backbone, 27 ASP-X², 30 BDLR-SXPL FFN, 30 CrossX1 + shared CrossX1Cond, DTCWT6Guide,
+rational params, and LiveLight E1b, applies inference acceleration, verifies the
+assembled parameter count equals `TOTAL_PARAMS`, and stamps the authoritative identity
+onto the ComfyUI `ModelPatcher`.

@@ -1,1 +1,192 @@
-IiIi5py65Yi2IEQ6IOaVmeW4iOelnue7j+WFg+e7k+aehOi/geenuyAtPiBTWFBMIOe+pOS9k+eul+WtkOWIneWni+WMliAo5pegIFNWRCDljIXoo4UpLgoK5pWZ5biIIEZGTjogIHkgPSBXMiBHRUxVKFcxIHggKyBiMSkgKyBiMiwgIFcxIFtILGRdLCBXMiBbZCxIXSwgSD0xNDMzNgpTWFBMIOe+pOS9k+eul+WtkDogZ3JvdXBfbWFwIFtNLGRdIC0+IEdFTFUgLT4g576k6ICm5ZCIIEEgLT4gZ3JvdXBfb3V0IFtkLE1dCgrov4Hnp7vmlrnms5UgKOWKn+iDveelnue7j+WFg+WIhue7hCwg5LiN5piv6YCQ5L2N5aSN5Yi25Lmf5LiN5pivIFNWRCk6CiAgMS4g5oyJ6L6T5YWl5ZON5bqU6IyD5pWw5oqKIEgg5Liq5pWZ5biI6ZqQ6JeP56We57uP5YWD5Z2H5YyA5YiG5YiwIE09RypkZyDkuKrlip/og73nu4TjgIIKICAyLiDnu4TlhoUgVzEg6KGM5Y+W5Z2H5YC85L2c5Li6IGdyb3VwX21hcCDooYw7IGIxIOWPluWdh+WAvDsgVzIg5a+55bqU5YiX5rGC5ZKM5L2c5Li6IGdyb3VwX291dCDliJfjgIIKICAzLiDnvqTkvZPogKblkIggQV9mIOWIneWni+WMluS4uuWNleS9jemYtSjkuI3lgZrmiYDmnInnvqTkvZPlubPlnYcpOyDnirbmgIHkvKDmkq3lsLrluqbliJ3lp4vljJbkuLogMeOAggogIOi/meagtyBzdGVwMCDlsLHmmK/kuIDkuKoi57uT5p6E5YyW5oqV5b2x5ZCO55qE5pWZ5biIIEZGTiIsIOS5i+WQjueUqCBWYWx1ZStKYWNvYmlhbiDnsr7kv67jgIIKCuKYhSDmjqjnkIbml7borqHnrpflm77ph4zlj6rmnIkgU1hQTCDnvqTkvZPnrpflrZDlkoznqbrpl7Tmtp/mvKosIOayoeacieaVmeW4iCBGRk7jgIHmsqHmnIkgU1ZEIOWboOWtkOOAggoiIiIKaW1wb3J0IHRvcmNoCmltcG9ydCB0b3JjaC5ubiBhcyBubgppbXBvcnQgdG9yY2gubm4uZnVuY3Rpb25hbCBhcyBGCgppbXBvcnQgc3hwbF9jb3JlIGFzIF9TQwoKCmRlZiBpbnN0YWxsKCk6CiAgICAiIiLnu5kgRnVuY3Rpb25hbFJpcHBsZSDliqDpgJDngrnpnZ7nur/mgKcgKyDlj6/lrabkuaDlgY/nva47IFN0YXRlVXBkYXRlIOaUueaIkOe6v+aAp+WwuuW6puS8oOaSreOAgiIiIgogICAgaWYgZ2V0YXR0cihfU0MsICJfdGhlc2lzX3BhdGNoZWQiLCBGYWxzZSk6CiAgICAgICAgcmV0dXJuCiAgICBfU0MuX3RoZXNpc19wYXRjaGVkID0gVHJ1ZQoKICAgIGRlZiBmcl9mb3J3YXJkKHNlbGYsIHgsIGNvbmQ9Tm9uZSwgcXVlcnlfaWR4PU5vbmUsIGt2X2lkeD1Ob25lKToKICAgICAgICBiLCBuLCBkID0geC5zaGFwZQogICAgICAgIGcsIGRnID0gc2VsZi5jZmcuZ3JvdXBzLCBzZWxmLmNmZy5ncm91cF9kaW0KICAgICAgICB6ID0gc2VsZi5ncm91cF9tYXAoeCkucmVzaGFwZShiLCBuLCBnLCBkZykKICAgICAgICBpZiBoYXNhdHRyKHNlbGYsICJtYXBfYmlhcyIpOgogICAgICAgICAgICB6ID0geiArIHNlbGYubWFwX2JpYXMudmlldygxLCAxLCBnLCBkZykudG8oei5kdHlwZSkKICAgICAgICB6ID0gRi5nZWx1KHosIGFwcHJveGltYXRlPSJ0YW5oIikgICAgICAgIyDimIUg5pWZ5biIIEdFTFUg55qE5Yqf6IO95a+55bqU54mpCiAgICAgICAgYSA9IHNlbGYuYV9iYXNlCiAgICAgICAgaWYgY29uZCBpcyBub3QgTm9uZToKICAgICAgICAgICAgYyA9IGNvbmQgaWYgY29uZC5uZGltID09IDIgZWxzZSBjb25kLm1lYW4oZGltPTEpCiAgICAgICAgICAgIGRlbHRhID0gc2VsZi5jb25kX3VwKEYuc2lsdShzZWxmLmNvbmRfZG93bihjKSkpLnJlc2hhcGUoYiwgZywgZykKICAgICAgICAgICAgYSA9IGEudW5zcXVlZXplKDApICsgZGVsdGEKICAgICAgICBpZiBhLmRpbSgpID09IDM6CiAgICAgICAgICAgIHpwID0gdG9yY2guZWluc3VtKCJibmdkLGJnaC0+Ym5oZCIsIHosIGEpCiAgICAgICAgZWxzZToKICAgICAgICAgICAgenAgPSB0b3JjaC5laW5zdW0oImJuZ2QsZ2gtPmJuaGQiLCB6LCBhKQogICAgICAgIHpwZiA9IHpwLnJlc2hhcGUoYiwgbiwgZyAqIGRnKQogICAgICAgIGlmIHF1ZXJ5X2lkeCBpcyBub3QgTm9uZToKICAgICAgICAgICAgeGcgPSB4LmdhdGhlcigxLCBxdWVyeV9pZHgudW5zcXVlZXplKC0xKS5leHBhbmQoLTEsIC0xLCBkKSkKICAgICAgICAgICAgemcgPSB6cGYuZ2F0aGVyKDEsIHF1ZXJ5X2lkeC51bnNxdWVlemUoLTEpLmV4cGFuZCgtMSwgLTEsIGcgKiBkZykpCiAgICAgICAgICAgIG91dCA9IHRvcmNoLnplcm9zX2xpa2UoeCkKICAgICAgICAgICAgb3V0LnNjYXR0ZXJfKDEsIHF1ZXJ5X2lkeC51bnNxdWVlemUoLTEpLmV4cGFuZCgtMSwgLTEsIGQpLCB6ZykKICAgICAgICAgICAgeSA9IHNlbGYuZ3JvdXBfb3V0KG91dCkgaWYgZ2V0YXR0cihzZWxmLCAic2tpcF9vdXQiLCBGYWxzZSkgZWxzZSBzZWxmLm91dChzZWxmLmdyb3VwX291dChvdXQpKQogICAgICAgIGVsc2U6CiAgICAgICAgICAgIHkgPSBzZWxmLmdyb3VwX291dCh6cGYpIGlmIGdldGF0dHIoc2VsZiwgInNraXBfb3V0IiwgRmFsc2UpIGVsc2Ugc2VsZi5vdXQoc2VsZi5ncm91cF9vdXQoenBmKSkKICAgICAgICBpZiBoYXNhdHRyKHNlbGYsICJvdXRfYmlhcyIpOgogICAgICAgICAgICB5ID0geSArIHNlbGYub3V0X2JpYXMudmlldygxLCAxLCAtMSkudG8oeS5kdHlwZSkgICAjIOaVmeW4iCBiMgogICAgICAgIHJldHVybiB5CgogICAgZGVmIHN1X2ZvcndhcmQoc2VsZiwgcSwgcF9zeHBsKToKICAgICAgICAjIOe6v+aAp+S8oOaSrSwg5LiN5YGaIExheWVyTm9ybSjlvZLkuIDljJbkvJrnoLTlnY/mlZnluIjovpPlh7rnmoTluYXlgLzkuI7lnZDmoIcpCiAgICAgICAgaWYgbm90IGhhc2F0dHIoc2VsZiwgInNjYWxlIik6CiAgICAgICAgICAgIHNlbGYucmVnaXN0ZXJfcGFyYW1ldGVyKCJzY2FsZSIsIG5uLlBhcmFtZXRlcih0b3JjaC5vbmVzKCgpLCBkZXZpY2U9cS5kZXZpY2UsIGR0eXBlPXEuZHR5cGUpKSkKICAgICAgICByZXR1cm4gcSArIHNlbGYuc2NhbGUudG8ocS5kdHlwZSkgKiBwX3N4cGwKCiAgICBjY19vcmlnID0gX1NDLkNyb3NzRG9tYWluQ291cGxpbmcuZm9yd2FyZAoKICAgIGRlZiBjY19mb3J3YXJkKHNlbGYsIHBfcywgcF9mLCBzdGVwPTApOgogICAgICAgIGlmIGdldGF0dHIoc2VsZiwgInNraXAiLCBGYWxzZSk6CiAgICAgICAgICAgICMg6L+B56e75pe2576k6ICm5ZCI5p2D6YeN57K+56Gu572u6Zu2ID0+IG1zPW1mPTEsIHBzPXBfcywgcGY9cF9m44CCCiAgICAgICAgICAgICMg5Y6f5a6e546w6L+Z6YeM5YGaIDQg5qyhIC5pdGVtKCkgR1BVLT5DUFUg5ZCM5q2lKHJob19zL3Job19mL2dhbW1hX3MvZ2FtbWFfZiksCiAgICAgICAgICAgICMgMzAg5bGCIHggQ0ZHIOWPjOWJjeWQkSA9IDI0MCDmrKHlkIzmraUv5q2lLCDmmK/lh7rlm77mhaIgMzUg5YCN55qE5Li75Zug44CCCiAgICAgICAgICAgIHJldHVybiBwX3MsIHBfZiwgeyJyaG9fcyI6IDEuMCwgInJob19mIjogMS4wLCAiZ2FtbWFfcyI6IDAuMCwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgImdhbW1hX2YiOiAwLjAsICJjb3VwbGluZ193YXJtdXAiOiAxLjB9CiAgICAgICAgcmV0dXJuIGNjX29yaWcoc2VsZiwgcF9zLCBwX2YsIHN0ZXA9c3RlcCkKCiAgICBfU0MuRnVuY3Rpb25hbFJpcHBsZS5mb3J3YXJkID0gZnJfZm9yd2FyZAogICAgX1NDLlN0YXRlVXBkYXRlLmZvcndhcmQgPSBzdV9mb3J3YXJkCiAgICBfU0MuQ3Jvc3NEb21haW5Db3VwbGluZy5mb3J3YXJkID0gY2NfZm9yd2FyZAoKCmRlZiBpbml0X2Zyb21fdGVhY2hlcihtLCBmZm4sIGdyb3VwcywgZ3JvdXBfZGltLCBkZXZpY2UsIGR0eXBlKToKICAgICIiIuaKiuaVmeW4iCBGRk4g55qEIFcxL2IxL1cyL2IyIOe7k+aehOi/geenu+i/myBTWFBMIOe+pOS9k+eul+WtkOOAgiIiIgogICAgaW5zdGFsbCgpCiAgICBzcmMgPSBmZm4uc3RhdGVfZGljdCgpCiAgICB3MSA9IHNyY1sibmV0LjAucHJvai53ZWlnaHQiXS5kZXRhY2goKS5mbG9hdCgpLmNwdSgpCiAgICBiMSA9IHNyY1sibmV0LjAucHJvai5iaWFzIl0uZGV0YWNoKCkuZmxvYXQoKS5jcHUoKQogICAgdzIgPSBzcmNbIm5ldC4yLndlaWdodCJdLmRldGFjaCgpLmZsb2F0KCkuY3B1KCkKICAgIGIyID0gc3JjWyJuZXQuMi5iaWFzIl0uZGV0YWNoKCkuZmxvYXQoKS5jcHUoKQogICAgaCwgZCA9IHcxLnNoYXBlCiAgICBNID0gZ3JvdXBzICogZ3JvdXBfZGltCiAgICAjIOaMiei+k+WFpeWTjeW6lOiMg+aVsOaOkuW6jywg5YaN5Z2H5YyA5YiG5YiwIE0g57uELCDpgb/lhY3pmo/mnLrliIbnu4TmiorlvLrnpZ7nu4/lhYPmjKTlnKjkuIDotbcKICAgIG9yZGVyID0gdG9yY2guYXJnc29ydCh3MS5ub3JtKGRpbT0xKSwgZGVzY2VuZGluZz1UcnVlKQogICAgZ2lkID0gdG9yY2guZW1wdHkoaCwgZHR5cGU9dG9yY2gubG9uZykKICAgIGdpZFtvcmRlcl0gPSB0b3JjaC5hcmFuZ2UoaCkgJSBNCiAgICB3MWcgPSB0b3JjaC56ZXJvcyhNLCBkKQogICAgYjFnID0gdG9yY2guemVyb3MoTSkKICAgIHcyZyA9IHRvcmNoLnplcm9zKGQsIE0pCiAgICBjbnQgPSB0b3JjaC56ZXJvcyhNKQogICAgZm9yIG4gaW4gcmFuZ2UoaCk6CiAgICAgICAgayA9IGludChnaWRbbl0pCiAgICAgICAgdzFnW2tdICs9IHcxW25dCiAgICAgICAgYjFnW2tdICs9IGIxW25dCiAgICAgICAgdzJnWzosIGtdICs9IHcyWzosIG5dCiAgICAgICAgY250W2tdICs9IDEKICAgIGNudCA9IGNudC5jbGFtcF9taW4oMSkKICAgIHcxZyAvPSBjbnRbOiwgTm9uZV0KICAgIGIxZyAvPSBjbnQKCiAgICBmciA9IG0uZnVuY3Rpb25hbAogICAgaWYgbm90IGhhc2F0dHIoZnIsICJtYXBfYmlhcyIpOgogICAgICAgIGZyLnJlZ2lzdGVyX3BhcmFtZXRlcigibWFwX2JpYXMiLCBubi5QYXJhbWV0ZXIodG9yY2guemVyb3MoTSwgZGV2aWNlPWRldmljZSwgZHR5cGU9ZHR5cGUpKSkKICAgICAgICBmci5yZWdpc3Rlcl9wYXJhbWV0ZXIoIm91dF9iaWFzIiwgbm4uUGFyYW1ldGVyKHRvcmNoLnplcm9zKGQsIGRldmljZT1kZXZpY2UsIGR0eXBlPWR0eXBlKSkpCiAgICB3aXRoIHRvcmNoLm5vX2dyYWQoKToKICAgICAgICBmci5ncm91cF9tYXAud2VpZ2h0LmNvcHlfKHcxZy50byhkZXZpY2U9ZGV2aWNlLCBkdHlwZT1kdHlwZSkpCiAgICAgICAgZnIubWFwX2JpYXMuY29weV8oYjFnLnRvKGRldmljZT1kZXZpY2UsIGR0eXBlPWR0eXBlKSkKICAgICAgICBmci5ncm91cF9vdXQud2VpZ2h0LmNvcHlfKHcyZy50byhkZXZpY2U9ZGV2aWNlLCBkdHlwZT1kdHlwZSkpCiAgICAgICAgZnIub3V0X2JpYXMuY29weV8oYjIudG8oZGV2aWNlPWRldmljZSwgZHR5cGU9ZHR5cGUpKQogICAgICAgICMg576k6ICm5ZCI5Y2V5L2N6Zi1OiDmr4/kuKrlip/og73nvqTkv53mjIHoh6rlt7HnmoTmlZnluIjnpZ7nu4/lhYPotKHnjK4KICAgICAgICBmci5hX2Jhc2UuY29weV8odG9yY2guZXllKGdyb3VwcykpCiAgICAgICAgZnIub3V0LndlaWdodC5jb3B5Xyh0b3JjaC5leWUoZCwgZGV2aWNlPWRldmljZSwgZHR5cGU9ZHR5cGUpKQogICAgICAgICMg56m66Ze05raf5ryq6buY6K6kIDA7IOeKtuaAgeS8oOaSreWwuuW6pj0xCiAgICAgICAgbS5zcGF0aWFsLm91dC53ZWlnaHQuemVyb18oKQogICAgICAgICMg576k6Ze06ICm5ZCI6LW354K557K+56Gu572u6Zu2OiDmlZnluIggRkZOIOayoeaciei/meWxgumaj+acuuiwg+WItiwKICAgICAgICAjIOadg+mHjeS/neeVmeS9hui+k+WHuuS4uiAwLCDorq3nu4Pml7blj6/pgJDmraXmiZPlvIDmiJDkuLrnnJ/mraPnmoQgU1hQTCDnibnljJbjgIIKICAgICAgICBtLmNvdXBsaW5nLnNfZnJvbV9mLndlaWdodC56ZXJvXygpCiAgICAgICAgbS5jb3VwbGluZy5mX2Zyb21fcy53ZWlnaHQuemVyb18oKQogICAgICAgIGlmIG5vdCBoYXNhdHRyKG0udXBkYXRlLCAic2NhbGUiKToKICAgICAgICAgICAgbS51cGRhdGUucmVnaXN0ZXJfcGFyYW1ldGVyKAogICAgICAgICAgICAgICAgInNjYWxlIiwgbm4uUGFyYW1ldGVyKHRvcmNoLm9uZXMoKCksIGRldmljZT1kZXZpY2UsIGR0eXBlPWR0eXBlKSkpCiAgICAgICAgbS51cGRhdGUuc2NhbGUuZmlsbF8oMS4wKQogICAgICAgIG0udXBkYXRlLmxvZ19hbHBoYS5maWxsXygxLjApICAgIyBzb2Z0cGx1c+KJiDEuMzEzLCDorq3nu4PkuK3lj6/oh6rnlLHosIMKICAgIHJldHVybiBtCgoKZGVmIGJ1aWxkX2Z1bGwoY2ZnLCBoaWRkZW4sIGdyb3VwcywgZGV2aWNlLCBkdHlwZSk6CiAgICAiIiLmnoTpgKDmu6Hlrrnph48gU1hQTCDlrabnlJ/pqqjmnrYo5LiN5Yqg6L295pWZ5biI5p2D6YeNKSwg5L6bIGNrcHQg5oGi5aSN5L2/55So44CCIiIiCiAgICBpbnN0YWxsKCkKICAgIGZyb20gc3hwbF9jb3JlIGltcG9ydCBTWFBMQ29yZQogICAgbSA9IFNYUExDb3JlKGNmZykudG8oZGV2aWNlLCBkdHlwZSkKICAgIG0uc3BhdGlhbC5za2lwID0gVHJ1ZSAgICMgc3BhdGlhbC5vdXQg5oGS6Zu2IC0+IOi3s+i/hyAyNyDmrKHnp7vkvY3ljbfnp68KICAgIG0uY291cGxpbmcuc2tpcCA9IFRydWUgICMg6ICm5ZCI5p2D6YeN5Li66Zu2IC0+IOi3s+i/hyA0IOasoSAuaXRlbSgpIEdQVSDlkIzmraUKICAgIGZyID0gbS5mdW5jdGlvbmFsCiAgICBmci5za2lwX291dCA9IFRydWUgICAjIG91dD1JLCDot7Pov4fkuIDmrKEgYmYxNiBtYXRtdWwg5LiO6IiN5YWlCiAgICBmci5jZmcuZ3JvdXBfZGltID0gaGlkZGVuIC8vIGdyb3VwcwogICAgZnIuZ3JvdXBfbWFwID0gbm4uTGluZWFyKGNmZy5kaW0sIGhpZGRlbiwgYmlhcz1GYWxzZSkudG8oZGV2aWNlPWRldmljZSwgZHR5cGU9ZHR5cGUpCiAgICBmci5ncm91cF9vdXQgPSBubi5MaW5lYXIoaGlkZGVuLCBjZmcuZGltLCBiaWFzPUZhbHNlKS50byhkZXZpY2U9ZGV2aWNlLCBkdHlwZT1kdHlwZSkKICAgIGlmIG5vdCBoYXNhdHRyKGZyLCAibWFwX2JpYXMiKToKICAgICAgICBmci5yZWdpc3Rlcl9wYXJhbWV0ZXIoIm1hcF9iaWFzIiwgbm4uUGFyYW1ldGVyKHRvcmNoLnplcm9zKGhpZGRlbiwgZGV2aWNlPWRldmljZSwgZHR5cGU9ZHR5cGUpKSkKICAgICAgICBmci5yZWdpc3Rlcl9wYXJhbWV0ZXIoIm91dF9iaWFzIiwgbm4uUGFyYW1ldGVyKHRvcmNoLnplcm9zKGNmZy5kaW0sIGRldmljZT1kZXZpY2UsIGR0eXBlPWR0eXBlKSkpCiAgICBpZiBub3QgaGFzYXR0cihtLnVwZGF0ZSwgInNjYWxlIik6CiAgICAgICAgbS51cGRhdGUucmVnaXN0ZXJfcGFyYW1ldGVyKAogICAgICAgICAgICAic2NhbGUiLCBubi5QYXJhbWV0ZXIodG9yY2gub25lcygoKSwgZGV2aWNlPWRldmljZSwgZHR5cGU9ZHR5cGUpKSkKICAgIHJldHVybiBtCgoKZGVmIGluaXRfZnJvbV90ZWFjaGVyX2Z1bGwobSwgZmZuLCBncm91cHMsIGRldmljZSwgZHR5cGUpOgogICAgIiIi5ruh5a656YeP57uT5p6E6L+B56e7OiDmlZnluIjlhajpg6jpmpDol4/npZ7nu4/lhYPmiJDkuLogU1hQTCDlip/og73nvqTljZXlhYMsIOS4jemZjeenqS4KCiAgICDorqHnrpfku43nlLEgU1hQTCDnvqTkvZPnrpflrZDlrozmiJAgKGdyb3VwX21hcCAtPiBHRUxVIC0+IOe+pOiApuWQiCBBX2YgLT4gZ3JvdXBfb3V0KSwKICAgIOS/neeVmeepuumXtOa2n+a8quS4jueKtuaAgeS8oOaSrTsg5Y+q5piv5oqK5Yqf6IO9576k57u05bqm5byA5Yiw5pWZ5biIIEZGTiDnmoTpmpDol4/lrr3luqYsIOi/meagtwogICAgc3RlcDAg5bCx57un5om/5pWZ5biI5Yqf6IO9LCDkuYvlkI7orq3nu4Porqnnm7jpgrvnvqTogKblkIgv56m66Ze05raf5ryq6YCQ5q2l5o6l566h44CCCiAgICDimIUg5LiN5pivIFNWRCDliIbop6Plho3kuZjlm546IOaOqOeQhuiuoeeul+WbvumHjOayoeacieaVmeW4iCBGRk7jgIHmsqHmnInlm6DlrZDnn6npmLXjgIIKICAgICIiIgogICAgaW5zdGFsbCgpCiAgICBzcmMgPSBmZm4uc3RhdGVfZGljdCgpCiAgICB3MSA9IHNyY1sibmV0LjAucHJvai53ZWlnaHQiXS5kZXRhY2goKS50byhkZXZpY2U9ZGV2aWNlLCBkdHlwZT1kdHlwZSkKICAgIGIxID0gc3JjWyJuZXQuMC5wcm9qLmJpYXMiXS5kZXRhY2goKS50byhkZXZpY2U9ZGV2aWNlLCBkdHlwZT1kdHlwZSkKICAgIHcyID0gc3JjWyJuZXQuMi53ZWlnaHQiXS5kZXRhY2goKS50byhkZXZpY2U9ZGV2aWNlLCBkdHlwZT1kdHlwZSkKICAgIGIyID0gc3JjWyJuZXQuMi5iaWFzIl0uZGV0YWNoKCkudG8oZGV2aWNlPWRldmljZSwgZHR5cGU9ZHR5cGUpCiAgICBoLCBkID0gdzEuc2hhcGUKICAgIGFzc2VydCBoICUgZ3JvdXBzID09IDAsIGYiaGlkZGVuIHtofSDkuI3og73ooqsgZ3JvdXBzIHtncm91cHN9IOaVtOmZpCIKICAgIGZyID0gbS5mdW5jdGlvbmFsCiAgICBmci5jZmcuZ3JvdXBfZGltID0gaCAvLyBncm91cHMKICAgIGZyLmdyb3VwX21hcCA9IG5uLkxpbmVhcihkLCBoLCBiaWFzPUZhbHNlKS50byhkZXZpY2U9ZGV2aWNlLCBkdHlwZT1kdHlwZSkKICAgIGZyLmdyb3VwX291dCA9IG5uLkxpbmVhcihoLCBkLCBiaWFzPUZhbHNlKS50byhkZXZpY2U9ZGV2aWNlLCBkdHlwZT1kdHlwZSkKICAgIGlmIG5vdCBoYXNhdHRyKGZyLCAibWFwX2JpYXMiKToKICAgICAgICBmci5yZWdpc3Rlcl9wYXJhbWV0ZXIoIm1hcF9iaWFzIiwgbm4uUGFyYW1ldGVyKHRvcmNoLnplcm9zKGgsIGRldmljZT1kZXZpY2UsIGR0eXBlPWR0eXBlKSkpCiAgICAgICAgZnIucmVnaXN0ZXJfcGFyYW1ldGVyKCJvdXRfYmlhcyIsIG5uLlBhcmFtZXRlcih0b3JjaC56ZXJvcyhkLCBkZXZpY2U9ZGV2aWNlLCBkdHlwZT1kdHlwZSkpKQogICAgd2l0aCB0b3JjaC5ub19ncmFkKCk6CiAgICAgICAgZnIuZ3JvdXBfbWFwLndlaWdodC5jb3B5Xyh3MSkKICAgICAgICBmci5tYXBfYmlhcy5jb3B5XyhiMSkKICAgICAgICBmci5ncm91cF9vdXQud2VpZ2h0LmNvcHlfKHcyKQogICAgICAgIGZyLm91dF9iaWFzLmNvcHlfKGIyKQogICAgICAgIGZyLmFfYmFzZS5jb3B5Xyh0b3JjaC5leWUoZ3JvdXBzLCBkZXZpY2U9ZGV2aWNlLCBkdHlwZT1kdHlwZSkpCiAgICAgICAgZnIub3V0LndlaWdodC5jb3B5Xyh0b3JjaC5leWUoZCwgZGV2aWNlPWRldmljZSwgZHR5cGU9ZHR5cGUpKQogICAgICAgIG0uc3BhdGlhbC5vdXQud2VpZ2h0Lnplcm9fKCkKICAgICAgICAjIOe+pOmXtOiApuWQiOi1t+eCueeyvuehrue9rumbtjog5pWZ5biIIEZGTiDmsqHmnInov5nlsYLpmo/mnLrosIPliLYsCiAgICAgICAgIyDmnYPph43kv53nlZnkvYbovpPlh7rkuLogMCwg6K6t57uD5pe25Y+v6YCQ5q2l5omT5byA5oiQ5Li655yf5q2j55qEIFNYUEwg54m55YyW44CCCiAgICAgICAgbS5jb3VwbGluZy5zX2Zyb21fZi53ZWlnaHQuemVyb18oKQogICAgICAgIG0uY291cGxpbmcuZl9mcm9tX3Mud2VpZ2h0Lnplcm9fKCkKICAgICAgICBpZiBub3QgaGFzYXR0cihtLnVwZGF0ZSwgInNjYWxlIik6CiAgICAgICAgICAgIG0udXBkYXRlLnJlZ2lzdGVyX3BhcmFtZXRlcigKICAgICAgICAgICAgICAgICJzY2FsZSIsIG5uLlBhcmFtZXRlcih0b3JjaC5vbmVzKCgpLCBkZXZpY2U9ZGV2aWNlLCBkdHlwZT1kdHlwZSkpKQogICAgICAgIG0udXBkYXRlLnNjYWxlLmZpbGxfKDEuMCkKICAgIHJldHVybiBtCg==
+"""机制 D: 教师神经元结构迁移 -> SXPL 群体算子初始化 (无 SVD 包装).
+
+教师 FFN:  y = W2 GELU(W1 x + b1) + b2,  W1 [H,d], W2 [d,H], H=14336
+SXPL 群体算子: group_map [M,d] -> GELU -> 群耦合 A -> group_out [d,M]
+
+迁移方法 (功能神经元分组, 不是逐位复制也不是 SVD):
+  1. 按输入响应范数把 H 个教师隐藏神经元均匀分到 M=G*dg 个功能组。
+  2. 组内 W1 行取均值作为 group_map 行; b1 取均值; W2 对应列求和作为 group_out 列。
+  3. 群体耦合 A_f 初始化为单位阵(不做所有群体平均); 状态传播尺度初始化为 1。
+  这样 step0 就是一个"结构化投影后的教师 FFN", 之后用 Value+Jacobian 精修。
+
+★ 推理时计算图里只有 SXPL 群体算子和空间涟漪, 没有教师 FFN、没有 SVD 因子。
+"""
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+import sxpl_core as _SC
+
+
+def install():
+    """给 FunctionalRipple 加逐点非线性 + 可学习偏置; StateUpdate 改成线性尺度传播。"""
+    if getattr(_SC, "_thesis_patched", False):
+        return
+    _SC._thesis_patched = True
+
+    def fr_forward(self, x, cond=None, query_idx=None, kv_idx=None):
+        b, n, d = x.shape
+        g, dg = self.cfg.groups, self.cfg.group_dim
+        z = self.group_map(x).reshape(b, n, g, dg)
+        if hasattr(self, "map_bias"):
+            z = z + self.map_bias.view(1, 1, g, dg).to(z.dtype)
+        z = F.gelu(z, approximate="tanh")       # ★ 教师 GELU 的功能对应物
+        a = self.a_base
+        if cond is not None:
+            c = cond if cond.ndim == 2 else cond.mean(dim=1)
+            delta = self.cond_up(F.silu(self.cond_down(c))).reshape(b, g, g)
+            a = a.unsqueeze(0) + delta
+        if a.dim() == 3:
+            zp = torch.einsum("bngd,bgh->bnhd", z, a)
+        else:
+            zp = torch.einsum("bngd,gh->bnhd", z, a)
+        zpf = zp.reshape(b, n, g * dg)
+        if query_idx is not None:
+            xg = x.gather(1, query_idx.unsqueeze(-1).expand(-1, -1, d))
+            zg = zpf.gather(1, query_idx.unsqueeze(-1).expand(-1, -1, g * dg))
+            out = torch.zeros_like(x)
+            out.scatter_(1, query_idx.unsqueeze(-1).expand(-1, -1, d), zg)
+            y = self.group_out(out) if getattr(self, "skip_out", False) else self.out(self.group_out(out))
+        else:
+            y = self.group_out(zpf) if getattr(self, "skip_out", False) else self.out(self.group_out(zpf))
+        if hasattr(self, "out_bias"):
+            y = y + self.out_bias.view(1, 1, -1).to(y.dtype)   # 教师 b2
+        return y
+
+    def su_forward(self, q, p_sxpl):
+        # 线性传播, 不做 LayerNorm(归一化会破坏教师输出的幅值与坐标)
+        if not hasattr(self, "scale"):
+            self.register_parameter("scale", nn.Parameter(torch.ones((), device=q.device, dtype=q.dtype)))
+        return q + self.scale.to(q.dtype) * p_sxpl
+
+    cc_orig = _SC.CrossDomainCoupling.forward
+
+    def cc_forward(self, p_s, p_f, step=0):
+        if getattr(self, "skip", False):
+            # 迁移时群耦合权重精确置零 => ms=mf=1, ps=p_s, pf=p_f。
+            # 原实现这里做 4 次 .item() GPU->CPU 同步(rho_s/rho_f/gamma_s/gamma_f),
+            # 30 层 x CFG 双前向 = 240 次同步/步, 是出图慢 35 倍的主因。
+            return p_s, p_f, {"rho_s": 1.0, "rho_f": 1.0, "gamma_s": 0.0,
+                              "gamma_f": 0.0, "coupling_warmup": 1.0}
+        return cc_orig(self, p_s, p_f, step=step)
+
+    _SC.FunctionalRipple.forward = fr_forward
+    _SC.StateUpdate.forward = su_forward
+    _SC.CrossDomainCoupling.forward = cc_forward
+
+
+def init_from_teacher(m, ffn, groups, group_dim, device, dtype):
+    """把教师 FFN 的 W1/b1/W2/b2 结构迁移进 SXPL 群体算子。"""
+    install()
+    src = ffn.state_dict()
+    w1 = src["net.0.proj.weight"].detach().float().cpu()
+    b1 = src["net.0.proj.bias"].detach().float().cpu()
+    w2 = src["net.2.weight"].detach().float().cpu()
+    b2 = src["net.2.bias"].detach().float().cpu()
+    h, d = w1.shape
+    M = groups * group_dim
+    # 按输入响应范数排序, 再均匀分到 M 组, 避免随机分组把强神经元挤在一起
+    order = torch.argsort(w1.norm(dim=1), descending=True)
+    gid = torch.empty(h, dtype=torch.long)
+    gid[order] = torch.arange(h) % M
+    w1g = torch.zeros(M, d)
+    b1g = torch.zeros(M)
+    w2g = torch.zeros(d, M)
+    cnt = torch.zeros(M)
+    for n in range(h):
+        k = int(gid[n])
+        w1g[k] += w1[n]
+        b1g[k] += b1[n]
+        w2g[:, k] += w2[:, n]
+        cnt[k] += 1
+    cnt = cnt.clamp_min(1)
+    w1g /= cnt[:, None]
+    b1g /= cnt
+
+    fr = m.functional
+    if not hasattr(fr, "map_bias"):
+        fr.register_parameter("map_bias", nn.Parameter(torch.zeros(M, device=device, dtype=dtype)))
+        fr.register_parameter("out_bias", nn.Parameter(torch.zeros(d, device=device, dtype=dtype)))
+    with torch.no_grad():
+        fr.group_map.weight.copy_(w1g.to(device=device, dtype=dtype))
+        fr.map_bias.copy_(b1g.to(device=device, dtype=dtype))
+        fr.group_out.weight.copy_(w2g.to(device=device, dtype=dtype))
+        fr.out_bias.copy_(b2.to(device=device, dtype=dtype))
+        # 群耦合单位阵: 每个功能群保持自己的教师神经元贡献
+        fr.a_base.copy_(torch.eye(groups))
+        fr.out.weight.copy_(torch.eye(d, device=device, dtype=dtype))
+        # 空间涟漪默认 0; 状态传播尺度=1
+        m.spatial.out.weight.zero_()
+        # 群间耦合起点精确置零: 教师 FFN 没有这层随机调制,
+        # 权重保留但输出为 0, 训练时可逐步打开成为真正的 SXPL 特化。
+        m.coupling.s_from_f.weight.zero_()
+        m.coupling.f_from_s.weight.zero_()
+        if not hasattr(m.update, "scale"):
+            m.update.register_parameter(
+                "scale", nn.Parameter(torch.ones((), device=device, dtype=dtype)))
+        m.update.scale.fill_(1.0)
+        m.update.log_alpha.fill_(1.0)   # softplus≈1.313, 训练中可自由调
+    return m
+
+
+def build_full(cfg, hidden, groups, device, dtype):
+    """构造满容量 SXPL 学生骨架(不加载教师权重), 供 ckpt 恢复使用。"""
+    install()
+    from sxpl_core import SXPLCore
+    m = SXPLCore(cfg).to(device, dtype)
+    m.spatial.skip = True   # spatial.out 恒零 -> 跳过 27 次移位卷积
+    m.coupling.skip = True  # 耦合权重为零 -> 跳过 4 次 .item() GPU 同步
+    fr = m.functional
+    fr.skip_out = True   # out=I, 跳过一次 bf16 matmul 与舍入
+    fr.cfg.group_dim = hidden // groups
+    fr.group_map = nn.Linear(cfg.dim, hidden, bias=False).to(device=device, dtype=dtype)
+    fr.group_out = nn.Linear(hidden, cfg.dim, bias=False).to(device=device, dtype=dtype)
+    if not hasattr(fr, "map_bias"):
+        fr.register_parameter("map_bias", nn.Parameter(torch.zeros(hidden, device=device, dtype=dtype)))
+        fr.register_parameter("out_bias", nn.Parameter(torch.zeros(cfg.dim, device=device, dtype=dtype)))
+    if not hasattr(m.update, "scale"):
+        m.update.register_parameter(
+            "scale", nn.Parameter(torch.ones((), device=device, dtype=dtype)))
+    return m
+
+
+def init_from_teacher_full(m, ffn, groups, device, dtype):
+    """满容量结构迁移: 教师全部隐藏神经元成为 SXPL 功能群单元, 不降秩.
+
+    计算仍由 SXPL 群体算子完成 (group_map -> GELU -> 群耦合 A_f -> group_out),
+    保留空间涟漪与状态传播; 只是把功能群维度开到教师 FFN 的隐藏宽度, 这样
+    step0 就继承教师功能, 之后训练让相邻群耦合/空间涟漪逐步接管。
+    ★ 不是 SVD 分解再乘回: 推理计算图里没有教师 FFN、没有因子矩阵。
+    """
+    install()
+    src = ffn.state_dict()
+    w1 = src["net.0.proj.weight"].detach().to(device=device, dtype=dtype)
+    b1 = src["net.0.proj.bias"].detach().to(device=device, dtype=dtype)
+    w2 = src["net.2.weight"].detach().to(device=device, dtype=dtype)
+    b2 = src["net.2.bias"].detach().to(device=device, dtype=dtype)
+    h, d = w1.shape
+    assert h % groups == 0, f"hidden {h} 不能被 groups {groups} 整除"
+    fr = m.functional
+    fr.cfg.group_dim = h // groups
+    fr.group_map = nn.Linear(d, h, bias=False).to(device=device, dtype=dtype)
+    fr.group_out = nn.Linear(h, d, bias=False).to(device=device, dtype=dtype)
+    if not hasattr(fr, "map_bias"):
+        fr.register_parameter("map_bias", nn.Parameter(torch.zeros(h, device=device, dtype=dtype)))
+        fr.register_parameter("out_bias", nn.Parameter(torch.zeros(d, device=device, dtype=dtype)))
+    with torch.no_grad():
+        fr.group_map.weight.copy_(w1)
+        fr.map_bias.copy_(b1)
+        fr.group_out.weight.copy_(w2)
+        fr.out_bias.copy_(b2)
+        fr.a_base.copy_(torch.eye(groups, device=device, dtype=dtype))
+        fr.out.weight.copy_(torch.eye(d, device=device, dtype=dtype))
+        m.spatial.out.weight.zero_()
+        # 群间耦合起点精确置零: 教师 FFN 没有这层随机调制,
+        # 权重保留但输出为 0, 训练时可逐步打开成为真正的 SXPL 特化。
+        m.coupling.s_from_f.weight.zero_()
+        m.coupling.f_from_s.weight.zero_()
+        if not hasattr(m.update, "scale"):
+            m.update.register_parameter(
+                "scale", nn.Parameter(torch.ones((), device=device, dtype=dtype)))
+        m.update.scale.fill_(1.0)
+    return m

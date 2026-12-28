@@ -1,1 +1,317 @@
-IiIi5ZCI5bm26aqM5pS2OiDovbvljosgU1hQTCBGRk4gKDMw5bGCLCBmdWxsX3N4cGxfbGlnaHRfY2twdCkgKyDoh6rnoJQgQVNQLVjCsiDms6jmhI/lipsgKDI35bGCIG9wMl9kYWdfYWxsKQorIOWPr+mAiSBEVENXVDZHdWlkZSDpq5jpopHmrovlt67ml4Hot68gKExzPTEzLzE0LzE1LCDmjILovb3lnKjovbvljosgRkZOIOi+k+WHuuS4iiwg6Zeo5o6nIGdfaGYp44CCCgrkuI3mlLnliqjku7vkvZXlt7Llhrvnu5MgY2twdCAoNC41OTIyQiDms6jmhI/lipvln7rnur8gLyDovbvljosgRkZOIGNrcHQg5Z2H5Y+q6K+7KSwg6L6T5Ye654us56uL55uu5b2V44CCCgroh4I6CiAgVCAgICAgOiDmlZnluIggTTg1IOWOn+agtwogIEYgICAgIDog6L275Y6LIFNYUEwgRkZOICsg5pWZ5biI5rOo5oSP5YqbICjmoKHpqozovbvljovljZXni6zooajnjrApCiAgRkEgICAgOiDovbvljosgU1hQTCBGRk4gKyAyNyDlsYIgQVNQLVjCsiDms6jmhI/lipsgKOaguOW/g+WQiOW5tikKICBGQUcgICA6IEZBICsgRFRDV1Q2R3VpZGUg5peB6LevICjnlLEgLS1ndWlkZS1ja3B0IOWKoOi9veiuree7g+WlveeahOaXgei3r+adg+mHjTsg5pyq57uZ5YiZ562J5Lu3IEZBKQoiIiIKaW1wb3J0IGFyZ3BhcnNlCmltcG9ydCBqc29uCmltcG9ydCBtYXRoCmltcG9ydCBvcwppbXBvcnQgc3lzCmltcG9ydCB0aW1lCmZyb20gcGF0aGxpYiBpbXBvcnQgUGF0aAoKS1IgPSBvcy5lbnZpcm9uLmdldCgiUFlSQV9LX1JPT1QiLCAiPEtfUk9PVD4iKQpIRVJFID0gUGF0aChfX2ZpbGVfXykucmVzb2x2ZSgpLnBhcmVudApmb3IgcCBpbiAoc3RyKEhFUkUpLCBLUiArICIvQ29tZnlVSS1yb2NtL0NvbWZ5VUkiLCBLUiArICIvYWkvX2VuZ2luZXMvX2JyaWRnZS9weXJhZ2F0ZS90b29scyIsIEtSICsgIi9haS9fZW5naW5lcy9fYnJpZGdlL3B5cmFnYXRlL3Rvb2xzL2FjX3BhdGNoXzIwMjYxMjI2IiwKICAgICAgICAgIEtSICsgIi9haS9fZW5naW5lcy9fYnJpZGdlL3B5cmFnYXRlIiwgS1IgKyAiL2FpLzIwMjYtMTItMDEtMTYtNDUtMDMvc3hwbF9yZXBvL3NyYyIpOgogICAgc3lzLnBhdGguaW5zZXJ0KDAsIHApCgppbXBvcnQgbnVtcHkgYXMgbnAKaW1wb3J0IHRvcmNoCmZyb20gUElMIGltcG9ydCBJbWFnZSwgSW1hZ2VEcmF3CmltcG9ydCBjdjIKCmltcG9ydCBjb21meS5tb2RlbF9tYW5hZ2VtZW50CmNvbWZ5Lm1vZGVsX21hbmFnZW1lbnQuaW5fdHJhaW5pbmcgPSBUcnVlCmltcG9ydCBjb21meS5zYW1wbGVycwppbXBvcnQgY29tZnkuc2QKaW1wb3J0IHRlYWNoZXJfZ2VuZXJhdG9yIGFzIFRHCmltcG9ydCBzeHBsY29yZV9yYXRpb25hbCBhcyBTUgppbXBvcnQgc3hwbF90ZWFjaGVyX2luaXQgYXMgU1RJCmZyb20gc3hwbF9jb3JlIGltcG9ydCBTWFBMQ29uZmlnCmZyb20gX2luZmVyXzI3bGF5ZXJfYWNjZXB0IGltcG9ydCAoCiAgICBNODUsIEhVTU1JTkcsIFRFWFRfUE9PTCwgREVWLCBEVCwgbG9hZF9hdHRuX2NvcmVzXzI3LCBQTEFOCikKZnJvbSBhc3BfeDIgaW1wb3J0IEFTUFgyQXR0ZW50aW9uCgpGRk5fQ0tQVCA9IFBhdGgoIjxDQUNIRV9ESVI+L2Z1bGxfc3hwbF9saWdodF9ja3B0IikKRCwgTkgsIEcgPSAzMDcyLCAyNCwgOApHVUlERV9MQVlFUlMgPSAoMTMsIDE0LCAxNSkKQ19DSCA9IDY0CgoKY2xhc3MgU1hQTENvcmVBZGFwdGVyKHRvcmNoLm5uLk1vZHVsZSk6CiAgICBkZWYgX19pbml0X18oc2VsZiwgY29yZSwgZ3VpZGU9Tm9uZSk6CiAgICAgICAgc3VwZXIoKS5fX2luaXRfXygpCiAgICAgICAgb2JqZWN0Ll9fc2V0YXR0cl9fKHNlbGYsICJfY29yZSIsIGNvcmUpCiAgICAgICAgc2VsZi5ncmlkID0gKDksIDE1LCAyMikKICAgICAgICBzZWxmLmd1aWRlID0gZ3VpZGUKCiAgICBkZWYgc2V0X2dyaWQoc2VsZiwgZiwgaCwgdyk6CiAgICAgICAgc2VsZi5ncmlkID0gKGludChmKSwgaW50KGgpLCBpbnQodykpCgogICAgZGVmIGZvcndhcmQoc2VsZiwgeCwgKmFyZ3MsICoqa3dhcmdzKToKICAgICAgICAjIOS4jiBfaW5mZXJfY29tYm8ucHkg5ZCM5Y+j5b6EOiBGRk4g5qe96L+U5Zue5q6L5beuIGRlbHRhLCDnlLHlnZfliqDmrovlt64geCArIGRlbHRhCiAgICAgICAgeSA9IHNlbGYuX2NvcmUoeCwgZ3JpZD1zZWxmLmdyaWQpIC0geAogICAgICAgIGlmIHNlbGYuZ3VpZGUgaXMgbm90IE5vbmU6CiAgICAgICAgICAgIHNlbGYuZ3VpZGUuZmxvYXQoKQogICAgICAgICAgICB3aXRoIHRvcmNoLmF1dG9jYXN0KGRldmljZV90eXBlPSJjdWRhIiwgZW5hYmxlZD1GYWxzZSk6CiAgICAgICAgICAgICAgICBkZWx0YSwgZyA9IHNlbGYuZ3VpZGUoeS5mbG9hdCgpKQogICAgICAgICAgICB5ID0geSArIChnLnRvKHkuZHR5cGUpICogZGVsdGEudG8oeS5kdHlwZSkpCiAgICAgICAgcmV0dXJuIHkKCgpkZWYgYXR0YWNoX2dyaWRfaG9vayhibGssIGFkYXB0ZXIpOgogICAgZGVmIGhvb2sobW9kLCBhcmdzLCBrd2FyZ3MpOgogICAgICAgIHRvID0ga3dhcmdzLmdldCgidHJhbnNmb3JtZXJfb3B0aW9ucyIsIHt9KSBvciB7fQogICAgICAgIGdzID0gdG8uZ2V0KCJncmlkX3NpemVzIiwgTm9uZSkKICAgICAgICBpZiBncyBpcyBub3QgTm9uZToKICAgICAgICAgICAgdHJ5OgogICAgICAgICAgICAgICAgYWRhcHRlci5zZXRfZ3JpZChnc1swXSwgZ3NbMV0sIGdzWzJdKQogICAgICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICAgICAgcGFzcwogICAgICAgIHJldHVybiBOb25lCiAgICByZXR1cm4gYmxrLnJlZ2lzdGVyX2ZvcndhcmRfcHJlX2hvb2soaG9vaywgd2l0aF9rd2FyZ3M9VHJ1ZSkKCgpkZWYgX21ha2VfY29yZShjayk6CiAgICBtID0gaW50KGNrWyJtIl0pCiAgICBjZmcgPSBTWFBMQ29uZmlnKGRpbT1ELCBncm91cHM9RywgZ3JvdXBfZGltPTY0LCBlbmFibGVkPVRydWUpCiAgICBtb2QgPSBTVEkuYnVpbGRfZnVsbChjZmcsIGhpZGRlbj1tLCBncm91cHM9RywgZGV2aWNlPSJjcHUiLCBkdHlwZT1EVCkKICAgIG1vZC5mdW5jdGlvbmFsLmxheWVyX2lkeCA9IGludChja1sibGkiXSkKCiAgICBtb2QuZnVuY3Rpb25hbC5vdXQgPSB0b3JjaC5ubi5JZGVudGl0eSgpCiAgICBtb2QuZnVuY3Rpb25hbC5za2lwX291dCA9IFRydWUKICAgIHNkID0gY2tbInN0YXRlIl0KICAgICMgQkRMUiDmqKHlvI86IHNwYXRpYWwub3V0IC8gY291cGxpbmcuc19mcm9tX2YgLyBjb3VwbGluZy5mX2Zyb21fcyDnmoQgQixVLFYKICAgIGlmICJzcGF0aWFsLm91dC5CIiBpbiBzZCBvciAic3BhdGlhbC5vdXQuVSIgaW4gc2Q6CiAgICAgICAgZnJvbSBzeHBsY29yZV9yYXRpb25hbCBpbXBvcnQgQmxvY2tEaWFnTG93UmFua0xpbmVhcgogICAgICAgIGZvciBwYXJlbnQsIGF0dHIsIHByZWZpeCBpbiAoKG1vZC5zcGF0aWFsLCAib3V0IiwgInNwYXRpYWwub3V0IiksCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAobW9kLmNvdXBsaW5nLCAic19mcm9tX2YiLCAiY291cGxpbmcuc19mcm9tX2YiKSwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIChtb2QuY291cGxpbmcsICJmX2Zyb21fcyIsICJjb3VwbGluZy5mX2Zyb21fcyIpKToKICAgICAgICAgICAgYmsgPSBwcmVmaXggKyAiLkIiCiAgICAgICAgICAgIHVrID0gcHJlZml4ICsgIi5VIgogICAgICAgICAgICBuYiA9IGludChzZFtia10uc2hhcGVbMF0pCiAgICAgICAgICAgIHJhbmsgPSBpbnQoc2RbdWtdLnNoYXBlWzFdKQogICAgICAgICAgICBzZXRhdHRyKHBhcmVudCwgYXR0ciwgQmxvY2tEaWFnTG93UmFua0xpbmVhcihELCBuX2Jsb2Nrcz1uYiwgcmFuaz1yYW5rLCBkdHlwZT1EVCkpCiAgICBtaXNzaW5nLCB1bmV4cGVjdGVkID0gbW9kLmxvYWRfc3RhdGVfZGljdChzZCwgc3RyaWN0PUZhbHNlKQogICAgaWYgbWlzc2luZyBvciB1bmV4cGVjdGVkOgogICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcihmIkx7Y2tbJ2xpJ119IOWKoOi9veS4jem9kDogbWlzc2luZz17bWlzc2luZ1s6OF19IHVuZXhwZWN0ZWQ9e3VuZXhwZWN0ZWRbOjhdfSIpCiAgICBhc3NlcnQgc3VtKHAubnVtZWwoKSBmb3IgcCBpbiBtb2QucGFyYW1ldGVycygpKSA9PSBzdW0odi5udW1lbCgpIGZvciB2IGluIHNkLnZhbHVlcygpKQogICAgbW9kLnNwYXRpYWwuc2tpcCA9IEZhbHNlCiAgICBtb2QuY291cGxpbmcuc2tpcCA9IEZhbHNlCiAgICByZXR1cm4gbW9kLnRvKERFViwgRFQpLmV2YWwoKQoKCmRlZiBtYWtlX2d1aWRlKCk6CiAgICBmcm9tIHMxX2V4ZGZfZHRjd3Q2X2FsbCBpbXBvcnQgRFRDV1Q2R3VpZGUKICAgIGcgPSBEVENXVDZHdWlkZShkPUQsIGNfY2g9Q19DSCwgaz01KS50byhERVYsIERUKQogICAgcmV0dXJuIGcKCgpkZWYgcHNucihhLCBiKToKICAgIG1zZSA9IGZsb2F0KG5wLm1lYW4oKGEuYXN0eXBlKG5wLmZsb2F0NjQpIC0gYi5hc3R5cGUobnAuZmxvYXQ2NCkpICoqIDIpKQogICAgcmV0dXJuIC0xMC4wICogbWF0aC5sb2cxMChtYXgobXNlLCAxZS0xMikpCgoKZGVmIHNhdmVfbXA0KGFyciwgcGF0aCwgZnBzPTgpOgogICAgdCwgaCwgdywgXyA9IGFyci5zaGFwZQogICAgdncgPSBjdjIuVmlkZW9Xcml0ZXIoc3RyKHBhdGgpLCBjdjIuVmlkZW9Xcml0ZXJfZm91cmNjKCoibXA0diIpLCBmcHMsICh3LCBoKSkKICAgIGZvciBmaSBpbiByYW5nZSh0KToKICAgICAgICBmciA9IChucC5jbGlwKGFycltmaV0sIDAuMCwgMS4wKSAqIDI1NSkuYXN0eXBlKG5wLnVpbnQ4KQogICAgICAgIHZ3LndyaXRlKGN2Mi5jdnRDb2xvcihmciwgY3YyLkNPTE9SX1JHQjJCR1IpKQogICAgdncucmVsZWFzZSgpCgoKZGVmIG1haW4oKToKICAgIGFwID0gYXJncGFyc2UuQXJndW1lbnRQYXJzZXIoKQogICAgYXAuYWRkX2FyZ3VtZW50KCItLWFybXMiLCBkZWZhdWx0PSJULEYsRkEiKQogICAgYXAuYWRkX2FyZ3VtZW50KCItLWF0dG4tdGFnIiwgZGVmYXVsdD0ib3AyX2RhZ19hbGwiKQogICAgYXAuYWRkX2FyZ3VtZW50KCItLWF0dG4taW1wbCIsIGRlZmF1bHQ9Im1hdGgiLCBjaG9pY2VzPSgibWF0aCIsICJzZHBhIikpCiAgICBhcC5hZGRfYXJndW1lbnQoIi0tZ3VpZGUtY2twdCIsIGRlZmF1bHQ9IiIpCiAgICBhcC5hZGRfYXJndW1lbnQoIi0tY29uZC1jYWNoZSIsIGRlZmF1bHQ9IiIpCiAgICBhcC5hZGRfYXJndW1lbnQoIi0tcmF0LWNrcHQiLCBkZWZhdWx0PSI8Q0FDSEVfRElSPi9jaGViX3JhdGlvbmFsX3N4cGxfYWxpZ25lZF9ISTJfcmVnZW4ucHQiKQogICAgYXAuYWRkX2FyZ3VtZW50KCItLWZmbi1kaXIiLCBkZWZhdWx0PXN0cihGRk5fQ0tQVCkpCiAgICBhcC5hZGRfYXJndW1lbnQoIi0tc3RlcHMiLCB0eXBlPWludCwgZGVmYXVsdD0xMikKICAgIGFwLmFkZF9hcmd1bWVudCgiLS1zZWVkIiwgdHlwZT1pbnQsIGRlZmF1bHQ9MTIzNCkKICAgIGFwLmFkZF9hcmd1bWVudCgiLS1wcm9tcHQtaWR4IiwgdHlwZT1pbnQsIGRlZmF1bHQ9MCkKICAgIGFwLmFkZF9hcmd1bWVudCgiLS1vdXQiLCBkZWZhdWx0PSI8S19ST09UPi9haS8yMDI2LTEyLTAxLTE2LTQ1LTAzL21lcmdlX3N4cGxfYXR0biIpCiAgICBhID0gYXAucGFyc2VfYXJncygpCiAgICBvdXQgPSBQYXRoKGEub3V0KTsgb3V0Lm1rZGlyKHBhcmVudHM9VHJ1ZSwgZXhpc3Rfb2s9VHJ1ZSkKCiAgICByYXQgPSBTUi5sb2FkX3JhdGlvbmFsKGEucmF0X2NrcHQpLnRvKERFVikKICAgIFNSLmluc3RhbGxfcmF0aW9uYWwocmF0KQogICAgcHJpbnQoIlttZXJnZV0gcmF0aW9uYWwgSEkyIGxvYWRlZCIsIGZsdXNoPVRydWUpCgogICAgdDAgPSB0aW1lLnRpbWUoKQogICAgZW5nID0gVEcuVGVhY2hlckVuZ2luZSh0ZWFjaGVyX3dlaWdodD1NODUsIGNmZz02LjAsIHRleHRfZGV2aWNlPSJjdWRhIiwgbG9nPWxhbWJkYSAqeDogTm9uZSkKICAgIGlmIGEuY29uZF9jYWNoZToKICAgICAgICBlbmcubG9hZF9tb2RlbF9vbmx5KCkKICAgIGVsc2U6CiAgICAgICAgZW5nLmxvYWQoKQogICAgbXAgPSBlbmcubW9kZWwKICAgIGZvciBwIGluIG1wLm1vZGVsLnBhcmFtZXRlcnMoKToKICAgICAgICBwLnJlcXVpcmVzX2dyYWRfKEZhbHNlKQogICAgaW1wb3J0IF9pbmZlcl9hY2NlbAogICAgX2luZmVyX2FjY2VsLmFwcGx5X2FsbChtcC5tb2RlbCkKICAgIGlmIGEuY29uZF9jYWNoZToKICAgICAgICBkZWYgdG9fZGV2KG8pOgogICAgICAgICAgICBpZiB0b3JjaC5pc190ZW5zb3Iobyk6IHJldHVybiBvLnRvKERFVikKICAgICAgICAgICAgaWYgaXNpbnN0YW5jZShvLCBkaWN0KTogcmV0dXJuIHtrOiB0b19kZXYodikgZm9yIGssIHYgaW4gby5pdGVtcygpfQogICAgICAgICAgICBpZiBpc2luc3RhbmNlKG8sIChsaXN0LCB0dXBsZSkpOiByZXR1cm4gdHlwZShvKSh0b19kZXYodikgZm9yIHYgaW4gbykKICAgICAgICAgICAgcmV0dXJuIG8KICAgICAgICBwZCA9IHRvcmNoLmxvYWQoZiJ7YS5jb25kX2NhY2hlfS9we2EucHJvbXB0X2lkeH0ucHQiLCBtYXBfbG9jYXRpb249ImNwdSIsIHdlaWdodHNfb25seT1GYWxzZSkKICAgICAgICBwcm9tcHQgPSBwZFsicHJvbXB0Il0KICAgICAgICBjb25kID0gdG9fZGV2KHBkWyJjb25kIl0pCiAgICAgICAgZW1wdHkgPSB0b19kZXYodG9yY2gubG9hZChmInthLmNvbmRfY2FjaGV9L3AtMS5wdCIsIG1hcF9sb2NhdGlvbj0iY3B1Iiwgd2VpZ2h0c19vbmx5PUZhbHNlKVsiY29uZCJdKQogICAgICAgIHByaW50KCJbbWVyZ2VdIOS9v+eUqOe8k+WtmCB0ZXh0IGNvbmQgKOi3s+i/hyBUNSkiLCBmbHVzaD1UcnVlKQogICAgZWxzZToKICAgICAgICBwZiA9IHNvcnRlZChURVhUX1BPT0wuZ2xvYigiYjJfKi5wdCIpKVthLnByb21wdF9pZHhdCiAgICAgICAgcHJvbXB0ID0gdG9yY2gubG9hZChwZiwgbWFwX2xvY2F0aW9uPSJjcHUiLCB3ZWlnaHRzX29ubHk9RmFsc2UpWyJwcm9tcHQiXQogICAgICAgIGNvbmQsIGVtcHR5ID0gZW5nLmVuY29kZShwcm9tcHQpLCBlbmcuZW5jb2RlKCIiKQogICAgICAgIHRyeToKICAgICAgICAgICAgZW5nLmNsaXAgPSBOb25lOyB0b3JjaC5jdWRhLmVtcHR5X2NhY2hlKCkKICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICBwYXNzCiAgICBwcmludChmIlttZXJnZV0gdGVhY2hlciBsb2FkZWQge3RpbWUudGltZSgpLXQwOi4wZn1zIHByb21wdD17cHJvbXB0Wzo2MF19IiwgZmx1c2g9VHJ1ZSkKCiAgICBzZF92LCBtZF92ID0gY29tZnkudXRpbHMubG9hZF90b3JjaF9maWxlKEhVTU1JTkcsIHJldHVybl9tZXRhZGF0YT1UcnVlKQogICAgdmFlID0gY29tZnkuc2QuVkFFKHNkPXNkX3YsIG1ldGFkYXRhPW1kX3YpCiAgICB2YWUuZmlyc3Rfc3RhZ2VfbW9kZWwgPSB2YWUuZmlyc3Rfc3RhZ2VfbW9kZWwudG8oREVWLCBkdHlwZT1EVCkuZXZhbCgpCiAgICBkZWwgc2RfdiwgbWRfdgogICAgdG9yY2guY3VkYS5lbXB0eV9jYWNoZSgpCgogICAgc2hhcGUgPSAoMSwgNDgsIDksIDMwLCA0NCkKICAgIG1vZHMgPSBkaWN0KG1wLm1vZGVsLm5hbWVkX21vZHVsZXMoKSkKICAgIHByZWYgPSAiZGlmZnVzaW9uX21vZGVsLiIKICAgIG9yaWdfZmZuID0ge2w6IG1vZHNbZiJ7cHJlZn1ibG9ja3Mue2x9Il0uZmZuIGZvciBsIGluIHJhbmdlKDMwKX0KICAgIG9yaWdfc2EgPSB7bDogbW9kc1tmIntwcmVmfWJsb2Nrcy57bH0iXS5zZWxmX2F0dG4gZm9yIGwgaW4gcmFuZ2UoMzApfQoKICAgIGNvcmVzX2EgPSBsb2FkX2F0dG5fY29yZXNfMjcoaW1wbD1hLmF0dG5faW1wbCwgZHR5cGU9RFQpCiAgICBpZiBhLmF0dG5fdGFnOgogICAgICAgIG5fb3YgPSAwCiAgICAgICAgZm9yIGxpIGluIFBMQU46CiAgICAgICAgICAgIGNwID0gZiI8Q0FDSEVfRElSPi9hc3BfeDJfYWxsMzBfY2twdC9hc3BfeDJfTHtsaTowMmR9X3thLmF0dG5fdGFnfS5wdCIKICAgICAgICAgICAgaWYgbm90IG9zLnBhdGguZXhpc3RzKGNwKToKICAgICAgICAgICAgICAgIHJhaXNlIEZpbGVOb3RGb3VuZEVycm9yKGYiLS1hdHRuLXRhZyDmnYPph43nvLrlpLE6IHtjcH0iKQogICAgICAgICAgICBzZCA9IHRvcmNoLmxvYWQoY3AsIG1hcF9sb2NhdGlvbj0iY3B1Iiwgd2VpZ2h0c19vbmx5PVRydWUpCiAgICAgICAgICAgIHJyID0gc2RbInFrdi5WcyJdLnNoYXBlWzFdIC8gMzA3MgogICAgICAgICAgICBzdCA9IEFTUFgyQXR0ZW50aW9uKGRpbT0zMDcyLCBudW1faGVhZHM9MjQsIGVwcz0xZS02LCBpbXBsPWEuYXR0bl9pbXBsLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIHJfcmF0aW89cnIsIGR5bmFtaWNfc2xvdHM9RmFsc2UsIHFrdl9zaGFyZT0iam9pbnQiKS50byhERVYsIERUKQogICAgICAgICAgICBzdC5sb2FkX3N0YXRlX2RpY3Qoc2QsIHN0cmljdD1UcnVlKTsgc3QuZXZhbCgpCiAgICAgICAgICAgIGNvcmVzX2FbbGldID0gc3QKICAgICAgICAgICAgbl9vdiArPSAxCiAgICAgICAgcHJpbnQoZiJbbWVyZ2VdIOW3sueUqCAtLWF0dG4tdGFnPXthLmF0dG5fdGFnfSDopobnm5Yge25fb3Z9IOWxguazqOaEj+WKm+adg+mHjSIsIGZsdXNoPVRydWUpCiAgICBmZm5fZGlyID0gUGF0aChhLmZmbl9kaXIpCiAgICBjb3Jlc19mID0gW19tYWtlX2NvcmUodG9yY2gubG9hZChmZm5fZGlyIC8gZiJMe2xpOjAyZH0ucHQiLCBtYXBfbG9jYXRpb249ImNwdSIsIHdlaWdodHNfb25seT1GYWxzZSkpCiAgICAgICAgICAgICAgIGZvciBsaSBpbiByYW5nZSgzMCldCiAgICBwcmludChmIlttZXJnZV0gRkZOIGNrcHQgZGlyPXtmZm5fZGlyfSAzMEwgdG90YWwgcGFyYW1zPXtzdW0ocC5udW1lbCgpIGZvciBjIGluIGNvcmVzX2YgZm9yIHAgaW4gYy5wYXJhbWV0ZXJzKCkpOix9IiwgZmx1c2g9VHJ1ZSkKICAgICMg5Yqg6L295ZCO5oqK5Y6f5pWZ5biIIEZGTiDnp7vlh7rmmL7lrZjohb7nqbrpl7QgKOaJgOacieiHguiLpemcgOaVmeW4iCBGRk4sIOWImeS7jiBDUFUg5ou/5ZueKQogICAgZ3VpZGVzID0ge30KICAgIGlmIGEuZ3VpZGVfY2twdCBhbmQgb3MucGF0aC5leGlzdHMoYS5ndWlkZV9ja3B0KToKICAgICAgICBnc2QgPSB0b3JjaC5sb2FkKGEuZ3VpZGVfY2twdCwgbWFwX2xvY2F0aW9uPURFViwgd2VpZ2h0c19vbmx5PUZhbHNlKQogICAgICAgIGZvciBsaSBpbiBHVUlERV9MQVlFUlM6CiAgICAgICAgICAgIGcgPSBtYWtlX2d1aWRlKCkKICAgICAgICAgICAgZy5sb2FkX3N0YXRlX2RpY3QoZ3NkW3N0cihsaSldLCBzdHJpY3Q9VHJ1ZSkKICAgICAgICAgICAgZ3VpZGVzW2xpXSA9IGcKICAgICAgICBwcmludChmIlttZXJnZV0g5Yqg6L29IERUQ1dUNkd1aWRlIHtsaXN0KGd1aWRlcy5rZXlzKCkpfSDku44ge2EuZ3VpZGVfY2twdH0iLCBmbHVzaD1UcnVlKQoKICAgIHN1bW1hcnksIGRlY3MgPSB7fSwge30KICAgIGZvciBhcm0gaW4gYS5hcm1zLnNwbGl0KCIsIik6CiAgICAgICAgZm9yIGwgaW4gcmFuZ2UoMzApOgogICAgICAgICAgICB1c2VfZiA9IGFybSBpbiAoIkYiLCAiRkEiLCAiRkFHIikKICAgICAgICAgICAgdXNlX2EgPSBhcm0gaW4gKCJBIiwgIkZBIiwgIkZBRyIpCiAgICAgICAgICAgIG1vZHNbZiJ7cHJlZn1ibG9ja3Mue2x9Il0uZmZuID0gb3JpZ19mZm5bbF0gICMg5Y2g5L2NLCDkuIvpnaLph43orr4KICAgICAgICAgICAgbW9kc1tmIntwcmVmfWJsb2Nrcy57bH0iXS5zZWxmX2F0dG4gPSBjb3Jlc19hW2xdIGlmICh1c2VfYSBhbmQgbCBpbiBjb3Jlc19hKSBlbHNlIG9yaWdfc2FbbF0KCiAgICAgICAgZm9yIGwgaW4gcmFuZ2UoMzApOgogICAgICAgICAgICB1c2VfYV9sID0gKGFybSBpbiAoIkEiLCAiRkEiLCAiRkFHIikpIGFuZCAobCBpbiBjb3Jlc19hKQogICAgICAgICAgICBpZiB1c2VfYV9sIGFuZCBuZXh0KG9yaWdfc2FbbF0ucGFyYW1ldGVycygpKS5kZXZpY2UudHlwZSAhPSAiY3B1IjoKICAgICAgICAgICAgICAgIG9yaWdfc2FbbF0udG8oImNwdSIpCiAgICAgICAgICAgIGVsaWYgbm90IHVzZV9hX2wgYW5kIG5leHQob3JpZ19zYVtsXS5wYXJhbWV0ZXJzKCkpLmRldmljZS50eXBlID09ICJjcHUiOgogICAgICAgICAgICAgICAgb3JpZ19zYVtsXS50byhERVYpCiAgICAgICAgdG9yY2guY3VkYS5lbXB0eV9jYWNoZSgpCiAgICAgICAgIyBGRk46IOaVmeW4iCBGRk4g6Iul5bey5ZyoIENQVSwg6ZyA6KaB5pe25pCs5ZueIEdQVQogICAgICAgIGhhbmRsZXMgPSBbXQogICAgICAgIGZvciBsIGluIHJhbmdlKDMwKToKICAgICAgICAgICAgaWYgYXJtIGluICgiRiIsICJGQSIsICJGQUciKToKICAgICAgICAgICAgICAgIGFkID0gU1hQTENvcmVBZGFwdGVyKGNvcmVzX2ZbbF0sIGd1aWRlPShndWlkZXMuZ2V0KGwpIGlmIGFybSA9PSAiRkFHIiBlbHNlIE5vbmUpKS50byhERVYsIERUKQogICAgICAgICAgICAgICAgbW9kc1tmIntwcmVmfWJsb2Nrcy57bH0iXS5mZm4gPSBhZAogICAgICAgICAgICAgICAgaGFuZGxlcy5hcHBlbmQoYXR0YWNoX2dyaWRfaG9vayhtb2RzW2Yie3ByZWZ9YmxvY2tzLntsfSJdLCBhZCkpCiAgICAgICAgICAgIGVsc2U6CiAgICAgICAgICAgICAgICBmID0gb3JpZ19mZm5bbF0KICAgICAgICAgICAgICAgIGlmIG5leHQoZi5wYXJhbWV0ZXJzKCkpLmRldmljZS50eXBlID09ICJjcHUiOgogICAgICAgICAgICAgICAgICAgIGYudG8oREVWKQogICAgICAgICAgICAgICAgbW9kc1tmIntwcmVmfWJsb2Nrcy57bH0iXS5mZm4gPSBmCiAgICAgICAgaWYgYXJtIGluICgiRiIsICJGQSIsICJGQUciKToKICAgICAgICAgICAgZm9yIGwgaW4gcmFuZ2UoMzApOgogICAgICAgICAgICAgICAgb3JpZ19mZm5bbF0udG8oImNwdSIpCiAgICAgICAgICAgIHRvcmNoLmN1ZGEuZW1wdHlfY2FjaGUoKQoKICAgICAgICBrcyA9IGNvbWZ5LnNhbXBsZXJzLktTYW1wbGVyKG1wLCBzdGVwcz1hLnN0ZXBzLCBkZXZpY2U9c3RyKERFViksIHNhbXBsZXI9ImV1bGVyIiwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIHNjaGVkdWxlcj0ic2ltcGxlIiwgZGVub2lzZT0xLjApCiAgICAgICAgZyA9IHRvcmNoLkdlbmVyYXRvcihkZXZpY2U9ImNwdSIpLm1hbnVhbF9zZWVkKGEuc2VlZCkKICAgICAgICBub2lzZSA9IHRvcmNoLnJhbmRuKHNoYXBlLCBnZW5lcmF0b3I9ZywgZHR5cGU9dG9yY2guZmxvYXQzMikudG8oREVWLCBEVCkKICAgICAgICBsYXQwID0gdG9yY2guemVyb3Moc2hhcGUsIGRldmljZT1ERVYsIGR0eXBlPURUKQogICAgICAgIHRvcmNoLmN1ZGEuZW1wdHlfY2FjaGUoKTsgdG9yY2guY3VkYS5zeW5jaHJvbml6ZSgpCiAgICAgICAgdG9yY2guY3VkYS5yZXNldF9wZWFrX21lbW9yeV9zdGF0cygpCiAgICAgICAgdHMgPSB0aW1lLnRpbWUoKQogICAgICAgIHdpdGggdG9yY2gubm9fZ3JhZCgpOgogICAgICAgICAgICBsYXQgPSBrcy5zYW1wbGUobm9pc2UsIGNvbmQsIGVtcHR5LCBjZmc9Ni4wLCBzZWVkPWEuc2VlZCwgbGF0ZW50X2ltYWdlPWxhdDAsIGRpc2FibGVfcGJhcj1UcnVlKQogICAgICAgIHRvcmNoLmN1ZGEuc3luY2hyb25pemUoKQogICAgICAgIGR0X3MgPSB0aW1lLnRpbWUoKSAtIHRzCiAgICAgICAgcGsgPSB0b3JjaC5jdWRhLm1heF9tZW1vcnlfYWxsb2NhdGVkKCkgLyAxMDI0ICoqIDMKICAgICAgICBsYXRfZiA9IGxhdC5mbG9hdCgpLmNwdSgpCiAgICAgICAgdG9yY2guc2F2ZShsYXRfZiwgb3V0IC8gZiJ7YXJtfV9sYXRlbnQucHQiKQogICAgICAgIHdpdGggdG9yY2guaW5mZXJlbmNlX21vZGUoKToKICAgICAgICAgICAgZGVjID0gdmFlLmRlY29kZV90aWxlZF8zZChsYXRfZi50byhERVYsIERUKSwgdGlsZV90PTksIHRpbGVfeD0xNiwgdGlsZV95PTE2LCBvdmVybGFwPSgwLCA0LCA0KSkKICAgICAgICBhcnIgPSBucC5jbGlwKGRlYy5tb3ZlZGltKDEsIC0xKS5mbG9hdCgpLmNwdSgpLm51bXB5KClbMF0sIDAuMCwgMS4wKQogICAgICAgIGRlY3NbYXJtXSA9IGFycgogICAgICAgIG5wLnNhdmUob3V0IC8gZiJ7YXJtfV9kZWMubnB5IiwgYXJyLmFzdHlwZShucC5mbG9hdDE2KSkKICAgICAgICBzYXZlX21wNChhcnIsIG91dCAvIGYie2FybX0ubXA0IikKICAgICAgICBzdW1tYXJ5W2FybV0gPSB7InNhbXBsZV9zIjogcm91bmQoZHRfcywgMiksICJwZWFrX21lbV9HQiI6IHJvdW5kKHBrLCAyKSwgImxhdGVudF9zdGQiOiByb3VuZChmbG9hdChsYXRfZi5zdGQoKSksIDQpfQogICAgICAgIHByaW50KGYiW21lcmdlXSB7YXJtfSBzYW1wbGU9e2R0X3M6LjFmfXMgcGVhaz17cGs6LjJmfUdCIHN0ZD17bGF0X2Yuc3RkKCk6LjRmfSIsIGZsdXNoPVRydWUpCiAgICAgICAgZm9yIGggaW4gaGFuZGxlczogaC5yZW1vdmUoKQoKICAgICAgICAob3V0IC8gInN1bW1hcnkuanNvbiIpLndyaXRlX3RleHQoanNvbi5kdW1wcyhzdW1tYXJ5LCBpbmRlbnQ9MSwgZW5zdXJlX2FzY2lpPUZhbHNlKSkKICAgICAgICBkZWwgbGF0LCBsYXRfZiwgZGVjCiAgICAgICAgdG9yY2guY3VkYS5lbXB0eV9jYWNoZSgpCgogICAgaWYgIlQiIGluIGRlY3M6CiAgICAgICAgbGF0VCA9IHRvcmNoLmxvYWQob3V0IC8gIlRfbGF0ZW50LnB0Iiwgd2VpZ2h0c19vbmx5PUZhbHNlKS5mbG9hdCgpCiAgICAgICAgZm9yIGFybSBpbiBkZWNzOgogICAgICAgICAgICBpZiBhcm0gPT0gIlQiOgogICAgICAgICAgICAgICAgY29udGludWUKICAgICAgICAgICAgbHQgPSB0b3JjaC5sb2FkKG91dCAvIGYie2FybX1fbGF0ZW50LnB0Iiwgd2VpZ2h0c19vbmx5PUZhbHNlKS5mbG9hdCgpCiAgICAgICAgICAgIHN1bW1hcnlbYXJtXVsibGF0X3JlbF90b19UIl0gPSByb3VuZChmbG9hdCgobHQgLSBsYXRUKS5ub3JtKCkgLyBsYXRULm5vcm0oKSksIDQpCiAgICAgICAgICAgIHN1bW1hcnlbYXJtXVsicHNucl92c19UIl0gPSByb3VuZChwc25yKGRlY3NbYXJtXSwgZGVjc1siVCJdKSwgMykKICAgIChvdXQgLyAic3VtbWFyeS5qc29uIikud3JpdGVfdGV4dChqc29uLmR1bXBzKHN1bW1hcnksIGluZGVudD0xLCBlbnN1cmVfYXNjaWk9RmFsc2UpKQogICAgcHJpbnQoanNvbi5kdW1wcyhzdW1tYXJ5LCBpbmRlbnQ9MSwgZW5zdXJlX2FzY2lpPUZhbHNlKSwgZmx1c2g9VHJ1ZSkKCiAgICBpZiAiVCIgaW4gZGVjcyBhbmQgbGVuKGRlY3MpID4gMToKICAgICAgICBvcmRlciA9IFtrIGZvciBrIGluICgiVCIsICJGIiwgIkEiLCAiRkEiLCAiRkFHIikgaWYgayBpbiBkZWNzXQogICAgICAgIGxhYmVscyA9IHsiVCI6ICJUZWFjaGVyIE04NSIsICJGIjogIkxpZ2h0IFNYUEwgRkZOIiwgIkEiOiAiVGVhY2hlckZGTiArIEFTUC1YMiIsCiAgICAgICAgICAgICAgICAgICJGQSI6ICJMaWdodCBGRk4gKyBBU1AtWDIgMjdMIiwgIkZBRyI6ICIrIERUQ1dUNiBndWlkZSJ9CiAgICAgICAgaCwgdywgXyA9IGRlY3NbIlQiXVswXS5zaGFwZQogICAgICAgIGJhciA9IDM2CiAgICAgICAgY2FudmFzID0gSW1hZ2UubmV3KCJSR0IiLCAodyAqIGxlbihvcmRlciksIChoICsgYmFyKSAqIDMpLCAoMjAsIDIwLCAyMCkpCiAgICAgICAgZHJhdyA9IEltYWdlRHJhdy5EcmF3KGNhbnZhcykKICAgICAgICBmb3IgciwgZmkgaW4gZW51bWVyYXRlKFswLCBkZWNzWyJUIl0uc2hhcGVbMF0gLy8gMiwgZGVjc1siVCJdLnNoYXBlWzBdIC0gMV0pOgogICAgICAgICAgICBmb3IgYywgayBpbiBlbnVtZXJhdGUob3JkZXIpOgogICAgICAgICAgICAgICAgaW0gPSBJbWFnZS5mcm9tYXJyYXkoKGRlY3Nba11bZmldICogMjU1KS5hc3R5cGUobnAudWludDgpKQogICAgICAgICAgICAgICAgY2FudmFzLnBhc3RlKGltLCAoYyAqIHcsIHIgKiAoaCArIGJhcikgKyBiYXIpKQogICAgICAgICAgICAgICAgZHJhdy50ZXh0KChjICogdyArIDgsIHIgKiAoaCArIGJhcikgKyAxMCksIGYie2xhYmVsc1trXX0gfCBmcmFtZSB7Zml9IiwgZmlsbD0oMjQwLCAyNDAsIDI0MCkpCiAgICAgICAgY2FudmFzLnNhdmUob3V0IC8gIk1FUkdFX0dBTExFUlkucG5nIikKICAgICAgICBwcmludChmIlttZXJnZV0gZ2FsbGVyeSAtPiB7b3V0LydNRVJHRV9HQUxMRVJZLnBuZyd9IiwgZmx1c2g9VHJ1ZSkKICAgIGVuZy51bmxvYWQoKQoKCmlmIF9fbmFtZV9fID09ICJfX21haW5fXyI6CiAgICBtYWluKCkK
+"""合并验收: 轻压 SXPL FFN (30层, full_sxpl_light_ckpt) + 自研 ASP-X² 注意力 (27层 op2_dag_all)
++ 可选 DTCWT6Guide 高频残差旁路 (Ls=13/14/15, 挂载在轻压 FFN 输出上, 门控 g_hf)。
+
+不改动任何已冻结 ckpt (4.5922B 注意力基线 / 轻压 FFN ckpt 均只读), 输出独立目录。
+
+臂:
+  T     : 教师 M85 原样
+  F     : 轻压 SXPL FFN + 教师注意力 (校验轻压单独表现)
+  FA    : 轻压 SXPL FFN + 27 层 ASP-X² 注意力 (核心合并)
+  FAG   : FA + DTCWT6Guide 旁路 (由 --guide-ckpt 加载训练好的旁路权重; 未给则等价 FA)
+"""
+import argparse
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+
+KR = os.environ.get("PYRA_K_ROOT", "<K_ROOT>")
+HERE = Path(__file__).resolve().parent
+for p in (str(HERE), KR + "/ComfyUI-rocm/ComfyUI", KR + "/ai/_engines/_bridge/pyragate/tools", KR + "/ai/_engines/_bridge/pyragate/tools/ac_patch_20261226",
+          KR + "/ai/_engines/_bridge/pyragate", KR + "/ai/2026-12-01-16-45-03/sxpl_repo/src"):
+    sys.path.insert(0, p)
+
+import numpy as np
+import torch
+from PIL import Image, ImageDraw
+import cv2
+
+import comfy.model_management
+comfy.model_management.in_training = True
+import comfy.samplers
+import comfy.sd
+import teacher_generator as TG
+import sxplcore_rational as SR
+import sxpl_teacher_init as STI
+from sxpl_core import SXPLConfig
+from _infer_27layer_accept import (
+    M85, HUMMING, TEXT_POOL, DEV, DT, load_attn_cores_27, PLAN
+)
+from asp_x2 import ASPX2Attention
+
+FFN_CKPT = Path("<CACHE_DIR>/full_sxpl_light_ckpt")
+D, NH, G = 3072, 24, 8
+GUIDE_LAYERS = (13, 14, 15)
+C_CH = 64
+
+
+class SXPLCoreAdapter(torch.nn.Module):
+    def __init__(self, core, guide=None):
+        super().__init__()
+        object.__setattr__(self, "_core", core)
+        self.grid = (9, 15, 22)
+        self.guide = guide
+
+    def set_grid(self, f, h, w):
+        self.grid = (int(f), int(h), int(w))
+
+    def forward(self, x, *args, **kwargs):
+        # 与 _infer_combo.py 同口径: FFN 槽返回残差 delta, 由块加残差 x + delta
+        y = self._core(x, grid=self.grid) - x
+        if self.guide is not None:
+            self.guide.float()
+            with torch.autocast(device_type="cuda", enabled=False):
+                delta, g = self.guide(y.float())
+            y = y + (g.to(y.dtype) * delta.to(y.dtype))
+        return y
+
+
+def attach_grid_hook(blk, adapter):
+    def hook(mod, args, kwargs):
+        to = kwargs.get("transformer_options", {}) or {}
+        gs = to.get("grid_sizes", None)
+        if gs is not None:
+            try:
+                adapter.set_grid(gs[0], gs[1], gs[2])
+            except Exception:
+                pass
+        return None
+    return blk.register_forward_pre_hook(hook, with_kwargs=True)
+
+
+def _make_core(ck):
+    m = int(ck["m"])
+    cfg = SXPLConfig(dim=D, groups=G, group_dim=64, enabled=True)
+    mod = STI.build_full(cfg, hidden=m, groups=G, device="cpu", dtype=DT)
+    mod.functional.layer_idx = int(ck["li"])
+
+    mod.functional.out = torch.nn.Identity()
+    mod.functional.skip_out = True
+    sd = ck["state"]
+    # BDLR 模式: spatial.out / coupling.s_from_f / coupling.f_from_s 的 B,U,V
+    if "spatial.out.B" in sd or "spatial.out.U" in sd:
+        from sxplcore_rational import BlockDiagLowRankLinear
+        for parent, attr, prefix in ((mod.spatial, "out", "spatial.out"),
+                                     (mod.coupling, "s_from_f", "coupling.s_from_f"),
+                                     (mod.coupling, "f_from_s", "coupling.f_from_s")):
+            bk = prefix + ".B"
+            uk = prefix + ".U"
+            nb = int(sd[bk].shape[0])
+            rank = int(sd[uk].shape[1])
+            setattr(parent, attr, BlockDiagLowRankLinear(D, n_blocks=nb, rank=rank, dtype=DT))
+    missing, unexpected = mod.load_state_dict(sd, strict=False)
+    if missing or unexpected:
+        raise RuntimeError(f"L{ck['li']} 加载不齐: missing={missing[:8]} unexpected={unexpected[:8]}")
+    assert sum(p.numel() for p in mod.parameters()) == sum(v.numel() for v in sd.values())
+    mod.spatial.skip = False
+    mod.coupling.skip = False
+    return mod.to(DEV, DT).eval()
+
+
+def make_guide():
+    from s1_exdf_dtcwt6_all import DTCWT6Guide
+    g = DTCWT6Guide(d=D, c_ch=C_CH, k=5).to(DEV, DT)
+    return g
+
+
+def psnr(a, b):
+    mse = float(np.mean((a.astype(np.float64) - b.astype(np.float64)) ** 2))
+    return -10.0 * math.log10(max(mse, 1e-12))
+
+
+def save_mp4(arr, path, fps=8):
+    t, h, w, _ = arr.shape
+    vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+    for fi in range(t):
+        fr = (np.clip(arr[fi], 0.0, 1.0) * 255).astype(np.uint8)
+        vw.write(cv2.cvtColor(fr, cv2.COLOR_RGB2BGR))
+    vw.release()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--arms", default="T,F,FA")
+    ap.add_argument("--attn-tag", default="op2_dag_all")
+    ap.add_argument("--attn-impl", default="math", choices=("math", "sdpa"))
+    ap.add_argument("--guide-ckpt", default="")
+    ap.add_argument("--cond-cache", default="")
+    ap.add_argument("--rat-ckpt", default="<CACHE_DIR>/cheb_rational_sxpl_aligned_HI2_regen.pt")
+    ap.add_argument("--ffn-dir", default=str(FFN_CKPT))
+    ap.add_argument("--steps", type=int, default=12)
+    ap.add_argument("--seed", type=int, default=1234)
+    ap.add_argument("--prompt-idx", type=int, default=0)
+    ap.add_argument("--out", default="<K_ROOT>/ai/2026-12-01-16-45-03/merge_sxpl_attn")
+    a = ap.parse_args()
+    out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+
+    rat = SR.load_rational(a.rat_ckpt).to(DEV)
+    SR.install_rational(rat)
+    print("[merge] rational HI2 loaded", flush=True)
+
+    t0 = time.time()
+    eng = TG.TeacherEngine(teacher_weight=M85, cfg=6.0, text_device="cuda", log=lambda *x: None)
+    if a.cond_cache:
+        eng.load_model_only()
+    else:
+        eng.load()
+    mp = eng.model
+    for p in mp.model.parameters():
+        p.requires_grad_(False)
+    import _infer_accel
+    _infer_accel.apply_all(mp.model)
+    if a.cond_cache:
+        def to_dev(o):
+            if torch.is_tensor(o): return o.to(DEV)
+            if isinstance(o, dict): return {k: to_dev(v) for k, v in o.items()}
+            if isinstance(o, (list, tuple)): return type(o)(to_dev(v) for v in o)
+            return o
+        pd = torch.load(f"{a.cond_cache}/p{a.prompt_idx}.pt", map_location="cpu", weights_only=False)
+        prompt = pd["prompt"]
+        cond = to_dev(pd["cond"])
+        empty = to_dev(torch.load(f"{a.cond_cache}/p-1.pt", map_location="cpu", weights_only=False)["cond"])
+        print("[merge] 使用缓存 text cond (跳过 T5)", flush=True)
+    else:
+        pf = sorted(TEXT_POOL.glob("b2_*.pt"))[a.prompt_idx]
+        prompt = torch.load(pf, map_location="cpu", weights_only=False)["prompt"]
+        cond, empty = eng.encode(prompt), eng.encode("")
+        try:
+            eng.clip = None; torch.cuda.empty_cache()
+        except Exception:
+            pass
+    print(f"[merge] teacher loaded {time.time()-t0:.0f}s prompt={prompt[:60]}", flush=True)
+
+    sd_v, md_v = comfy.utils.load_torch_file(HUMMING, return_metadata=True)
+    vae = comfy.sd.VAE(sd=sd_v, metadata=md_v)
+    vae.first_stage_model = vae.first_stage_model.to(DEV, dtype=DT).eval()
+    del sd_v, md_v
+    torch.cuda.empty_cache()
+
+    shape = (1, 48, 9, 30, 44)
+    mods = dict(mp.model.named_modules())
+    pref = "diffusion_model."
+    orig_ffn = {l: mods[f"{pref}blocks.{l}"].ffn for l in range(30)}
+    orig_sa = {l: mods[f"{pref}blocks.{l}"].self_attn for l in range(30)}
+
+    cores_a = load_attn_cores_27(impl=a.attn_impl, dtype=DT)
+    if a.attn_tag:
+        n_ov = 0
+        for li in PLAN:
+            cp = f"<CACHE_DIR>/asp_x2_all30_ckpt/asp_x2_L{li:02d}_{a.attn_tag}.pt"
+            if not os.path.exists(cp):
+                raise FileNotFoundError(f"--attn-tag 权重缺失: {cp}")
+            sd = torch.load(cp, map_location="cpu", weights_only=True)
+            rr = sd["qkv.Vs"].shape[1] / 3072
+            st = ASPX2Attention(dim=3072, num_heads=24, eps=1e-6, impl=a.attn_impl,
+                                r_ratio=rr, dynamic_slots=False, qkv_share="joint").to(DEV, DT)
+            st.load_state_dict(sd, strict=True); st.eval()
+            cores_a[li] = st
+            n_ov += 1
+        print(f"[merge] 已用 --attn-tag={a.attn_tag} 覆盖 {n_ov} 层注意力权重", flush=True)
+    ffn_dir = Path(a.ffn_dir)
+    cores_f = [_make_core(torch.load(ffn_dir / f"L{li:02d}.pt", map_location="cpu", weights_only=False))
+               for li in range(30)]
+    print(f"[merge] FFN ckpt dir={ffn_dir} 30L total params={sum(p.numel() for c in cores_f for p in c.parameters()):,}", flush=True)
+    # 加载后把原教师 FFN 移出显存腾空间 (所有臂若需教师 FFN, 则从 CPU 拿回)
+    guides = {}
+    if a.guide_ckpt and os.path.exists(a.guide_ckpt):
+        gsd = torch.load(a.guide_ckpt, map_location=DEV, weights_only=False)
+        for li in GUIDE_LAYERS:
+            g = make_guide()
+            g.load_state_dict(gsd[str(li)], strict=True)
+            guides[li] = g
+        print(f"[merge] 加载 DTCWT6Guide {list(guides.keys())} 从 {a.guide_ckpt}", flush=True)
+
+    summary, decs = {}, {}
+    for arm in a.arms.split(","):
+        for l in range(30):
+            use_f = arm in ("F", "FA", "FAG")
+            use_a = arm in ("A", "FA", "FAG")
+            mods[f"{pref}blocks.{l}"].ffn = orig_ffn[l]  # 占位, 下面重设
+            mods[f"{pref}blocks.{l}"].self_attn = cores_a[l] if (use_a and l in cores_a) else orig_sa[l]
+
+        for l in range(30):
+            use_a_l = (arm in ("A", "FA", "FAG")) and (l in cores_a)
+            if use_a_l and next(orig_sa[l].parameters()).device.type != "cpu":
+                orig_sa[l].to("cpu")
+            elif not use_a_l and next(orig_sa[l].parameters()).device.type == "cpu":
+                orig_sa[l].to(DEV)
+        torch.cuda.empty_cache()
+        # FFN: 教师 FFN 若已在 CPU, 需要时搬回 GPU
+        handles = []
+        for l in range(30):
+            if arm in ("F", "FA", "FAG"):
+                ad = SXPLCoreAdapter(cores_f[l], guide=(guides.get(l) if arm == "FAG" else None)).to(DEV, DT)
+                mods[f"{pref}blocks.{l}"].ffn = ad
+                handles.append(attach_grid_hook(mods[f"{pref}blocks.{l}"], ad))
+            else:
+                f = orig_ffn[l]
+                if next(f.parameters()).device.type == "cpu":
+                    f.to(DEV)
+                mods[f"{pref}blocks.{l}"].ffn = f
+        if arm in ("F", "FA", "FAG"):
+            for l in range(30):
+                orig_ffn[l].to("cpu")
+            torch.cuda.empty_cache()
+
+        ks = comfy.samplers.KSampler(mp, steps=a.steps, device=str(DEV), sampler="euler",
+                                     scheduler="simple", denoise=1.0)
+        g = torch.Generator(device="cpu").manual_seed(a.seed)
+        noise = torch.randn(shape, generator=g, dtype=torch.float32).to(DEV, DT)
+        lat0 = torch.zeros(shape, device=DEV, dtype=DT)
+        torch.cuda.empty_cache(); torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats()
+        ts = time.time()
+        with torch.no_grad():
+            lat = ks.sample(noise, cond, empty, cfg=6.0, seed=a.seed, latent_image=lat0, disable_pbar=True)
+        torch.cuda.synchronize()
+        dt_s = time.time() - ts
+        pk = torch.cuda.max_memory_allocated() / 1024 ** 3
+        lat_f = lat.float().cpu()
+        torch.save(lat_f, out / f"{arm}_latent.pt")
+        with torch.inference_mode():
+            dec = vae.decode_tiled_3d(lat_f.to(DEV, DT), tile_t=9, tile_x=16, tile_y=16, overlap=(0, 4, 4))
+        arr = np.clip(dec.movedim(1, -1).float().cpu().numpy()[0], 0.0, 1.0)
+        decs[arm] = arr
+        np.save(out / f"{arm}_dec.npy", arr.astype(np.float16))
+        save_mp4(arr, out / f"{arm}.mp4")
+        summary[arm] = {"sample_s": round(dt_s, 2), "peak_mem_GB": round(pk, 2), "latent_std": round(float(lat_f.std()), 4)}
+        print(f"[merge] {arm} sample={dt_s:.1f}s peak={pk:.2f}GB std={lat_f.std():.4f}", flush=True)
+        for h in handles: h.remove()
+
+        (out / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False))
+        del lat, lat_f, dec
+        torch.cuda.empty_cache()
+
+    if "T" in decs:
+        latT = torch.load(out / "T_latent.pt", weights_only=False).float()
+        for arm in decs:
+            if arm == "T":
+                continue
+            lt = torch.load(out / f"{arm}_latent.pt", weights_only=False).float()
+            summary[arm]["lat_rel_to_T"] = round(float((lt - latT).norm() / latT.norm()), 4)
+            summary[arm]["psnr_vs_T"] = round(psnr(decs[arm], decs["T"]), 3)
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False))
+    print(json.dumps(summary, indent=1, ensure_ascii=False), flush=True)
+
+    if "T" in decs and len(decs) > 1:
+        order = [k for k in ("T", "F", "A", "FA", "FAG") if k in decs]
+        labels = {"T": "Teacher M85", "F": "Light SXPL FFN", "A": "TeacherFFN + ASP-X2",
+                  "FA": "Light FFN + ASP-X2 27L", "FAG": "+ DTCWT6 guide"}
+        h, w, _ = decs["T"][0].shape
+        bar = 36
+        canvas = Image.new("RGB", (w * len(order), (h + bar) * 3), (20, 20, 20))
+        draw = ImageDraw.Draw(canvas)
+        for r, fi in enumerate([0, decs["T"].shape[0] // 2, decs["T"].shape[0] - 1]):
+            for c, k in enumerate(order):
+                im = Image.fromarray((decs[k][fi] * 255).astype(np.uint8))
+                canvas.paste(im, (c * w, r * (h + bar) + bar))
+                draw.text((c * w + 8, r * (h + bar) + 10), f"{labels[k]} | frame {fi}", fill=(240, 240, 240))
+        canvas.save(out / "MERGE_GALLERY.png")
+        print(f"[merge] gallery -> {out/'MERGE_GALLERY.png'}", flush=True)
+    eng.unload()
+
+
+if __name__ == "__main__":
+    main()

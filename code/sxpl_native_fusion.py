@@ -1,1 +1,225 @@
-IyAtKi0gY29kaW5nOiB1dGYtOCAtKi0KIiIiU2FraWtvIE5hdGl2ZSBGdXNpb24g4oCUIOmbtuaWsOWinuWPguaVsOOAgeWFjeiuree7g+OAgeaVsOWtpuetieS7t+eahCBTWFBMIOaOqOeQhuiuoeeul+mHjeaehOOAggoK6ZKI5a+5IDcyMFAgNSDnp5IgKDc1LDYwMCB0b2tlbikg5LiLIEZ1bmN0aW9uYWxSaXBwbGUg54mp5YyW5a6M5pW0IFtCLE4sMTI4MDBdIEJGMTYKKDIuMDIgR2lCKSDDlzIgKHogKyB6cCkg55qE5pi+5a2YL+iuv+WtmOeTtumiiO+8jOS4lOecn+WuniBja3B0IOa7oei2syBhX2Jhc2UgPSBleWUoRynjgIEK5o6o55CGIGNvbmQ9Tm9uZe+8mue+pOiApuWQiCB6IC0+IGVpbnN1bSh6LCBJKSDkuLrkuKXmoLzmgZLnrYnvvIxGdW5jdGlvbmFsUmlwcGxlIOWujOWFqArpgJAgdG9rZW4g54us56uL44CCCgrkuInpobnmlLnpgKDvvIjlhajpg6jpm7bmlrDlop7lj4LmlbDvvIzkuI3mlLnmqKHlnovlh73mlbDvvIzkuI3mlLnmnYPph43vvIzlj6/lm57mu5rvvInvvJoKICBBLiDmgZLnrYnogKblkIjnibnljJbvvJphID0gZXllKEcpIOS4lCBjb25kPU5vbmUg5pe277yM6Lez6L+HIDjDlzgg576k6ICm5ZCI5re35ZCI77yMCiAgICAg55u05o6l5YaZIHLvvIhGUDMyIOS4iyAxLjAqciArIDAgPT0gciDnsr7noa7vvIxCRjE2IOi+k+WHuumAkOS9jeetieS7t++8ieOAggogICAgIOabtOS4gOiIrOeahOmdmeaAgSBhIOWPr+mihOaKmOWPoOi/myBncm91cF9vdXQ6IFcyX2VmZiA9IFcyIChBMF5UIOKKlyBJX2RnKeOAggogIEIuIENsZW5zaGF3IHJlY3VycmVuY2Ug6K6h566X5YiG5a2QIFAodSk9zqNfe2k9MC4uNX0gYV9pIFRfaSh1Ke+8jAogICAgIOWIhuavjSBRKHUpPTErdihkMSt2KGQyK3YgZDMpKSwgdj11wrIgKEhvcm5lcinjgILpm7bmlrDlop7lj4LmlbDvvIwKICAgICDlh4/lsJHlkIzml7blrZjmtLvnmoTlpJrpobnlvI/kuK3pl7TlgLzvvJtGUDMyIOWGheW3riB+MWUtNu+8jEJGMTYg6L6T5Ye66L+R6YCQ5L2N44CCCiAgQy4gdG9rZW4g5YiG5Z2X77ya5oqKIEZ1bmN0aW9uYWxSaXBwbGUg5oyJIHRva2VuIOWIhuWdl+aJp+ihjAogICAgIGdyb3VwX21hcCAtPiBiaWFzIC0+IENoZWJSYXRpb25hbCAtPiBncm91cF9vdXTvvIzkuK3pl7TnmoQgW2NoLDEyODAwXQogICAgIOWzsOWAvOS7jiAyLjAyIEdpQiDpmY3liLAgY2gvNzU2MDAgw5cgMi4wMiBHaULvvIzpgJDkvY3nrYnku7fvvIjpgJAgdG9rZW4g5peg5L6d6LWW77yJ44CCCgrlvIDlhbPvvJoKICBQWVJBR0FURV9OQVRJVkVfRlVTSU9OPTAgIOWFs+mXre+8jOWbnumAgOWOnyBmdXNlZF9yYXRpb25hbF90cml0b24g6Lev5b6ECiAgUFlSQUdBVEVfTkFUSVZFX0NIVU5LPU4gICDliIblnZcgdG9rZW4g5pWw77yI6buY6K6kIDE2Mzg077yJCiAgUFlSQUdBVEVfTkFUSVZFX0NMRU5TSEFXPTAg5YWz6ZetIENsZW5zaGF3L0hvcm5lcu+8jOeUqOWOn+aYvuW8jyBUMC4uVDXvvIjku4XkvZwgQS9CIOWvueeFp++8iQoiIiIKaW1wb3J0IG9zCmltcG9ydCB0b3JjaAppbXBvcnQgdG9yY2gubm4uZnVuY3Rpb25hbCBhcyBGCgp0cnk6CiAgICBpbXBvcnQgdHJpdG9uCiAgICBpbXBvcnQgdHJpdG9uLmxhbmd1YWdlIGFzIHRsCiAgICBfSEFTX1RSSVRPTiA9IFRydWUKZXhjZXB0IEV4Y2VwdGlvbjoKICAgIF9IQVNfVFJJVE9OID0gRmFsc2UKCgppZiBfSEFTX1RSSVRPTjoKICAgIEB0cml0b24uaml0CiAgICBkZWYgX2Z1c2VkX2JpYXNfcmF0X2lkKAogICAgICAgIFosIEJJQVMsIE8sCiAgICAgICAgTjogdGwuY29uc3RleHByLCBHOiB0bC5jb25zdGV4cHIsIERHOiB0bC5jb25zdGV4cHIsCiAgICAgICAgSEFTX0JJQVM6IHRsLmNvbnN0ZXhwciwgQkxPQ0tfRDogdGwuY29uc3RleHByLAogICAgICAgIENMRU5TSEFXOiB0bC5jb25zdGV4cHIsCiAgICAgICAgQTA6IHRsLmNvbnN0ZXhwciwgQTE6IHRsLmNvbnN0ZXhwciwgQTI6IHRsLmNvbnN0ZXhwciwKICAgICAgICBBMzogdGwuY29uc3RleHByLCBBNDogdGwuY29uc3RleHByLCBBNTogdGwuY29uc3RleHByLAogICAgICAgIEQxOiB0bC5jb25zdGV4cHIsIEQyOiB0bC5jb25zdGV4cHIsIEQzOiB0bC5jb25zdGV4cHIsCiAgICAgICAgTVU6IHRsLmNvbnN0ZXhwciwgSU5WX1M6IHRsLmNvbnN0ZXhwciwgVV9DTEFNUDogdGwuY29uc3RleHByLAogICAgKToKICAgICAgICAiIiLmr48gcHJvZ3JhbSDlpITnkIYgKGJuLCBkX2Jsb2NrKe+8muWvhOWtmOWZqOWGheeulyBSKHgp77yMYT1leWUoRykg5pe255u05o6lIHN0b3JlIHLjgIIKCiAgICAgICAg5L+d55WZ5Lik5aSEIEJGMTYg6IiN5YWl6K+t5LmJ77yI5LiO5Y6fIGZ1c2VkX3JhdGlvbmFsX3RyaXRvbiDkuIDoh7TvvInvvJoKICAgICAgICAgIHggPSAoenJhdyArIGJpYXMpLnRvKGJmMTYpLnRvKGZwMzIpCiAgICAgICAgICByID0gKFAgLyBRKS50byhiZjE2KS50byhmcDMyKQogICAgICAgICIiIgogICAgICAgIHBpZF9ibiwgcGlkX2QgPSB0bC5wcm9ncmFtX2lkKDApLCB0bC5wcm9ncmFtX2lkKDEpCiAgICAgICAgb2Zmc19kID0gcGlkX2QgKiBCTE9DS19EICsgdGwuYXJhbmdlKDAsIEJMT0NLX0QpCiAgICAgICAgbWFza19kID0gb2Zmc19kIDwgREcKICAgICAgICBvZmZzX2cgPSB0bC5hcmFuZ2UoMCwgRykKICAgICAgICB6X2Jhc2UgPSBaICsgcGlkX2JuICogKEcgKiBERykKICAgICAgICBvX2Jhc2UgPSBPICsgcGlkX2JuICogKEcgKiBERykKICAgICAgICBmb3IgZyBpbiByYW5nZShHKToKICAgICAgICAgICAgenJhdyA9IHRsLmxvYWQoel9iYXNlICsgZyAqIERHICsgb2Zmc19kLCBtYXNrPW1hc2tfZCwgb3RoZXI9MC4wKS50byh0bC5mbG9hdDMyKQogICAgICAgICAgICBpZiBIQVNfQklBUzoKICAgICAgICAgICAgICAgIGJpYXMgPSB0bC5sb2FkKEJJQVMgKyBnICogREcgKyBvZmZzX2QsIG1hc2s9bWFza19kLCBvdGhlcj0wLjApLnRvKHRsLmZsb2F0MzIpCiAgICAgICAgICAgICAgICB4ID0gKHpyYXcgKyBiaWFzKS50byh0bC5iZmxvYXQxNikudG8odGwuZmxvYXQzMikKICAgICAgICAgICAgZWxzZToKICAgICAgICAgICAgICAgIHggPSB6cmF3LnRvKHRsLmJmbG9hdDE2KS50byh0bC5mbG9hdDMyKQogICAgICAgICAgICB1ID0gdGwubWluaW11bSh0bC5tYXhpbXVtKCh4IC0gTVUpICogSU5WX1MsIC1VX0NMQU1QKSwgVV9DTEFNUCkKICAgICAgICAgICAgaWYgQ0xFTlNIQVc6CiAgICAgICAgICAgICAgICAjIENsZW5zaGF3IGZvciBQID0gc3VtX3tpPTAuLjV9IGFfaSBUX2kodSk6CiAgICAgICAgICAgICAgICAjICAgYzU9YTUsIGNfaz0ydSBjX3trKzF9IC0gY197aysyfSArIGFfaywgUCA9IHUgYzEgLSBjMiArIGEwCiAgICAgICAgICAgICAgICBjNSA9IEE1ICsgdGwuemVyb3MoW0JMT0NLX0RdLCB0bC5mbG9hdDMyKQogICAgICAgICAgICAgICAgYzQgPSAyLjAgKiB1ICogYzUgKyBBNAogICAgICAgICAgICAgICAgYzMgPSAyLjAgKiB1ICogYzQgLSBjNSArIEEzCiAgICAgICAgICAgICAgICBjMiA9IDIuMCAqIHUgKiBjMyAtIGM0ICsgQTIKICAgICAgICAgICAgICAgIGMxID0gMi4wICogdSAqIGMyIC0gYzMgKyBBMQogICAgICAgICAgICAgICAgUCA9IHUgKiBjMSAtIGMyICsgQTAKICAgICAgICAgICAgICAgICMgSG9ybmVyIGZvciBRID0gMSArIGQxIHVeMiArIGQyIHVeNCArIGQzIHVeNiwgdj11XjIKICAgICAgICAgICAgICAgIHYgPSB1ICogdQogICAgICAgICAgICAgICAgUSA9IDEuMCArIHYgKiAoRDEgKyB2ICogKEQyICsgdiAqIEQzKSkKICAgICAgICAgICAgZWxzZToKICAgICAgICAgICAgICAgIHUyID0gdSAqIHUKICAgICAgICAgICAgICAgIHU0ID0gdTIgKiB1MgogICAgICAgICAgICAgICAgdTYgPSB1NCAqIHUyCiAgICAgICAgICAgICAgICBUMCA9IHRsLmZ1bGwoW0JMT0NLX0RdLCAxLjAsIHRsLmZsb2F0MzIpCiAgICAgICAgICAgICAgICBUMSA9IHUKICAgICAgICAgICAgICAgIFQyID0gMi4wICogdSAqIFQxIC0gVDAKICAgICAgICAgICAgICAgIFQzID0gMi4wICogdSAqIFQyIC0gVDEKICAgICAgICAgICAgICAgIFQ0ID0gMi4wICogdSAqIFQzIC0gVDIKICAgICAgICAgICAgICAgIFQ1ID0gMi4wICogdSAqIFQ0IC0gVDMKICAgICAgICAgICAgICAgIFAgPSBBMCAqIFQwICsgQTEgKiBUMSArIEEyICogVDIgKyBBMyAqIFQzICsgQTQgKiBUNCArIEE1ICogVDUKICAgICAgICAgICAgICAgIFEgPSAxLjAgKyBEMSAqIHUyICsgRDIgKiB1NCArIEQzICogdTYKICAgICAgICAgICAgciA9IChQIC8gUSkudG8odGwuYmZsb2F0MTYpLnRvKHRsLmZsb2F0MzIpCiAgICAgICAgICAgIHRsLnN0b3JlKG9fYmFzZSArIGcgKiBERyArIG9mZnNfZCwgci50byh0bC5iZmxvYXQxNiksIG1hc2s9bWFza19kKQoKICAgIGNsYXNzIE5hdGl2ZVJhdGlvbmFsQWN0aXZhdG9yOgogICAgICAgICIiIuaMiSBsYXllcl9pZHggY29uc3RleHByIOeJueWMlueahCBrZXJuZWwg5bCB6KOF77yI57O75pWw5p6E6YCg5pe25LiA5qyh6K+75Ye677yJ44CCIiIiCiAgICAgICAgZGVmIF9faW5pdF9fKHNlbGYsIHJhdCwgYmxvY2tfZD1Ob25lLCBudW1fd2FycHM9NCwgY2xlbnNoYXc9VHJ1ZSk6CiAgICAgICAgICAgIHNlbGYucmF0ID0gcmF0CiAgICAgICAgICAgIHNlbGYuYmxvY2tfZCA9IGJsb2NrX2QKICAgICAgICAgICAgc2VsZi5udW1fd2FycHMgPSBpbnQobnVtX3dhcnBzKQogICAgICAgICAgICBzZWxmLmNsZW5zaGF3ID0gYm9vbChjbGVuc2hhdykKICAgICAgICAgICAgYV9lZmYgPSAocmF0LmEgLyByYXQudHNjYWxlKS5kZXRhY2goKQogICAgICAgICAgICBkID0gRi5zb2Z0cGx1cyhyYXQuYi5kZXRhY2goKSkKICAgICAgICAgICAgc2VsZi5fY29lZnMgPSBbXQogICAgICAgICAgICBmb3IgbGkgaW4gcmFuZ2UocmF0Lm5fbGF5ZXJzKToKICAgICAgICAgICAgICAgIGFlLCBiZCA9IGFfZWZmW2xpLCAwXSwgZFtsaSwgMF0KICAgICAgICAgICAgICAgIHNlbGYuX2NvZWZzLmFwcGVuZCgoCiAgICAgICAgICAgICAgICAgICAgZmxvYXQoYWVbMF0pLCBmbG9hdChhZVsxXSksIGZsb2F0KGFlWzJdKSwKICAgICAgICAgICAgICAgICAgICBmbG9hdChhZVszXSksIGZsb2F0KGFlWzRdKSwgZmxvYXQoYWVbNV0pLAogICAgICAgICAgICAgICAgICAgIGZsb2F0KGJkWzBdKSwgZmxvYXQoYmRbMV0pLCBmbG9hdChiZFsyXSksCiAgICAgICAgICAgICAgICAgICAgZmxvYXQocmF0Lm11W2xpLCAwXSksCiAgICAgICAgICAgICAgICAgICAgMS4wIC8gKGZsb2F0KHJhdC5zaWdtYVtsaSwgMF0pICsgcmF0LmVwcyksCiAgICAgICAgICAgICAgICAgICAgZmxvYXQocmF0LnVfY2xhbXApLAogICAgICAgICAgICAgICAgKSkKCiAgICAgICAgZGVmIF9fY2FsbF9fKHNlbGYsIHpyYXcsIGJpYXMsIGxpLCBjaHVua19uLCBpbnBsYWNlPVRydWUpOgogICAgICAgICAgICAiIiJ6cmF3OiBbMSwgY2h1bmtfbiwgRywgREddIEJGMTYgKGdyb3VwX21hcCDovpPlh7osIOacquWKoCBiaWFzKSAtPiArYmlhcytyYXQsIEJGMTYg5ZCM5b2i44CCCgogICAgICAgICAgICBpbnBsYWNlPVRydWUg5pe25Y6f5Zyw5YaZ5ZueIHpyYXfvvIjmr48gcHJvZ3JhbSDni6znq4sgKGJuLGRfYmxvY2sp77yMbG9hZOKGknN0b3JlIOS4gOWvueS4gO+8jAogICAgICAgICAgICDml6Dot6ggcHJvZ3JhbSDkvp3otZbvvInvvIzmtojpmaTnrKzkuozku70gW2NodW5rLEcsREddIOS4remXtOW8oOmHj++8jOaVsOWtpumAkOS9jeetieS7t+OAggogICAgICAgICAgICAiIiIKICAgICAgICAgICAgQiwgTiwgRywgREcgPSB6cmF3LnNoYXBlCiAgICAgICAgICAgIGhhc19iaWFzID0gYmlhcyBpcyBub3QgTm9uZQogICAgICAgICAgICBiZCA9IHNlbGYuYmxvY2tfZCBvciAoMjU2IGlmIEIgPT0gMSBlbHNlIDUxMikKICAgICAgICAgICAgbyA9IHpyYXcgaWYgaW5wbGFjZSBlbHNlIHRvcmNoLmVtcHR5X2xpa2UoenJhdykKICAgICAgICAgICAgYyA9IHNlbGYuX2NvZWZzW2ludChsaSkgJSBsZW4oc2VsZi5fY29lZnMpXQogICAgICAgICAgICBfZnVzZWRfYmlhc19yYXRfaWRbKEIgKiBOLCB0cml0b24uY2RpdihERywgYmQpKV0oCiAgICAgICAgICAgICAgICB6cmF3LCBiaWFzIGlmIGhhc19iaWFzIGVsc2UgenJhdywgbywKICAgICAgICAgICAgICAgIE49TiwgRz1HLCBERz1ERywgSEFTX0JJQVM9aGFzX2JpYXMsIEJMT0NLX0Q9YmQsCiAgICAgICAgICAgICAgICBDTEVOU0hBVz1zZWxmLmNsZW5zaGF3LAogICAgICAgICAgICAgICAgQTA9Y1swXSwgQTE9Y1sxXSwgQTI9Y1syXSwgQTM9Y1szXSwgQTQ9Y1s0XSwgQTU9Y1s1XSwKICAgICAgICAgICAgICAgIEQxPWNbNl0sIEQyPWNbN10sIEQzPWNbOF0sIE1VPWNbOV0sIElOVl9TPWNbMTBdLCBVX0NMQU1QPWNbMTFdLAogICAgICAgICAgICAgICAgbnVtX3dhcnBzPXNlbGYubnVtX3dhcnBzLAogICAgICAgICAgICApCiAgICAgICAgICAgIHJldHVybiBvCmVsc2U6CiAgICBOYXRpdmVSYXRpb25hbEFjdGl2YXRvciA9IE5vbmUKCgpkZWYgX2lzX2lkZW50aXR5X2NvdXBsaW5nKGZyLCBjb25kPU5vbmUpOgogICAgIiIi5Yik5pat576k6ICm5ZCI5piv5ZCm5Li65oGS562J77yIYV9iYXNlPWV5ZShHKSDkuJQgY29uZD1Ob25l77yJ44CCIiIiCiAgICBpZiBjb25kIGlzIG5vdCBOb25lOgogICAgICAgIHJldHVybiBGYWxzZQogICAgYSA9IGZyLmFfYmFzZQogICAgcmV0dXJuIGEuZGltKCkgPT0gMiBhbmQgdG9yY2guZXF1YWwoYS5kZXRhY2goKS5jcHUoKSwgdG9yY2guZXllKGEuc2hhcGVbMF0sIGR0eXBlPWEuZHR5cGUpKQoKCmRlZiBpbnN0YWxsX25hdGl2ZV9mdXNpb24ocmF0LCBjaHVuaz1Ob25lLCBjbGVuc2hhdz1Ob25lKToKICAgICIiIuaKiiBGdW5jdGlvbmFsUmlwcGxlLmZvcndhcmQg5pu/5o2i5Li6IHRva2VuIOWIhuWdlyArIOaBkuetieiApuWQiOeJueWMlueJiOOAggoKICAgIOS7heW9kyBhX2Jhc2U9ZXllKEcp44CBY29uZD1Ob25l44CBcXVlcnlfaWR4PU5vbmXjgIHkuJQgVHJpdG9uIOiejeWQiOWPr+eUqOaXtuWQr+eUqO+8mwogICAg5YW25L2Z5oOF5Ya16YCQ5L2N5Zue6YCA5Y6fIGZyX2ZvcndhcmRfcmF0aW9uYWzvvIjnlLEgaW5zdGFsbF9yYXRpb25hbCDlronoo4XvvInjgIIKICAgICIiIgogICAgaW1wb3J0IHN4cGxfY29yZSBhcyBTQwogICAgY2h1bmsgPSBpbnQoY2h1bmsgb3Igb3MuZW52aXJvbi5nZXQoIlBZUkFHQVRFX05BVElWRV9DSFVOSyIsICIxNjM4NCIpKQogICAgY2xlbnNoYXcgPSAob3MuZW52aXJvbi5nZXQoIlBZUkFHQVRFX05BVElWRV9DTEVOU0hBVyIsICIxIikgIT0gIjAiKSBpZiBjbGVuc2hhdyBpcyBOb25lIGVsc2UgYm9vbChjbGVuc2hhdykKICAgIGFjdCA9IE5hdGl2ZVJhdGlvbmFsQWN0aXZhdG9yKHJhdCwgY2xlbnNoYXc9Y2xlbnNoYXcpIGlmIF9IQVNfVFJJVE9OIGVsc2UgTm9uZQogICAgb3JpZyA9IFNDLkZ1bmN0aW9uYWxSaXBwbGUuZm9yd2FyZAoKICAgIGRlZiBmcl9uYXRpdmUoc2VsZiwgeCwgY29uZD1Ob25lLCBxdWVyeV9pZHg9Tm9uZSwga3ZfaWR4PU5vbmUpOgogICAgICAgIGlmIChhY3QgaXMgTm9uZSBvciBxdWVyeV9pZHggaXMgbm90IE5vbmUgb3IgY29uZCBpcyBub3QgTm9uZQogICAgICAgICAgICAgICAgb3Igbm90IF9pc19pZGVudGl0eV9jb3VwbGluZyhzZWxmLCBjb25kKSk6CiAgICAgICAgICAgIHJldHVybiBvcmlnKHNlbGYsIHgsIGNvbmQ9Y29uZCwgcXVlcnlfaWR4PXF1ZXJ5X2lkeCwga3ZfaWR4PWt2X2lkeCkKICAgICAgICBiLCBuLCBkID0geC5zaGFwZQogICAgICAgIGcsIGRnID0gc2VsZi5jZmcuZ3JvdXBzLCBzZWxmLmNmZy5ncm91cF9kaW0KICAgICAgICBsaSA9IGludChnZXRhdHRyKHNlbGYsICJsYXllcl9pZHgiLCAwKSkKICAgICAgICBoYXNfYmlhcyA9IGhhc2F0dHIoc2VsZiwgIm1hcF9iaWFzIikKICAgICAgICBiaWFzID0gc2VsZi5tYXBfYmlhcy52aWV3KDEsIDEsIGcsIGRnKS50byh4LmR0eXBlKSBpZiBoYXNfYmlhcyBlbHNlIE5vbmUKICAgICAgICB5ID0gdG9yY2guZW1wdHkoKGIsIG4sIGQpLCBkZXZpY2U9eC5kZXZpY2UsIGR0eXBlPXguZHR5cGUpCiAgICAgICAgc2tpcF9vdXQgPSBnZXRhdHRyKHNlbGYsICJza2lwX291dCIsIEZhbHNlKQogICAgICAgIG91dF9iaWFzID0gc2VsZi5vdXRfYmlhcy52aWV3KDEsIDEsIC0xKS50byh4LmR0eXBlKSBpZiBoYXNhdHRyKHNlbGYsICJvdXRfYmlhcyIpIGVsc2UgTm9uZQogICAgICAgIGZvciBpIGluIHJhbmdlKDAsIG4sIGNodW5rKToKICAgICAgICAgICAgeGkgPSB4WzosIGk6aSArIGNodW5rLCA6XQogICAgICAgICAgICBjaSA9IHhpLnNoYXBlWzFdCiAgICAgICAgICAgIHppID0gc2VsZi5ncm91cF9tYXAoeGkpLnJlc2hhcGUoYiwgY2ksIGcsIGRnKQogICAgICAgICAgICB6cCA9IGFjdCh6aSwgYmlhcywgbGksIGNpKSAgICAgICAgICAgICMgK2JpYXMgK0NoZWJSYXRpb25hbCwgYT1JIOaBkuetiei3s+i/h+iApuWQiAogICAgICAgICAgICB6cGYgPSB6cC5yZXNoYXBlKGIsIGNpLCBnICogZGcpCiAgICAgICAgICAgIHlpID0gc2VsZi5ncm91cF9vdXQoenBmKSBpZiBza2lwX291dCBlbHNlIHNlbGYub3V0KHNlbGYuZ3JvdXBfb3V0KHpwZikpCiAgICAgICAgICAgIGlmIG91dF9iaWFzIGlzIG5vdCBOb25lOgogICAgICAgICAgICAgICAgeWkgPSB5aSArIG91dF9iaWFzCiAgICAgICAgICAgIHlbOiwgaTppICsgY2h1bmssIDpdID0geWkKICAgICAgICByZXR1cm4geQoKICAgIFNDLkZ1bmN0aW9uYWxSaXBwbGUuZm9yd2FyZCA9IGZyX25hdGl2ZQoKICAgICMg5pS56YCgIEQ6IENyb3NzRG9tYWluQ291cGxpbmcgKyBTdGF0ZVVwZGF0ZSDmjIkgdG9rZW4g5YiG5Z2X6J6N5ZCI44CCCiAgICAjIOS6jOiAheWdh+S4uumAkCB0b2tlbiDov5DnrpfvvIhCRExSIOe6v+aApyArIOacieeVjOiwg+WItiArIHEgKyBzY2FsZSpwX3N4cGzvvInvvIwKICAgICMg5YiG5Z2X5ZCOIG1zL21mL3BzL3BmL3Bfc3hwbCDlj6rlnKggY2h1bmsg5aSn5bCP5a2Y5rS777yM5raI6Zmk5a6M5pW0IFtCLE4sRF0g5Lit6Ze05byg6YeP44CCCiAgICBjb3JlX29yaWcgPSBTQy5TWFBMQ29yZS5mb3J3YXJkCgogICAgZGVmIGNvcmVfbmF0aXZlKHNlbGYsIHgsIGNvbmQ9Tm9uZSwgc3BhY2VfbWFzaz1Ob25lLCBncmlkPU5vbmUsCiAgICAgICAgICAgICAgICAgICAgcXVlcnlfaWR4PU5vbmUsIGt2X2lkeD1Ob25lLCBzdGVwPTApOgogICAgICAgIGlmIChvcy5lbnZpcm9uLmdldCgiUFlSQUdBVEVfTkFUSVZFX0NPVVBMRSIsICIxIikgPT0gIjAiCiAgICAgICAgICAgICAgICBvciBxdWVyeV9pZHggaXMgbm90IE5vbmUgb3IgY29uZCBpcyBub3QgTm9uZSk6CiAgICAgICAgICAgIHJldHVybiBjb3JlX29yaWcoc2VsZiwgeCwgY29uZD1jb25kLCBzcGFjZV9tYXNrPXNwYWNlX21hc2ssIGdyaWQ9Z3JpZCwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICBxdWVyeV9pZHg9cXVlcnlfaWR4LCBrdl9pZHg9a3ZfaWR4LCBzdGVwPXN0ZXApCiAgICAgICAgaWYgbm90IHNlbGYuZW5hYmxlZDoKICAgICAgICAgICAgcmV0dXJuIHgKICAgICAgICBmbGF0ID0gKHgubmRpbSA9PSAzKQogICAgICAgIGlmIGZsYXQ6CiAgICAgICAgICAgIGIsIG4sIGQgPSB4LnNoYXBlCiAgICAgICAgICAgIGYsIGgsIHcgPSBncmlkCiAgICAgICAgZWxzZToKICAgICAgICAgICAgYiwgZiwgaCwgdywgZCA9IHguc2hhcGUKICAgICAgICAgICAgbiA9IGYgKiBoICogdwogICAgICAgIHhmID0geC5yZXNoYXBlKGIsIG4sIGQpCiAgICAgICAgcF9zID0gc2VsZi5zcGF0aWFsKHhmLCBzcGFjZV9tYXNrPXNwYWNlX21hc2ssIGdyaWQ9KGYsIGgsIHcpKQogICAgICAgIHBfZiA9IHNlbGYuZnVuY3Rpb25hbCh4ZiwgY29uZD1jb25kLCBxdWVyeV9pZHg9cXVlcnlfaWR4LCBrdl9pZHg9a3ZfaWR4KQogICAgICAgIHkgPSB0b3JjaC5lbXB0eV9saWtlKHhmKQogICAgICAgIGZvciBpIGluIHJhbmdlKDAsIG4sIGNodW5rKToKICAgICAgICAgICAgc2wgPSBzbGljZShpLCBtaW4oaSArIGNodW5rLCBuKSkKICAgICAgICAgICAgcHMsIHBmLCB0ZWwgPSBzZWxmLmNvdXBsaW5nKHBfc1s6LCBzbF0sIHBfZls6LCBzbF0sIHN0ZXA9c3RlcCkKICAgICAgICAgICAgeVs6LCBzbF0gPSBzZWxmLnVwZGF0ZSh4Zls6LCBzbF0sIHBzICsgcGYpCiAgICAgICAgaWYgc2VsZi50cmFpbmluZyBhbmQgZ2V0YXR0cihzZWxmLCAiY2FwdHVyZV9wcm9qZWN0aW9ucyIsIFRydWUpOgogICAgICAgICAgICBzZWxmLmxhc3RfcF9zID0gcHMKICAgICAgICAgICAgc2VsZi5sYXN0X3BfZiA9IHBmCiAgICAgICAgZWxzZToKICAgICAgICAgICAgc2VsZi5sYXN0X3BfcyA9IE5vbmUKICAgICAgICAgICAgc2VsZi5sYXN0X3BfZiA9IE5vbmUKICAgICAgICByZXR1cm4geS5yZXNoYXBlKGIsIGYsIGgsIHcsIGQpIGlmIG5vdCBmbGF0IGVsc2UgeQoKICAgIFNDLlNYUExDb3JlLmZvcndhcmQgPSBjb3JlX25hdGl2ZQogICAgcmV0dXJuIHsiY2h1bmsiOiBjaHVuaywgImNsZW5zaGF3IjogY2xlbnNoYXcsICJ0cml0b24iOiBfSEFTX1RSSVRPTiwKICAgICAgICAgICAgImNvdXBsZV9jaHVuayI6IFRydWV9Cg==
+# -*- coding: utf-8 -*-
+"""Sakiko Native Fusion — 零新增参数、免训练、数学等价的 SXPL 推理计算重构。
+
+针对 720P 5 秒 (75,600 token) 下 FunctionalRipple 物化完整 [B,N,12800] BF16
+(2.02 GiB) ×2 (z + zp) 的显存/访存瓶颈，且真实 ckpt 满足 a_base = eye(G)、
+推理 cond=None：群耦合 z -> einsum(z, I) 为严格恒等，FunctionalRipple 完全
+逐 token 独立。
+
+三项改造（全部零新增参数，不改模型函数，不改权重，可回滚）：
+  A. 恒等耦合特化：a = eye(G) 且 cond=None 时，跳过 8×8 群耦合混合，
+     直接写 r（FP32 下 1.0*r + 0 == r 精确，BF16 输出逐位等价）。
+     更一般的静态 a 可预折叠进 group_out: W2_eff = W2 (A0^T ⊗ I_dg)。
+  B. Clenshaw recurrence 计算分子 P(u)=Σ_{i=0..5} a_i T_i(u)，
+     分母 Q(u)=1+v(d1+v(d2+v d3)), v=u² (Horner)。零新增参数，
+     减少同时存活的多项式中间值；FP32 内差 ~1e-6，BF16 输出近逐位。
+  C. token 分块：把 FunctionalRipple 按 token 分块执行
+     group_map -> bias -> ChebRational -> group_out，中间的 [ch,12800]
+     峰值从 2.02 GiB 降到 ch/75600 × 2.02 GiB，逐位等价（逐 token 无依赖）。
+
+开关：
+  PYRAGATE_NATIVE_FUSION=0  关闭，回退原 fused_rational_triton 路径
+  PYRAGATE_NATIVE_CHUNK=N   分块 token 数（默认 16384）
+  PYRAGATE_NATIVE_CLENSHAW=0 关闭 Clenshaw/Horner，用原显式 T0..T5（仅作 A/B 对照）
+"""
+import os
+import torch
+import torch.nn.functional as F
+
+try:
+    import triton
+    import triton.language as tl
+    _HAS_TRITON = True
+except Exception:
+    _HAS_TRITON = False
+
+
+if _HAS_TRITON:
+    @triton.jit
+    def _fused_bias_rat_id(
+        Z, BIAS, O,
+        N: tl.constexpr, G: tl.constexpr, DG: tl.constexpr,
+        HAS_BIAS: tl.constexpr, BLOCK_D: tl.constexpr,
+        CLENSHAW: tl.constexpr,
+        A0: tl.constexpr, A1: tl.constexpr, A2: tl.constexpr,
+        A3: tl.constexpr, A4: tl.constexpr, A5: tl.constexpr,
+        D1: tl.constexpr, D2: tl.constexpr, D3: tl.constexpr,
+        MU: tl.constexpr, INV_S: tl.constexpr, U_CLAMP: tl.constexpr,
+    ):
+        """每 program 处理 (bn, d_block)：寄存器内算 R(x)，a=eye(G) 时直接 store r。
+
+        保留两处 BF16 舍入语义（与原 fused_rational_triton 一致）：
+          x = (zraw + bias).to(bf16).to(fp32)
+          r = (P / Q).to(bf16).to(fp32)
+        """
+        pid_bn, pid_d = tl.program_id(0), tl.program_id(1)
+        offs_d = pid_d * BLOCK_D + tl.arange(0, BLOCK_D)
+        mask_d = offs_d < DG
+        offs_g = tl.arange(0, G)
+        z_base = Z + pid_bn * (G * DG)
+        o_base = O + pid_bn * (G * DG)
+        for g in range(G):
+            zraw = tl.load(z_base + g * DG + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+            if HAS_BIAS:
+                bias = tl.load(BIAS + g * DG + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+                x = (zraw + bias).to(tl.bfloat16).to(tl.float32)
+            else:
+                x = zraw.to(tl.bfloat16).to(tl.float32)
+            u = tl.minimum(tl.maximum((x - MU) * INV_S, -U_CLAMP), U_CLAMP)
+            if CLENSHAW:
+                # Clenshaw for P = sum_{i=0..5} a_i T_i(u):
+                #   c5=a5, c_k=2u c_{k+1} - c_{k+2} + a_k, P = u c1 - c2 + a0
+                c5 = A5 + tl.zeros([BLOCK_D], tl.float32)
+                c4 = 2.0 * u * c5 + A4
+                c3 = 2.0 * u * c4 - c5 + A3
+                c2 = 2.0 * u * c3 - c4 + A2
+                c1 = 2.0 * u * c2 - c3 + A1
+                P = u * c1 - c2 + A0
+                # Horner for Q = 1 + d1 u^2 + d2 u^4 + d3 u^6, v=u^2
+                v = u * u
+                Q = 1.0 + v * (D1 + v * (D2 + v * D3))
+            else:
+                u2 = u * u
+                u4 = u2 * u2
+                u6 = u4 * u2
+                T0 = tl.full([BLOCK_D], 1.0, tl.float32)
+                T1 = u
+                T2 = 2.0 * u * T1 - T0
+                T3 = 2.0 * u * T2 - T1
+                T4 = 2.0 * u * T3 - T2
+                T5 = 2.0 * u * T4 - T3
+                P = A0 * T0 + A1 * T1 + A2 * T2 + A3 * T3 + A4 * T4 + A5 * T5
+                Q = 1.0 + D1 * u2 + D2 * u4 + D3 * u6
+            r = (P / Q).to(tl.bfloat16).to(tl.float32)
+            tl.store(o_base + g * DG + offs_d, r.to(tl.bfloat16), mask=mask_d)
+
+    class NativeRationalActivator:
+        """按 layer_idx constexpr 特化的 kernel 封装（系数构造时一次读出）。"""
+        def __init__(self, rat, block_d=None, num_warps=4, clenshaw=True):
+            self.rat = rat
+            self.block_d = block_d
+            self.num_warps = int(num_warps)
+            self.clenshaw = bool(clenshaw)
+            a_eff = (rat.a / rat.tscale).detach()
+            d = F.softplus(rat.b.detach())
+            self._coefs = []
+            for li in range(rat.n_layers):
+                ae, bd = a_eff[li, 0], d[li, 0]
+                self._coefs.append((
+                    float(ae[0]), float(ae[1]), float(ae[2]),
+                    float(ae[3]), float(ae[4]), float(ae[5]),
+                    float(bd[0]), float(bd[1]), float(bd[2]),
+                    float(rat.mu[li, 0]),
+                    1.0 / (float(rat.sigma[li, 0]) + rat.eps),
+                    float(rat.u_clamp),
+                ))
+
+        def __call__(self, zraw, bias, li, chunk_n, inplace=True):
+            """zraw: [1, chunk_n, G, DG] BF16 (group_map 输出, 未加 bias) -> +bias+rat, BF16 同形。
+
+            inplace=True 时原地写回 zraw（每 program 独立 (bn,d_block)，load→store 一对一，
+            无跨 program 依赖），消除第二份 [chunk,G,DG] 中间张量，数学逐位等价。
+            """
+            B, N, G, DG = zraw.shape
+            has_bias = bias is not None
+            bd = self.block_d or (256 if B == 1 else 512)
+            o = zraw if inplace else torch.empty_like(zraw)
+            c = self._coefs[int(li) % len(self._coefs)]
+            _fused_bias_rat_id[(B * N, triton.cdiv(DG, bd))](
+                zraw, bias if has_bias else zraw, o,
+                N=N, G=G, DG=DG, HAS_BIAS=has_bias, BLOCK_D=bd,
+                CLENSHAW=self.clenshaw,
+                A0=c[0], A1=c[1], A2=c[2], A3=c[3], A4=c[4], A5=c[5],
+                D1=c[6], D2=c[7], D3=c[8], MU=c[9], INV_S=c[10], U_CLAMP=c[11],
+                num_warps=self.num_warps,
+            )
+            return o
+else:
+    NativeRationalActivator = None
+
+
+def _is_identity_coupling(fr, cond=None):
+    """判断群耦合是否为恒等（a_base=eye(G) 且 cond=None）。"""
+    if cond is not None:
+        return False
+    a = fr.a_base
+    return a.dim() == 2 and torch.equal(a.detach().cpu(), torch.eye(a.shape[0], dtype=a.dtype))
+
+
+def install_native_fusion(rat, chunk=None, clenshaw=None):
+    """把 FunctionalRipple.forward 替换为 token 分块 + 恒等耦合特化版。
+
+    仅当 a_base=eye(G)、cond=None、query_idx=None、且 Triton 融合可用时启用；
+    其余情况逐位回退原 fr_forward_rational（由 install_rational 安装）。
+    """
+    import sxpl_core as SC
+    chunk = int(chunk or os.environ.get("PYRAGATE_NATIVE_CHUNK", "16384"))
+    clenshaw = (os.environ.get("PYRAGATE_NATIVE_CLENSHAW", "1") != "0") if clenshaw is None else bool(clenshaw)
+    act = NativeRationalActivator(rat, clenshaw=clenshaw) if _HAS_TRITON else None
+    orig = SC.FunctionalRipple.forward
+
+    def fr_native(self, x, cond=None, query_idx=None, kv_idx=None):
+        if (act is None or query_idx is not None or cond is not None
+                or not _is_identity_coupling(self, cond)):
+            return orig(self, x, cond=cond, query_idx=query_idx, kv_idx=kv_idx)
+        b, n, d = x.shape
+        g, dg = self.cfg.groups, self.cfg.group_dim
+        li = int(getattr(self, "layer_idx", 0))
+        has_bias = hasattr(self, "map_bias")
+        bias = self.map_bias.view(1, 1, g, dg).to(x.dtype) if has_bias else None
+        y = torch.empty((b, n, d), device=x.device, dtype=x.dtype)
+        skip_out = getattr(self, "skip_out", False)
+        out_bias = self.out_bias.view(1, 1, -1).to(x.dtype) if hasattr(self, "out_bias") else None
+        for i in range(0, n, chunk):
+            xi = x[:, i:i + chunk, :]
+            ci = xi.shape[1]
+            zi = self.group_map(xi).reshape(b, ci, g, dg)
+            zp = act(zi, bias, li, ci)            # +bias +ChebRational, a=I 恒等跳过耦合
+            zpf = zp.reshape(b, ci, g * dg)
+            yi = self.group_out(zpf) if skip_out else self.out(self.group_out(zpf))
+            if out_bias is not None:
+                yi = yi + out_bias
+            y[:, i:i + chunk, :] = yi
+        return y
+
+    SC.FunctionalRipple.forward = fr_native
+
+    # 改造 D: CrossDomainCoupling + StateUpdate 按 token 分块融合。
+    # 二者均为逐 token 运算（BDLR 线性 + 有界调制 + q + scale*p_sxpl），
+    # 分块后 ms/mf/ps/pf/p_sxpl 只在 chunk 大小存活，消除完整 [B,N,D] 中间张量。
+    core_orig = SC.SXPLCore.forward
+
+    def core_native(self, x, cond=None, space_mask=None, grid=None,
+                    query_idx=None, kv_idx=None, step=0):
+        if (os.environ.get("PYRAGATE_NATIVE_COUPLE", "1") == "0"
+                or query_idx is not None or cond is not None):
+            return core_orig(self, x, cond=cond, space_mask=space_mask, grid=grid,
+                             query_idx=query_idx, kv_idx=kv_idx, step=step)
+        if not self.enabled:
+            return x
+        flat = (x.ndim == 3)
+        if flat:
+            b, n, d = x.shape
+            f, h, w = grid
+        else:
+            b, f, h, w, d = x.shape
+            n = f * h * w
+        xf = x.reshape(b, n, d)
+        p_s = self.spatial(xf, space_mask=space_mask, grid=(f, h, w))
+        p_f = self.functional(xf, cond=cond, query_idx=query_idx, kv_idx=kv_idx)
+        y = torch.empty_like(xf)
+        for i in range(0, n, chunk):
+            sl = slice(i, min(i + chunk, n))
+            ps, pf, tel = self.coupling(p_s[:, sl], p_f[:, sl], step=step)
+            y[:, sl] = self.update(xf[:, sl], ps + pf)
+        if self.training and getattr(self, "capture_projections", True):
+            self.last_p_s = ps
+            self.last_p_f = pf
+        else:
+            self.last_p_s = None
+            self.last_p_f = None
+        return y.reshape(b, f, h, w, d) if not flat else y
+
+    SC.SXPLCore.forward = core_native
+    return {"chunk": chunk, "clenshaw": clenshaw, "triton": _HAS_TRITON,
+            "couple_chunk": True}
