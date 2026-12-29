@@ -1,0 +1,1477 @@
+Nura V1 权重清单
+========================================================================
+
+[ffn_bdlr]  文件数: 30  张量数: 630  参数量: 2,607,589,880
+------------------------------------------------------------------------
+  L00.pt   params=81,151,556   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[12800] dtype=torch.bfloat16 numel=12,800
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[12800, 3072] dtype=torch.bfloat16 numel=39,321,600
+    functional.group_out.weight: shape=[3072, 12800] dtype=torch.bfloat16 numel=39,321,600
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L01.pt   params=81,151,556   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[12800] dtype=torch.bfloat16 numel=12,800
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[12800, 3072] dtype=torch.bfloat16 numel=39,321,600
+    functional.group_out.weight: shape=[3072, 12800] dtype=torch.bfloat16 numel=39,321,600
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L02.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L03.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L04.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L05.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L06.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L07.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L08.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L09.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L10.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L11.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L12.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L13.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L14.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L15.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L16.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L17.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L18.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L19.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L20.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L21.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L22.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L23.pt   params=89,017,156   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[14080] dtype=torch.bfloat16 numel=14,080
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[14080, 3072] dtype=torch.bfloat16 numel=43,253,760
+    functional.group_out.weight: shape=[3072, 14080] dtype=torch.bfloat16 numel=43,253,760
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L24.pt   params=81,151,556   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[12800] dtype=torch.bfloat16 numel=12,800
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[12800, 3072] dtype=torch.bfloat16 numel=39,321,600
+    functional.group_out.weight: shape=[3072, 12800] dtype=torch.bfloat16 numel=39,321,600
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L25.pt   params=81,151,556   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[12800] dtype=torch.bfloat16 numel=12,800
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[12800, 3072] dtype=torch.bfloat16 numel=39,321,600
+    functional.group_out.weight: shape=[3072, 12800] dtype=torch.bfloat16 numel=39,321,600
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L26.pt   params=81,151,556   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[12800] dtype=torch.bfloat16 numel=12,800
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[12800, 3072] dtype=torch.bfloat16 numel=39,321,600
+    functional.group_out.weight: shape=[3072, 12800] dtype=torch.bfloat16 numel=39,321,600
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L27.pt   params=81,151,556   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[12800] dtype=torch.bfloat16 numel=12,800
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[12800, 3072] dtype=torch.bfloat16 numel=39,321,600
+    functional.group_out.weight: shape=[3072, 12800] dtype=torch.bfloat16 numel=39,321,600
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L28.pt   params=81,151,556   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[12800] dtype=torch.bfloat16 numel=12,800
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[12800, 3072] dtype=torch.bfloat16 numel=39,321,600
+    functional.group_out.weight: shape=[3072, 12800] dtype=torch.bfloat16 numel=39,321,600
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+  L29.pt   params=81,151,556   tensors=21
+    spatial.dwconv.weight: shape=[3072, 1, 3, 3, 3] dtype=torch.bfloat16 numel=82,944
+    spatial.out.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    spatial.out.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    spatial.out.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    functional.a_base: shape=[8, 8] dtype=torch.bfloat16 numel=64
+    functional.map_bias: shape=[12800] dtype=torch.bfloat16 numel=12,800
+    functional.out_bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    functional.group_map.weight: shape=[12800, 3072] dtype=torch.bfloat16 numel=39,321,600
+    functional.group_out.weight: shape=[3072, 12800] dtype=torch.bfloat16 numel=39,321,600
+    functional.cond_down.weight: shape=[16, 3072] dtype=torch.bfloat16 numel=49,152
+    functional.cond_up.weight: shape=[64, 16] dtype=torch.bfloat16 numel=1,024
+    coupling.log_gamma_s: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.log_gamma_f: shape=[] dtype=torch.bfloat16 numel=1
+    coupling.s_from_f.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.s_from_f.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.s_from_f.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.B: shape=[24, 128, 128] dtype=torch.bfloat16 numel=393,216
+    coupling.f_from_s.U: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    coupling.f_from_s.V: shape=[3072, 64] dtype=torch.bfloat16 numel=196,608
+    update.log_alpha: shape=[] dtype=torch.bfloat16 numel=1
+    update.scale: shape=[] dtype=torch.bfloat16 numel=1
+
+[asp_x2]  文件数: 27  张量数: 351  参数量: 612,080,640
+------------------------------------------------------------------------
+  asp_x2_L00_fa1_dag_all.pt   params=17,015,808   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Aq: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Ak: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Av: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    proj.Uo: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L01_fa1_dag_all.pt   params=17,015,808   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Aq: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Ak: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Av: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    proj.Uo: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L02_fa1_dag_all.pt   params=17,015,808   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Aq: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Ak: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Av: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    proj.Uo: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L03_fa1_dag_all.pt   params=17,015,808   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Aq: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Ak: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Av: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    proj.Uo: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L04_fa1_dag_all.pt   params=17,015,808   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Aq: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Ak: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Av: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    proj.Uo: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L05_fa1_dag_all.pt   params=17,015,808   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Aq: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Ak: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Av: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    proj.Uo: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L06_fa1_dag_all.pt   params=17,015,808   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Aq: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Ak: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Av: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    proj.Uo: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L07_fa1_dag_all.pt   params=17,015,808   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Aq: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Ak: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Av: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    proj.Uo: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L08_fa1_dag_all.pt   params=17,015,808   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Aq: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Ak: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Av: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    proj.Uo: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L09_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L10_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L11_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L12_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L13_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L14_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L15_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L16_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L17_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L18_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L19_fa1_dag_all.pt   params=33,991,680   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1843] dtype=torch.bfloat16 numel=5,661,696
+    qkv.Aq: shape=[1843, 3072] dtype=torch.bfloat16 numel=5,661,696
+    qkv.Ak: shape=[1843, 3072] dtype=torch.bfloat16 numel=5,661,696
+    qkv.Av: shape=[1843, 3072] dtype=torch.bfloat16 numel=5,661,696
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1843] dtype=torch.bfloat16 numel=5,661,696
+    proj.Uo: shape=[1843, 3072] dtype=torch.bfloat16 numel=5,661,696
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L20_fa1_dag_all.pt   params=17,015,808   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Aq: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Ak: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Av: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    proj.Uo: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L21_fa1_dag_all.pt   params=33,991,680   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1843] dtype=torch.bfloat16 numel=5,661,696
+    qkv.Aq: shape=[1843, 3072] dtype=torch.bfloat16 numel=5,661,696
+    qkv.Ak: shape=[1843, 3072] dtype=torch.bfloat16 numel=5,661,696
+    qkv.Av: shape=[1843, 3072] dtype=torch.bfloat16 numel=5,661,696
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1843] dtype=torch.bfloat16 numel=5,661,696
+    proj.Uo: shape=[1843, 3072] dtype=torch.bfloat16 numel=5,661,696
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L25_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L26_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L27_fa1_dag_all.pt   params=17,015,808   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Aq: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Ak: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.Av: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    proj.Uo: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L28_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  asp_x2_L29_fa1_dag_all.pt   params=25,494,528   tensors=13
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.Vs: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Aq: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Ak: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.Av: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    qkv.dq: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dk: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    qkv.dv: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.g: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    proj.Vo: shape=[3072, 1382] dtype=torch.bfloat16 numel=4,245,504
+    proj.Uo: shape=[1382, 3072] dtype=torch.bfloat16 numel=4,245,504
+    proj.d_o: shape=[3072] dtype=torch.bfloat16 numel=3,072
+
+[cross_x1]  文件数: 30  张量数: 390  参数量: 793,497,600
+------------------------------------------------------------------------
+  L00.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L01.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L02.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L03.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L04.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L05.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L06.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L07.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L08.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L09.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L10.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L11.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L12.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L13.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L14.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L15.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L16.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L17.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L18.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L19.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L20.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L21.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L22.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L23.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L24.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L25.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L26.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L27.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L28.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+  L29.pt   params=26,449,920   tensors=13
+    b_q: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_q: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_q: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_k: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_k: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_k: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    b_v: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    Vs_v: shape=[3072, 922] dtype=torch.bfloat16 numel=2,832,384
+    A_v: shape=[922, 3072] dtype=torch.bfloat16 numel=2,832,384
+    norm_q.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    norm_k.weight: shape=[3072] dtype=torch.bfloat16 numel=3,072
+    o.weight: shape=[3072, 3072] dtype=torch.bfloat16 numel=9,437,184
+    o.bias: shape=[3072] dtype=torch.bfloat16 numel=3,072
+
+分组参数总计: 4,013,168,120
+
+[顶层附加文件]
+------------------------------------------------------------------------
+  cross_x1_cond_shared.pt: <class 'dict'>
+  rational.pt: <class 'dict'>
+  dtcwt6_guide.pt: <class 'dict'>
