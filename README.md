@@ -5,9 +5,11 @@ backbone, with self-developed attention compression (self + cross), structured F
 propagation, frequency-guided detail synthesis, a calibrated lighting-control adapter,
 and training-free sampling enhancements.
 
-> **Latest release — V1.0.2 (4.2190B)**: V1.0 Flash + **Sakiko Native Fusion v2** (training-free, zero-new-parameter inference optimization). Adds a fused SpatialRipple depthwise 3×3×3 Triton kernel (33.7×), a FWHT butterfly Triton kernel (11.3×), stride-based SageAttention (no 3× `.contiguous()` copies), and sampling-time VAE offload (frees ~1.31 GiB GPU). Identical weights (4,219,023,246 backbone params); code/docs only. 720P 5s 24-step: **231.23 s** (from 283.83 s, **−18.5%**) and **11.254 GB** peak with VAE offload (from 12.21 GB). See the
-> [`v1.0.2` branch / release](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v1.0.2) and
-> [Hugging Face (`revision=v1.0.2`)](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.0.2).
+> **Latest release — V1.0.3 (4.2190B)**: V1.0 Flash + **Sakiko Native Fusion v3** (training-free, zero-new-parameter). Fixes both source-code audit rounds on top of v1.0.2: Flash/Preview path dispatch, 27L SageAttention in the public assembly, tile-streamed SXPL, RoPE fast kernel, cached cross-attention modulation, online RefGAP, plus a full cleanup of GPU→CPU syncs, redundant Q/K/V projections and large intermediate tensors (CLU, LiveLight/E1b, RSDDA-VHead, FlowMo, NFP). Identical weights (4,219,023,246 backbone params); code/docs only. 720P 5s 24-step: **215.40 s / 9.527 GB** peak (from 283.83 s / 12.21 GB on V1.0.1 = **−24.1% / −22.0%**); quality preserved (PSNR 29.75 dB / SSIM 0.9344 vs unoptimized). TeDiO timing-consistency is now explicit opt-in (`--tedio`) and repaired to run on the full optimized chain. See the
+> [`v1.0.3` branch / release](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v1.0.3) and
+> [Hugging Face (`revision=v1.0.3`)](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.0.3).
+>
+> **V1.0.2**: `v1.0.2` (Native Fusion v2: SpatialRipple/FWHT Triton kernels, Sage stride, VAE offload).
 >
 > **V1.0 Flash (4.2190B)**: the recommended weight build, with the full
 > cross-attention replacement (FAGCC) and the FAGCC-calibrated LiveLight E1b adapter.
@@ -23,7 +25,8 @@ and training-free sampling enhancements.
 | Release | Backbone params | Cross-attention | Lighting | Branch / tag |
 |---|---:|---|---|---|
 | **V1.0 Flash** (recommended) | **4,219,023,246 (4.2190B)** | FAGCC: 30L `CrossX1`(r=922) + shared `CrossX1Cond`(rank=64) | LiveLight E1b (98,304, FAGCC-calibrated) | `v1.0-Flash` / `v1.0Flash` |
-| **V1.0.2** (recommended, Flash weights) | **4,219,023,246 (4.2190B)** | FAGCC + Native Fusion v2 (SpatialRipple/FWHT kernels, Sage stride, VAE offload) | LiveLight E1b | `v1.0.2` / `v1.0.2` |
+| **V1.0.3** (latest, Flash weights) | **4,219,023,246 (4.2190B)** | FAGCC + Native Fusion v3 (v2 + audit fixes, tile stream, RoPE fast, Sage public, sync/redundancy cleanup) | LiveLight E1b | `v1.0.3` / `v1.0.3` |
+| V1.0.2 | 4,219,023,246 (4.2190B) | FAGCC + Native Fusion v2 (SpatialRipple/FWHT kernels, Sage stride, VAE offload) | LiveLight E1b | `v1.0.2` / `v1.0.2` |
 | V1.0.1 (Flash weights) | 4,219,023,246 (4.2190B) | FAGCC + Native Fusion v1 | LiveLight E1b | `v1.0.1` / `v1.0.1` |
 | V1.0 Preview mini | 4,558,147,469 (4.5581B) | Teacher cross-attention (30L) | LiveLight (~1M) | `main` / `V1.0-Preview-mini` |
 
@@ -232,3 +235,61 @@ not only by internal research scripts:
 Note: `_infer_accel.patch_cross_attn_kv_cache()` targets the native `WanT2VCrossAttention.forward`;
 because FAGCC replaces `cross_attn` with `CrossX1Cond`, that particular patch does **not** apply
 after FAGCC assembly. FAGCC K/V caching is instead handled inside `CrossX1Cond` itself.
+
+## V1.0.3 — Sakiko Native Fusion v3 (audit hardening, training-free)
+
+V1.0.3 keeps the **exact V1.0 Flash weights** (4,219,023,246 params, no new parameters, no training)
+and hardens the inference path across two rounds of source-code audit. Fixes target three classes
+of hidden cost — **GPU→CPU synchronization**, **full intermediate tensors**, and **redundant
+projections** — plus correctness/config issues.
+
+### Round 1 — public Flash path & core runtime
+
+| Fix | Mechanism | Equivalence |
+|---|---|---|
+| Flash/Preview dispatch | `public_runtime.detect_flavor()` + `build_engine()` route Flash weights to `assemble_flash` (previously misrouted to `assemble_pyragate`) | path fix |
+| 27L SageAttention in public assembly | `sage_attn_fusion.py` installed by `assemble_flash.assemble()` | bitwise (strided no-copy) |
+| SXPL tile streaming | `sxpl_tile_stream.py`: per-frame tile with exact halo depthwise 3×3×3 | BF16 round-off (PSNR 29.75 dB) |
+| RoPE fast kernel on ASP-X² | `rope_fast.py` wires `comfy_kitchen.apply_rope1` to `asp_x2`/`sakiko_m85_attention` | bitwise |
+| CrossX1Cond modulation cache | cached on shared `w1`, keyed by `context` identity | bitwise (`mod_hit=1392`) |
+| Warm identity flags | `warm_identity_flags()` checks `a_base=eye(G)` once at assembly | bitwise |
+| Online RefGAP / RPU-X2 | chunked GPU scalars, no sync logs; high-order predictions computed only when selected | bitwise |
+| FWHT fallback | `else: _fwht128 = None` fixes NameError without Triton | correctness |
+
+### Round 2 — sync / intermediate / redundant-projection cleanup
+
+| Fix | Before → After (RX 7900 XT) | Equivalence |
+|---|---|---|
+| `clu_upscaler.py` causal attention | full `[B,nh,2970,2970]` masked softmax → per-frame K/V slice + SDPA; **2.89 → 0.83 ms (3.50×), peak 429.6 → 11.0 MB (−97.4%)**; cached gate removes `.item()` sync | rel 2.15e-3 |
+| `livelight_adapter.py` | `adapter.light.tolist()` GPU→CPU sync → CPU version key + shared tokens; **0.17 → 0.01 ms (24.3×)** | bitwise |
+| `livelight_e1b_adapter.py` | per-layer cached static lighting K/V, Q dynamic; **0.30 → 0.21 ms (1.44×)** | bitwise (maxdiff 0) |
+| `rsdda_vhead.py` | read-only attention-kernel probe captures Q/K/V once for `delta` (no duplicate projection); **2.08 → 1.86 ms (1.12×)** | bitwise |
+| `flowmo_p0.py` | add `import os/math`, fix `(x, 0.0)` return signature, replicate-pad non-divisible patch | selftest PASS |
+| `nfp_pilot.py` | `_restrict()` odd-dimension replicate padding (no dropped boundary) | grid (9,22,15)→(5,11,8) |
+| `run_pipeline.py` / `unified_sample.py` | `--tedio` default True → **explicit opt-in** (default off) | config |
+
+### TeDiO (explicit opt-in, repaired)
+
+TeDiO (Temporal Diagonal Optimization, CVPRW 2026) is a training-free temporal-consistency
+pass (anti-flicker), **not** a speed optimization. Previously enabled by default on Euler, it
+could not complete on the V1.0.3 optimized chain (hardcoded `frames=9`, `rope_fast` /
+`comfy_kitchen.adaln` no-autograd kernels, cross-step KV-cache contamination). V1.0.3 repairs
+all four (`unified_engine.apply_tedio` infers `frames` from latent T; `p0_samplers.tedio_grad_at`
+uses a `_differentiable_backend` gradient context) and makes it explicit opt-in `--tedio`:
+
+| 720P 5s 24-step (full V1.0.3 optimized chain) | Time | Peak VRAM | lat_std | finite |
+|---|---:|---:|---:|---|
+| Default (`--tedio` off) | **215.40 s** | **9.527 GB** | 0.70071 | true |
+| `--tedio` on (repaired slow tier) | 219.72 s | 13.785 GB | 0.70135 | true (9 grad calls) |
+
+### 720P 5s 24-step progression & quality
+
+| Build | Sample time | Peak VRAM |
+|---|---:|---:|
+| V1.0.1 Flash | 283.83 s | 12.21 GB |
+| V1.0.2 Flash | 231.23 s | 11.254 GB |
+| **V1.0.3 Flash (default)** | **215.40 s** (−24.1% vs V1.0.1) | **9.527 GB** (−22.0% vs V1.0.1) |
+
+Quality (all24 vs unoptimized base24, tile_t=21 decode): PSNR **29.75 dB**, SSIM **0.9344**,
+MAD 3.664/255, grad/lap/hf/lf ratio ≈ 1.0 — **no quality loss**. Full details in
+`docs/NATIVE_FUSION_V103_FULL_VERDICT.md`. All switches remain reversible.

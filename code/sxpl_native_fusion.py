@@ -139,11 +139,39 @@ else:
 
 
 def _is_identity_coupling(fr, cond=None):
-    """判断群耦合是否为恒等（a_base=eye(G) 且 cond=None）。"""
+    """判断群耦合是否为恒等（a_base=eye(G) 且 cond=None）。仅装配期/首次调用使用。"""
     if cond is not None:
         return False
     a = fr.a_base
-    return a.dim() == 2 and torch.equal(a.detach().cpu(), torch.eye(a.shape[0], dtype=a.dtype))
+    return bool(a.dim() == 2 and torch.equal(a.detach().cpu(), torch.eye(a.shape[0], dtype=a.dtype)))
+
+
+def warm_identity_flags(model):
+    """装配期一次性判定每层 FunctionalRipple 的恒等耦合标志，前向不再访问 CPU。
+
+    返回 {layer_idx: bool}；未命中标志的实例在首次 fr_native 调用时兜底计算一次。
+    注意 SXPLCoreAdapter 用 object.__setattr__ 持有 `_core`（未注册为子模块），
+    需显式下钻才能遍历到 FunctionalRipple。
+    """
+    out = {}
+    seen = set()
+
+    def visit(m):
+        if id(m) in seen:
+            return
+        seen.add(id(m))
+        core = getattr(m, "_core", None)
+        if core is not None and core is not m:
+            visit(core)
+        if hasattr(m, "a_base") and hasattr(m, "group_map") and hasattr(m, "group_out"):
+            flag = _is_identity_coupling(m, None)
+            m._nf_id_coupling = flag
+            out[int(getattr(m, "layer_idx", -1))] = flag
+        for c in m.children():
+            visit(c)
+
+    visit(model)
+    return out
 
 
 def install_native_fusion(rat, chunk=None, clenshaw=None):
@@ -159,8 +187,15 @@ def install_native_fusion(rat, chunk=None, clenshaw=None):
     orig = SC.FunctionalRipple.forward
 
     def fr_native(self, x, cond=None, query_idx=None, kv_idx=None):
-        if (act is None or query_idx is not None or cond is not None
-                or not _is_identity_coupling(self, cond)):
+        if act is None or query_idx is not None or cond is not None:
+            return orig(self, x, cond=cond, query_idx=query_idx, kv_idx=kv_idx)
+        # 恒等耦合标志：装配期 warm_identity_flags() 一次算好；未预热则首次兜底并缓存。
+        # 原实现每次前向都 torch.equal(a.detach().cpu(), eye) -> 每层每步 GPU->CPU 同步。
+        idc = getattr(self, "_nf_id_coupling", None)
+        if idc is None:
+            idc = _is_identity_coupling(self, None)
+            self._nf_id_coupling = idc
+        if not idc:
             return orig(self, x, cond=cond, query_idx=query_idx, kv_idx=kv_idx)
         b, n, d = x.shape
         g, dg = self.cfg.groups, self.cfg.group_dim

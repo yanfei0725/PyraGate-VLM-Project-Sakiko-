@@ -29,10 +29,18 @@ GRID = (9, 22, 15)  # T, H, W -> 2970
 
 
 def _restrict(u):
-    """三维网格 avg-pool 下采样（T,H,W,c -> T',H',W',c）。"""
+    """三维网格 avg-pool 下采样（T,H,W,c -> T',H',W',c）。
+
+    奇数维末端 replicate 补 1 再用 kernel=2/stride=2，保证最后一个帧/行/列不因
+    不能整除而被丢弃（GRID=(9,22,15) 时 9->5、15->8 而非 4、7）；_prolong 三线性
+    上采样可严格恢复到任意目标尺寸，V-cycle 不再丢失边界信息。
+    """
     b, t, h, w, c = u.shape
-    ut = F.avg_pool3d(u.permute(0, 4, 1, 2, 3), kernel_size=2, stride=2).permute(0, 2, 3, 4, 1)
-    return ut.contiguous()
+    ut = u.permute(0, 4, 1, 2, 3)  # [B,c,T,H,W]
+    pt, ph, pw = t % 2, h % 2, w % 2
+    if pt or ph or pw:
+        ut = F.pad(ut, (0, pw, 0, ph, 0, pt), mode="replicate")
+    return F.avg_pool3d(ut, kernel_size=2, stride=2).permute(0, 2, 3, 4, 1).contiguous()
 
 
 def _prolong(u, size):

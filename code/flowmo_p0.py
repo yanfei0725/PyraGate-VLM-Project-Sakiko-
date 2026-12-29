@@ -17,6 +17,8 @@
 """
 from __future__ import annotations
 
+import math
+import os
 import torch
 
 
@@ -42,14 +44,21 @@ def flowmo_loss_and_score(u: torch.Tensor, patch: int = 1, return_score: bool = 
     cur, prev = lat[1:], lat[:-1]                           # [F-1, HW, C]
     motion = (cur - prev).abs()                             # 逐元素 l1 差 (式 2)
     if patch > 1:
-        ph, pw = H // patch, W // patch
-        motion = motion.reshape(F - 1, ph, patch, pw, patch, C).mean(dim=(2, 4))
+        # 尺寸不能被 patch 整除时末端 replicate 补边，不静默丢弃残差尾部
+        ph, pw = math.ceil(H / patch), math.ceil(W / patch)
+        pad_h, pad_w = ph * patch - H, pw * patch - W
+        m4 = motion.reshape(F - 1, H, W, C)
+        if pad_h or pad_w:
+            m4 = torch.nn.functional.pad(m4, (0, 0, 0, pad_w, 0, pad_h), mode="replicate")
+        motion = m4.reshape(F - 1, ph, patch, pw, patch, C).mean(dim=(2, 4))
+    else:
+        ph, pw = H, W
     var_t = motion.var(dim=0, unbiased=False)               # [HW', C] 式 3
     score = var_t.mean(dim=-1)                              # [HW'] 式 7
     loss = score.max()                                      # 式 8
     if return_score:
-        return loss, score.reshape(ph if patch > 1 else H, pw if patch > 1 else W)
-    return loss, (squeeze_b, (ph if patch > 1 else H, pw if patch > 1 else W))
+        return loss, score.reshape(ph, pw)
+    return loss, (squeeze_b, (ph, pw))
 
 
 def flowmo_loss(u: torch.Tensor, patch: int = 1) -> torch.Tensor:
@@ -63,7 +72,7 @@ def flowmo_relative_step(x: torch.Tensor, grad: torch.Tensor, eta_rel: float):
     xf = x.float()
     gn = g.norm()
     if not torch.isfinite(gn) or float(gn) <= 0.0:
-        return x
+        return x, 0.0  # 保持 (x, eta) 二元组签名，与 sample_euler_flowmo 解包一致
     eta = float(eta_rel) * float(xf.norm()) / (float(gn) + 1e-12)
     return (xf - eta * g).to(x.dtype), float(eta)
 
@@ -90,8 +99,12 @@ def flowmo_shrink(denoised: torch.Tensor, strength: float = 0.0,
     var_t = diff.var(dim=2, unbiased=False)                    # [B,C,H,W]
     s = var_t.mean(dim=1)                                      # [B,H,W]
     if patch > 1:
-        ph, pw = H // patch, W // patch
-        s = s.reshape(B, ph, patch, pw, patch).mean(dim=(2, 4))
+        ph, pw = math.ceil(H / patch), math.ceil(W / patch)
+        pad_h, pad_w = ph * patch - H, pw * patch - W
+        s4 = s.reshape(B, H, W)
+        if pad_h or pad_w:
+            s4 = torch.nn.functional.pad(s4, (0, pad_w, 0, pad_h), mode="replicate")
+        s = s4.reshape(B, ph, patch, pw, patch).mean(dim=(2, 4))
     else:
         ph, pw = H, W
     # 归一化权重到 [0,1]
@@ -107,7 +120,7 @@ def flowmo_shrink(denoised: torch.Tensor, strength: float = 0.0,
         raise ValueError(f"unknown norm {norm!r}")
     alpha = (float(strength) * w).clamp(max=1.0)              # [B,ph,pw]
     if patch > 1:
-        alpha = alpha.repeat_interleave(patch, dim=1).repeat_interleave(patch, dim=2)
+        alpha = alpha.repeat_interleave(patch, dim=1).repeat_interleave(patch, dim=2)[:, :H, :W]
     # 时间平滑目标
     if mode == "laplacian":
         sm = d.clone()

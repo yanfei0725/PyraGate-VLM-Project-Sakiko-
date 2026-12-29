@@ -48,7 +48,7 @@ ap.add_argument("--gamma-edit", type=float, default=0.6)
 ap.add_argument("--gamma-keep", type=float, default=0.8)
 ap.add_argument("--online-region", default="all_edit", choices=["all_edit", "mass_split"])
 ap.add_argument("--online-scale", type=float, default=1.0)
-ap.add_argument("--tedio", action="store_true", default=True, help="默认启用：TeDiO 时序对角带平滑")
+ap.add_argument("--tedio", action="store_true", default=False, help="显式 opt-in：TeDiO 时序对角带平滑（默认关闭）")
 ap.add_argument("--tedio-start", type=int, default=9)
 ap.add_argument("--tedio-eta", type=float, default=0.005)
 ap.add_argument("--mist-ia", type=float, default=0.0, help="MIST 思想 IA 去线性漂移强度 (0=关)")
@@ -156,13 +156,25 @@ t0 = time.time()
 _eng = a.engine
 if _eng == "auto":
     _wd = a.weights_dir or os.environ.get("PYRA_WEIGHTS_DIR") or str(Path(__file__).resolve().parent.parent / "weights")
-    _eng = "public" if (Path(_wd) / "PyraGate-Sakiko-V1.0-Preview-mini.safetensors").exists() else "internal"
+    # V1.0.3 P0：auto 同时识别 Flash (4.2190B) 与 Preview mini (4.5581B) 权重，
+    # 统一走公开装配入口；此前只看 Preview 文件名，Flash 权重会被误判成 internal。
+    _fl = None
+    try:
+        import public_runtime as _PR
+        _fl = _PR.detect_flavor(_wd)
+    except Exception:
+        _fl = None
+    if _fl is None and (Path(_wd) / "PyraGate-Sakiko-V1.0-Preview-mini.safetensors").exists():
+        _fl = "preview"
+    _eng = "public" if _fl else "internal"
+    print(f"[sample] auto engine -> {_eng} (flavor={_fl}, weights={_wd})", flush=True)
 if _eng == "public":
     import public_runtime as PR
     E = PR.build_engine(prompt_idx=a.prompt_idx, prompt=a.prompt, weights_dir=a.weights_dir,
                         vae_ckpt=a.vae_ckpt, text_enc=a.text_encoder,
-                        cond_cache=a.cond_cache, steps=a.steps)
-    print(f"[sample] engine=public weights={E['ident']['weights_dir']} "
+                        cond_cache=a.cond_cache, steps=a.steps,
+                        need_vae=bool(ref_image))
+    print(f"[sample] engine=public flavor={E.get('flavor')} weights={E['ident']['weights_dir']} "
           f"params={E['ident'].get('assembled_params')} livelight={E['ident'].get('livelight')}", flush=True)
 else:
     E = UE.build_engine(a.prompt_idx)
@@ -174,9 +186,16 @@ lat_init = None; dmask = None; sampler = E["samp"]
 ref_lat = None; restore = lambda: None; rg_state = {}; tedio_logs = []
 sage_restore = lambda: None; sage_state = {}
 if a.sage_attn:
-    # 安装顺序：Sage 核在最底层，RefGAP/TeDiO 在其之上 patch，restore 时逐层回退
-    sage_restore, sage_state = UE.apply_sage_attn(E)
-    print(f"[sample] SageAttention-ROCm installed on {sage_state['n_layers']} self-attn layers", flush=True)
+    # Flash 装配入口已自带 Sage（assemble_flash.sage_attn_fusion），避免重复安装
+    _installed = (E.get("ident", {}) or {}).get("sage_attn", {}) or {}
+    if _installed.get("enabled"):
+        sage_state = dict(_installed)
+        print(f"[sample] SageAttention-ROCm already installed by assemble "
+              f"({sage_state.get('n_layers')} self-attn layers, strided={sage_state.get('strided')})", flush=True)
+    else:
+        # 安装顺序：Sage 核在最底层，RefGAP/TeDiO 在其之上 patch，restore 时逐层回退
+        sage_restore, sage_state = UE.apply_sage_attn(E)
+        print(f"[sample] SageAttention-ROCm installed on {sage_state['n_layers']} self-attn layers", flush=True)
 
 if ref_image:
     p = Path(ref_image)
@@ -191,7 +210,9 @@ if ref_image:
 
 # 采样阶段不使用 VAE（正式解码由独立进程 fast_vae_decode.py 完成）。
 # 将 VAE 移出 GPU，释放约 1.31 GiB 常驻显存（单步峰值 12.321→11.227 GiB，lat_std 逐位不变）。
-if os.environ.get("PYRAGATE_VAE_OFFLOAD", "1").strip().lower() not in ("0", "false", "no", "off"):
+if E.get("vae") is None:
+    print("[sample] VAE 未加载（纯 T2V，need_vae=False），跳过 offload", flush=True)
+elif os.environ.get("PYRAGATE_VAE_OFFLOAD", "1").strip().lower() not in ("0", "false", "no", "off"):
     try:
         E["vae"].first_stage_model.to("cpu")
         torch.cuda.empty_cache()
@@ -373,7 +394,7 @@ meta = {
                "online": use_refgap_online, "gamma_edit": a.gamma_edit, "gamma_keep": a.gamma_keep,
                "region": a.online_region, "scale": a.online_scale,
                "n_layers": len(rg_state.get("mass", {})),
-               "mass_mean": round(float(np.mean(list(rg_state["mass"].values()))), 5) if rg_state.get("mass") else None,
+               "mass_mean": round(float(np.mean([float(v) for v in rg_state["mass"].values()])), 5) if rg_state.get("mass") else None,
                "b_log_head": rg_state.get("b_log", [])[:6]},
     "tedio": bool(use_tedio), "tedio_n": len(tedio_logs),
     "self_refining": {"enabled": bool(a.self_refining), "steps": a.sr_steps, "K": a.sr_k,

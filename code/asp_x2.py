@@ -252,11 +252,13 @@ class StructuredOutputProjection(nn.Module):
         return self.d + 2 * self.d * self.r_o + self.d
 
     def forward(self, y):
+        # V1.0.3：原地累加，避免 3 份完整 [B,N,D] 中间结果（H*g / +lowrank / +y*d_o），
+        # 加法顺序与原实现一致（H*g -> +lowrank -> +y*d_o），逐位等价。
         H = fwht_headwise(y, self.num_heads, self.head_dim)
-        o = H * self.g.to(y.dtype)
-        o = o + (y @ self.Vo.to(y.dtype)) @ self.Uo.to(y.dtype)
-        o = o + y * self.d_o.to(y.dtype)
-        return o
+        H.mul_(self.g.to(y.dtype))
+        H.add_((y @ self.Vo.to(y.dtype)) @ self.Uo.to(y.dtype))
+        H.add_(y * self.d_o.to(y.dtype))
+        return H
 
     def from_teacher(self, t_attn, Y, lam=1e-4):
         """XSP 输出重构热启动。"""
@@ -620,6 +622,10 @@ class ASPX2Attention(nn.Module):
 
     def forward(self, x, freqs, transformer_options={}):
         q, k, v, z = self._qkv_full(x, freqs)
+        # dynamic_slots=False 时 self.slots 为 None，z 不再被使用：提前释放
+        # [B,N,r] 共享子空间激活，不等到 attention/proj 结束。
+        if self.slots is None:
+            z = None
         y = self._attn_core(q, k, v)  # [B,S,d]
         o = self.proj(y)
         if self.slots is not None:

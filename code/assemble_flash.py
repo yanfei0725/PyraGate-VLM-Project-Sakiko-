@@ -75,7 +75,7 @@ def _expected_module_files(wdir: Path):
     return items
 
 
-def verify(weights_dir: str | Path, strict: bool = True) -> dict:
+def verify(weights_dir: str | Path, strict: bool = True, load_modules: bool = True) -> dict:
     from safetensors import safe_open
     wdir = Path(weights_dir)
     backbone = wdir / BACKBONE_FILE
@@ -115,6 +115,9 @@ def verify(weights_dir: str | Path, strict: bool = True) -> dict:
         fp = wdir / rel
         if not fp.exists():
             missing.append(rel); continue
+        if not load_modules:
+            # 轻量模式：只查存在性，不反序列化（装配时会在真正加载处做 strict 校验）
+            continue
         try:
             sd = torch.load(str(fp), map_location="cpu", weights_only=False)
         except Exception as e:  # noqa: BLE001
@@ -166,12 +169,23 @@ def _define_adapter():
             self.grid = (9, 15, 22); self.guide = guide
         def set_grid(self, f, h, w): self.grid = (int(f), int(h), int(w))
         def forward(self, x, *args, **kwargs):
-            y = self._core(x, grid=self.grid) - x
+            # 原地减：core 返回新张量，`- x` 会再分配一份完整 [B,N,D] 激活（720P b=1 464MB）。
+            # 逐位等价（y - x 就地写回），省一份全量激活。
+            y = self._core(x, grid=self.grid)
+            if y is x:
+                y = torch.zeros_like(x)
+            else:
+                y.sub_(x)
             if self.guide is not None:
                 self.guide.float()
                 with torch.autocast(device_type="cuda", enabled=False):
-                    delta, g = self.guide(y.float())
-                y = y + (g.to(y.dtype) * delta.to(y.dtype))
+                    if (hasattr(self.guide, "add_residual_inplace")
+                            and os.environ.get("PYRAGATE_DTCWT6_FAST", "1") != "0"):
+                        # 分块原地：等价 y += g * guide(y)，省 fp32 全量中间（720P ~1.7GB）
+                        self.guide.add_residual_inplace(y, grid=getattr(self, 'grid', None))
+                    else:
+                        delta, g = self.guide(y.float())
+                        y.add_(g.to(y.dtype) * delta.to(y.dtype))
             return y
     return _SXPLCoreAdapter
 
@@ -260,14 +274,23 @@ def assemble(weights_dir: str | Path, device: str = "cuda", dtype=None,
     from _infer_accel import apply_all
     from asp_x2 import ASPX2Attention
     wdir = Path(weights_dir)
-    ident = verify(wdir, strict=True)
+    # V1.0.3 P2：装配阶段合并校验 —— 这里只做「不反序列化 .pt」的轻量校验
+    # （骨架 safetensors 元数据 + 文件存在性），逐层 .pt 的形状校验由随后
+    # 真正加载时的 load_state_dict(strict=True) 承担，避免 60 个文件读两遍。
+    ident = verify(wdir, strict=True, load_modules=False)
     backbone = wdir / BACKBONE_FILE
+    dtype = dtype or torch.bfloat16
     sd, meta = comfy.utils.load_torch_file(str(backbone), return_metadata=True)
     mp = comfy.sd.load_diffusion_model_state_dict(sd, model_options={"dtype": dtype},
                                                   metadata=meta, disable_dynamic=True)
+    # 公开装配的 diffusion_model.dtype 默认继承 fp16，与 bf16 权重不一致会让采样流被
+    # cast 成 Half 并在 bf16 权重上 matmul 报错；这里与权重 dtype 对齐。
+    try:
+        mp.model.diffusion_model.dtype = dtype
+    except Exception:
+        pass
     mods = dict(mp.model.named_modules())
     pref = "diffusion_model."
-    dtype = dtype or torch.bfloat16
 
     for li in ASP_PLAN:
         st_sd = torch.load(wdir / "asp_x2" / f"asp_x2_L{li:02d}_fa1_dag_all.pt",
@@ -296,6 +319,8 @@ def assemble(weights_dir: str | Path, device: str = "cuda", dtype=None,
         import sxpl_native_fusion as NF
         nf = NF.install_native_fusion(rat)
         ident["native_fusion"] = nf
+    else:
+        NF = None
     # Native Fusion v2：SpatialRipple 精确 depthwise 3x3x3 kernel + FWHT 专用 kernel
     # （均零新增参数、免训练、与 FP32 真值逐位等价）。回滚：PYRAGATE_SPATIAL_FUSION=0 / PYRAGATE_FWHT_FUSION=0
     if os.environ.get("PYRAGATE_SPATIAL_FUSION", "1").strip().lower() not in ("0", "false", "no", "off"):
@@ -311,6 +336,25 @@ def assemble(weights_dir: str | Path, device: str = "cuda", dtype=None,
         for p in ad.parameters(): p.requires_grad_(False)
         mods[f"{pref}blocks.{l}"].ffn = ad
         attach_grid_hook(mods[f"{pref}blocks.{l}"], ad)
+
+    # V1.0.3 P0：装配期一次性判定每层恒等耦合标志（消除每层每步 .cpu() 同步）
+    if NF is not None:
+        ident["identity_flags"] = NF.warm_identity_flags(mp.model)
+
+    # V1.0.3 P2：SXPL 真 tile streaming（按帧分块 + 空间 halo 精确卷积），
+    # 必须装在 install_native_fusion 之后（包裹 core_native）。回滚：PYRAGATE_TILE_STREAM=0
+    if os.environ.get("PYRAGATE_TILE_STREAM", "1").strip().lower() not in ("0", "false", "no", "off"):
+        import sxpl_tile_stream as TS
+        ident["tile_stream"] = TS.install_tile_stream()
+    # V1.0.3 P1：ASP-X² / Sakiko 自研注意力的 RoPE 快速核接线（回滚：PYRAGATE_ROPE_FAST=0）
+    import rope_fast as RF
+    ident["rope_fast"] = RF.install_rope_fast()
+    # V1.0.3：SageAttention-ROCm 8-bit self-attn 接到公开装配路径（此前仅内部路径有）
+    import sage_attn_fusion as SGF
+    ident["sage_attn"] = SGF.apply_sage_attn(mp)
+    # V1.0.3 P2：CFG 顺序执行（激活峰值近似减半；回滚：PYRAGATE_SEQ_CFG=0）
+    import seq_cfg as SC2
+    ident["seq_cfg"] = SC2.install_seq_cfg()
 
     apply_all(mp.model)
     ident["fagcc"] = _apply_fagcc(mods, pref, wdir, device, dtype)

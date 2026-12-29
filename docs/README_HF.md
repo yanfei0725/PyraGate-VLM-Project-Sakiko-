@@ -23,15 +23,18 @@ pipeline_tag: text-to-video
 
 # PyraGate-Sakiko
 
-> **Latest — V1.0.2 (4.2190B, Flash weights)**: Sakiko Native Fusion v2, a training-free,
-> zero-new-parameter inference optimization of V1.0 Flash. Same 4,219,023,246 backbone
-> params; code/docs only. Use `revision=v1.0.2`. Highlights: fused SpatialRipple
-> depthwise 3×3×3 Triton kernel (33.7×), FWHT butterfly kernel (11.3×), SageAttention
-> stride no-copy (bitwise identical), sampling-time VAE offload (frees 1.31 GiB GPU).
-> 720P 5s 24-step: 231.23 s (from 283.83 s, −18.5%) and 11.254 GB peak with VAE offload.
+> **Latest — V1.0.3 (4.2190B, Flash weights)**: Sakiko Native Fusion v3, a training-free,
+> zero-new-parameter audit hardening of V1.0 Flash. Same 4,219,023,246 backbone params;
+> code/docs only. Use `revision=v1.0.3`. Fixes both source-audit rounds: Flash/Preview
+> path dispatch, 27L SageAttention in public assembly, SXPL tile streaming, RoPE fast kernel,
+> cached cross-attention modulation, and elimination of GPU→CPU syncs, full intermediate
+> tensors and redundant Q/K/V projections (CLU 3.5×/−97.4% VRAM, LiveLight 24.3×, E1b 1.44×,
+> RSDDA 1.12×). TeDiO temporal-consistency is repaired and explicit opt-in (`--tedio`).
+> 720P 5s 24-step: **215.40 s / 9.527 GB** peak (from 283.83 s / 12.21 GB on V1.0.1);
+> quality preserved (PSNR 29.75 dB / SSIM 0.9344).
 >
-> **V1.0.1**: `revision=v1.0.1` (Native Fusion v1). **V1.0 Flash (4.2190B)**:
-> `revision=v1.0-Flash`. **V1.0 Preview mini (4.5581B)**: `main`.
+> **V1.0.2**: `revision=v1.0.2` (Native Fusion v2). **V1.0.1**: `revision=v1.0.1`.
+> **V1.0 Flash (4.2190B)**: `revision=v1.0-Flash`. **V1.0 Preview mini (4.5581B)**: `main`.
 
 ## V1.0.2 — Sakiko Native Fusion v2 (training-free)
 
@@ -171,3 +174,23 @@ not only by internal research scripts:
 Note: `_infer_accel.patch_cross_attn_kv_cache()` targets the native `WanT2VCrossAttention.forward`;
 because FAGCC replaces `cross_attn` with `CrossX1Cond`, that particular patch does **not** apply
 after FAGCC assembly. FAGCC K/V caching is instead handled inside `CrossX1Cond` itself.
+
+## V1.0.3 — Sakiko Native Fusion v3 (audit hardening, training-free)
+
+Same 4,219,023,246 backbone params, no new parameters, no training. V1.0.3 fixes two rounds
+of source-code audit targeting GPU→CPU syncs, full intermediate tensors, and redundant
+projections.
+
+| Fix | Effect (RX 7900 XT) |
+|---|---|
+| Public Flash/Preview path dispatch, 27L SageAttention in public assembly, SXPL tile streaming, RoPE fast kernel, cached cross-attention modulation, online RefGAP, FWHT fallback | Flash weights correctly use the optimized public assembly; 24-step 230.95 → 215.40 s, 11.21 → 9.527 GB |
+| `clu_upscaler.py` | per-frame SDPA replaces `[B,nh,2970,2970]` matrix: 2.89 → 0.83 ms (3.50×), 429.6 → 11.0 MB (−97.4%); cached gate removes `.item()` sync |
+| `livelight_adapter.py` | CPU version key replaces `adapter.light.tolist()` GPU→CPU sync + shared tokens: 0.17 → 0.01 ms (24.3×) |
+| `livelight_e1b_adapter.py` | per-layer cached static lighting K/V, dynamic Q: 0.30 → 0.21 ms (1.44×), bitwise |
+| `rsdda_vhead.py` | read-only attention-kernel probe shares one Q/K/V with `delta`: 2.08 → 1.86 ms (1.12×), bitwise |
+| `flowmo_p0.py` / `nfp_pilot.py` | `import os`/return signature/non-divisible patch; odd-dimension replicate padding |
+| TeDiO | repaired (dynamic `frames`, differentiable gradient backend) and changed to explicit opt-in `--tedio` |
+
+720P 5s 24-step (default): **215.40 s / 9.527 GB** peak (−24.1% time / −22.0% VRAM vs V1.0.1's
+283.83 s / 12.21 GB); quality PSNR 29.75 dB / SSIM 0.9344 (no loss). TeDiO opt-in: 219.72 s /
+13.785 GB, finite. All switches reversible. See `docs/NATIVE_FUSION_V103_FULL_VERDICT.md`.

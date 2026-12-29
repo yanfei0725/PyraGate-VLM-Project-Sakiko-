@@ -23,6 +23,21 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
+def _gate_zero(gate: torch.Tensor, holder, attr: str) -> bool:
+    """推理期 gate 冻结：按 (data_ptr, _version) 缓存 CPU 标量，避免每 forward GPU→CPU 同步。
+
+    训练期优化器 in-place 更新会递增 _version；.data 替换会改 data_ptr，二者都会使缓存自动失效，
+    因此与每步 .item() 严格等价，只是把同步从「每 forward 一次」降到「gate 变化时才一次」。
+    """
+    key = (gate.data_ptr(), gate._version)
+    cache = getattr(holder, attr, None)
+    if cache is not None and cache[0] == key:
+        return cache[1]
+    z = bool(gate.detach().item() == 0.0)
+    setattr(holder, attr, (key, z))
+    return z
+
+
 class CausalTemporalAttention(nn.Module):
     """沿时间维 T 的因果自注意力 (在粗空间网格 token 上), 保持时序一致."""
 
@@ -36,7 +51,10 @@ class CausalTemporalAttention(nn.Module):
         self.gate = nn.Parameter(torch.zeros(1))  # 零初值门控
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: [B,C,T,H,W] -> 粗空间池化到 <= (16,22) 降低注意力开销
+        # gate=0 时数学恒等于 0，直接透传 0 张量，省掉整个注意力；无需 .item() 同步
+        if _gate_zero(self.gate, self, "_gate_zero_cache"):
+            return torch.zeros_like(x)
+        # x: [B,C,T,H,W] -> 粗空间池化到 <= (15,22) 降低注意力开销
         b, c, t, h, w = x.shape
         gh, gw = min(h, 15), min(w, 22)
         xp = F.adaptive_avg_pool3d(x, (t, gh, gw)) if (h, w) != (gh, gw) else x
@@ -47,19 +65,22 @@ class CausalTemporalAttention(nn.Module):
         qkv = self.qkv(xn).view(b, 3, self.nh, self.hd, t, gh, gw)
         qkv = qkv.permute(0, 1, 4, 2, 5, 6, 3)  # [B,3,t,nh,gh,gw,hd]
         q, k, v = qkv[:, 0], qkv[:, 1], qkv[:, 2]  # [B,t,nh,gh,gw,hd]
-        # token 轴 = (t,gh*gw), hd 为末维: [B,nh,T*N,hd]
-        qf = q.reshape(b, t * gh * gw, self.nh, self.hd).transpose(1, 2)
-        kf = k.reshape(b, t * gh * gw, self.nh, self.hd).transpose(1, 2)
-        vf = v.reshape(b, t * gh * gw, self.nh, self.hd).transpose(1, 2)
-        # 因果 mask: query 帧 t 只看 key 帧 <=t; 同帧空间 token 互相可见
-        ft = torch.arange(t, device=x.device)
-        tok_t = ft.repeat_interleave(gh * gw)  # [T*N]
-        mask = (tok_t[None, :] > tok_t[:, None])  # [N,N] True=禁止看未来帧
-        scale = self.hd ** -0.5
-        sim = torch.matmul(qf.float(), kf.float().transpose(-2, -1)) * scale
-        sim = sim.masked_fill(mask, float("-inf"))
-        attn = F.softmax(sim, dim=-1).to(qf.dtype)
-        o = torch.matmul(attn, vf).reshape(b, self.nh, t, gh, gw, self.hd)
+        # token 轴 = (t,gh*gw), hd 为末维: [B,nh,T*M,hd]
+        m = gh * gw
+        qf = q.reshape(b, t * m, self.nh, self.hd).transpose(1, 2)
+        kf = k.reshape(b, t * m, self.nh, self.hd).transpose(1, 2)
+        vf = v.reshape(b, t * m, self.nh, self.hd).transpose(1, 2)
+        # 因果按「帧」而非「token」: query 帧 ti 只看 key 帧 0..ti（同帧空间 token 互相可见）。
+        # 逐帧切 key/value + SDPA，因果性由切片保证，不再构造 [N,N] mask 或物化 [B,nh,N,N] 矩阵；
+        # 峰值注意力从 [B,nh,T*M,T*M] 降到 [B,nh,M,T*M]（本配置 ~9x 显存下降），数学逐项等价
+        # （SDPA 内部 scale=hd^-0.5 与原 scale 一致，fp32 softmax）。
+        o_frames = []
+        for ti in range(t):
+            qt = qf[:, :, ti * m:(ti + 1) * m, :]
+            kt = kf[:, :, :(ti + 1) * m, :]
+            vt = vf[:, :, :(ti + 1) * m, :]
+            o_frames.append(F.scaled_dot_product_attention(qt, kt, vt))
+        o = torch.cat(o_frames, dim=2).reshape(b, self.nh, t, gh, gw, self.hd)
         o = o.permute(0, 1, 5, 2, 3, 4).reshape(b, c, t, gh, gw)
         # 仅对空间维插值: 把 (b,t) 合并到 batch 维, t 必须紧跟 b 才不跨帧混排
         o4 = o.permute(0, 2, 1, 3, 4).reshape(b * t, c, gh, gw)
@@ -97,7 +118,9 @@ class CausalLatentUpscaler(nn.Module):
         base = F.interpolate(z4, scale_factor=(self.scale, self.scale),
                              mode="bilinear", align_corners=False)
         base = base.reshape(b, t, c, h * self.scale, w * self.scale).permute(0, 2, 1, 3, 4)
-        if self.res_gate.item() == 0.0 and (self.causal is None or self.causal.gate.item() == 0.0):
+        # 零同步门控判断：gate 冻结推理期仅首步读一次 CPU 标量，之后命中缓存
+        if _gate_zero(self.res_gate, self, "_res_gate_zero_cache") and (
+                self.causal is None or _gate_zero(self.causal.gate, self.causal, "_gate_zero_cache")):
             return base  # step0 恒等上采样, 零额外扰动
         feat = self.body(self.stem(z_lr))
         res = self.head(feat)  # [B,C*s^2,T,H,W]

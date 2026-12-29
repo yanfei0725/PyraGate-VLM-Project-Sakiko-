@@ -35,6 +35,9 @@ if _HAS_TRITON:
             h *= 2
         x = x * (HD ** -0.5)
         tl.store(O + base + d[None, :], x.to(tl.bfloat16), mask=mask)
+else:
+    # 无 Triton 时必须显式置 None，否则 fwht_headwise_kernel 引用 _fwht128 触发 NameError
+    _fwht128 = None
 
 
 def fwht_headwise_kernel(y, num_heads, head_dim, BT=16):

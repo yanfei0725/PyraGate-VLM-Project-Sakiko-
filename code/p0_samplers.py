@@ -67,6 +67,60 @@ class _StopForward(Exception):
     pass
 
 
+class _differentiable_backend:
+    """TeDiO 梯度前向专用：临时切回可微后端，退出时完整还原，不污染后续推理步。
+
+    解决 V1.0.3 全优化主链路与梯度的 4 个冲突：
+      1. comfy.model_management.in_training=True -> wan.model.modulate 走可微
+         torch.addcmul（避开 comfy_kitchen.adaln 无反向公式），apply_rope1 走可微 _apply_rope1；
+      2. rope_fast 包装的 asp_x2 / sakiko_m85_attention._apply_rope1 临时还原为 _orig_apply_rope1；
+      3. 清空跨 step K/V 缓存（梯度期命中旧缓存会污染状态/断梯度）；
+      4. 由调用方按输入 T 动态推断 frames（见 unified_engine.apply_tedio）。
+    """
+    def __init__(self, model):
+        self.model = model
+        self.saved = {}
+
+    def __enter__(self):
+        import sys
+        import comfy.model_management as mm
+        self.saved["in_training"] = mm.in_training
+        mm.in_training = True
+        for mname in ("asp_x2", "sakiko_m85_attention"):
+            m = sys.modules.get(mname)
+            if m is not None and hasattr(m, "_orig_apply_rope1"):
+                self.saved[mname] = m._apply_rope1
+                m._apply_rope1 = m._orig_apply_rope1
+        # 清 K/V 缓存：_infer_accel 与 cross_x1_cond 两类
+        try:
+            import _infer_accel as IA
+            if hasattr(self.model, "model"):
+                IA.clear_kv_cache(self.model.model)
+        except Exception:
+            pass
+        try:
+            import cross_x1_cond as CXC
+            dm = getattr(getattr(self.model, "model", self.model), "diffusion_model", None)
+            if dm is not None:
+                for mod in dm.modules():
+                    if hasattr(mod, "_kv_cache"):
+                        mod._kv_cache = None
+        except Exception:
+            pass
+        return self
+
+    def __exit__(self, *exc):
+        import sys
+        import comfy.model_management as mm
+        mm.in_training = self.saved.get("in_training", False)
+        for mname in ("asp_x2", "sakiko_m85_attention"):
+            if mname in self.saved:
+                m = sys.modules.get(mname)
+                if m is not None:
+                    m._apply_rope1 = self.saved[mname]
+        return False
+
+
 def tedio_grad_at(
     model: Callable,
     x: torch.Tensor,
@@ -98,7 +152,7 @@ def tedio_grad_at(
     guider.cfg = 1.0
     t0 = time.time()
     try:
-        with torch.enable_grad():
+        with _differentiable_backend(model), torch.enable_grad():
             model(xg, sigma_hat * torch.ones(x.shape[0], device=x.device), **extra_args)
     except _StopForward:
         pass

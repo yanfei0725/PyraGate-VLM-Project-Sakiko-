@@ -155,15 +155,62 @@ class RSDDAVirtualHead(nn.Module):
                 continue
             p.data = p.data.to(device=p0.device, dtype=p0.dtype)
         self.gate.data = self.gate.data.to(p0.device)
+        # 注意力核只读探针：零重复投影地捕获 orig 本次计算出的 q/k/v 供 delta 使用
+        self._qkv_slot = None
+        self._capture_name = None
+        self._capture_orig_fn = None
+        self._install_qkv_capture(orig)
+
+    def _install_qkv_capture(self, orig):
+        """在 orig 的注意力核上包一层只读探针，零重复 QKV 地捕获 [B,S,C] q/k/v。
+
+        覆盖 ASPX2Attention._attn_core 与 SakikoM85SelfAttention._attn：二者都是原 forward
+        内 SDPA 之前唯一的注意力核调用点，收到的 (q,k,v) 已含 norm/RoPE/head_interaction，
+        reshape 成 [B,S,24,128] 与 extract_qkv 逐位等价。教师 WanSelfAttention 无此方法，
+        delta 自动回退 extract_qkv。探针不改变 orig 任何数学计算与前向输出。
+        """
+        for name in ("_attn_core", "_attn"):
+            fn = getattr(orig, name, None)
+            if not callable(fn) or getattr(fn, "_rsdda_capture", False):
+                continue
+            slot = {}
+            def make(inner, slot):
+                def wrapped(*args, **kwargs):
+                    if len(args) >= 3:
+                        slot["q"], slot["k"], slot["v"] = args[0], args[1], args[2]
+                    elif all(kk in kwargs for kk in ("q", "k", "v")):
+                        slot["q"], slot["k"], slot["v"] = kwargs["q"], kwargs["k"], kwargs["v"]
+                    return inner(*args, **kwargs)
+                wrapped._rsdda_capture = True
+                return wrapped
+            # fn 为绑定方法时，将 wrapped 作为实例属性覆盖：orig.forward 调 self.<name>(q,k,v)
+            # -> wrapped(q,k,v) -> inner(q,k,v)（inner 已绑定 self），不重复传 self。
+            setattr(orig, name, make(fn, slot))
+            self._qkv_slot = slot
+            self._capture_name = name
+            self._capture_orig_fn = fn
+            return
+
+    def restore_capture(self):
+        if self._capture_name is not None and self._capture_orig_fn is not None:
+            setattr(self.orig, self._capture_name, self._capture_orig_fn)
+            self._capture_name = None
+            self._capture_orig_fn = None
+            self._qkv_slot = None
 
     def param_count(self):
         return sum(p.numel() for n, p in self.named_parameters()
                    if not n.startswith("orig.") and p.numel() > 1)
 
-    def delta(self, o0, x, freqs):
+    def delta(self, o0, x, freqs, qkv=None):
         b, s, d = o0.shape
         assert d == DIM, f"expect {DIM}, got {d}"
-        q24, k24, v24 = extract_qkv(self.orig, x, freqs)
+        if qkv is None:
+            if self._qkv_slot is not None and all(k in self._qkv_slot for k in ("q", "k", "v")):
+                qkv = (self._qkv_slot["q"], self._qkv_slot["k"], self._qkv_slot["v"])
+            else:
+                qkv = extract_qkv(self.orig, x, freqs)
+        q24, k24, v24 = (t.reshape(b, s, NH, HD) for t in qkv[:3])
         Cq = (self.U_q @ self.V_q).to(q24.dtype)   # [24, m_aug]
         Ck = (self.U_k @ self.V_k).to(k24.dtype)
         Cv = (self.U_v @ self.V_v).to(v24.dtype)
@@ -179,9 +226,17 @@ class RSDDAVirtualHead(nn.Module):
         return out * self.gate.to(o0.dtype)
 
     def forward(self, x, freqs, transformer_options={}):
+        if self._qkv_slot is not None:
+            self._qkv_slot.clear()  # 本次 forward 开始前清空，防陈旧探针
         o0 = self.orig(x, freqs, transformer_options)
-        if float(self.gate.item()) == 0.0 and not self.training:
-            return o0  # step-0 快速透传，零额外开销
+        if not self.training:
+            # gate 冻结推理期按 (data_ptr, _version) 缓存 CPU 标量，避免每步 .item() 同步
+            key = (self.gate.data_ptr(), self.gate._version)
+            if getattr(self, "_gate_zero_key", None) != key:
+                self._gate_zero = bool(float(self.gate.item()) == 0.0)
+                self._gate_zero_key = key
+            if self._gate_zero:
+                return o0  # step-0 快速透传，零额外开销
         return o0 + self.delta(o0, x, freqs)
 
     def extra_repr(self):
@@ -211,4 +266,5 @@ def unwrap_model_attentions(mp, layers):
         par = mods[f"diffusion_model.blocks.{li}"]
         att = par.self_attn
         if isinstance(att, RSDDAVirtualHead):
+            att.restore_capture()
             setattr(par, "self_attn", att.orig)

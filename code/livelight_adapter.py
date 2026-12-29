@@ -54,6 +54,12 @@ class LightingTokenAdapter(nn.Module):
         self.gate = nn.Parameter(torch.full((1,), float(gate_init)))
         # 当前光照参数作为 buffer，随模型搬到 GPU
         self.register_buffer("light", torch.tensor(DEFAULT_LIGHT, dtype=torch.float32))
+        # CPU 侧光照键 + token 缓存：避免在 forward 里读 GPU buffer（.tolist() 会 GPU→CPU 同步），
+        # 同一次采样（light/gate 不变）只算一次 Fourier+MLP，所有浅层共享同一 tokens。
+        self._light_key = None
+        self._tok_cache = None
+        self._tok_key = None
+        self.set_light(DEFAULT_LIGHT)
 
     @property
     def n_params(self) -> int:
@@ -63,15 +69,26 @@ class LightingTokenAdapter(nn.Module):
         v = torch.as_tensor(light, dtype=torch.float32).reshape(7)
         with torch.no_grad():
             self.light.copy_(v)
+        # 仅从 CPU 张量生成缓存键，绝不触碰 GPU buffer
+        self._light_key = tuple(round(float(x), 5) for x in v.detach().cpu().tolist())
 
     def forward(self, light=None):
         """返回 [1, n_tokens, dim] 的 lighting tokens（已乘 gate）。"""
+        if light is None:
+            ck = (self._light_key, self.light.data_ptr(), self.light._version,
+                  self.gate.data_ptr(), self.gate._version)
+            if self._tok_key == ck and self._tok_cache is not None:
+                return self._tok_cache
         x = self.light if light is None else torch.as_tensor(light, dtype=self.light.dtype, device=self.light.device).reshape(7)
         x = x.unsqueeze(0)                                   # [1,7]
         ph = 2.0 * math.pi * (x @ self.B)                    # [1,n_freqs]
         feat = torch.cat([x, torch.sin(ph), torch.cos(ph)], dim=-1)  # [1,55]
         tok = self.net(feat).view(1, self.n_tokens, self.dim)
-        return self.gate.to(tok.dtype) * tok
+        tok = self.gate.to(tok.dtype) * tok
+        if light is None:
+            self._tok_cache = tok
+            self._tok_key = ck
+        return tok
 
 
 def light_from_ref_image(img01):
@@ -136,9 +153,10 @@ def apply_livelight(E, light=DEFAULT_LIGHT, ckpt=None, layers=None, strength: fl
                 if not state["enabled"] or state["gate_eff"] == 0.0 or state["strength"] == 0.0:
                     return x0
                 state["calls"] += 1
-                ltok = adapter()                                # [1,n_tokens,dim]
-                ck = tuple(round(float(v), 5) for v in adapter.light.tolist())
+                # CPU 侧缓存键，零 GPU→CPU 同步；adapter() 命中内部 token 缓存，全程只算一次
+                ck = adapter._light_key
                 if cache["key"] != ck or cache["k"] is None:
+                    ltok = adapter()                            # [1,n_tokens,dim]
                     with torch.no_grad():
                         cache["k"] = ca.norm_k(ca.k(ltok.to(ca.k.weight.dtype)))
                         cache["v"] = ca.v(ltok.to(ca.v.weight.dtype))

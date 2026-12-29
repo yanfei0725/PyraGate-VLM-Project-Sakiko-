@@ -27,6 +27,14 @@ import torch.nn.functional as F
 from torch.nn.attention import sdpa_kernel, SDPBackend
 from cross_x1 import CrossX1
 
+# 轻量缓存命中统计（纯 Python 计数，无 GPU 同步，不参与计算）
+_CACHE_STATS = {"kv_hit": 0, "kv_miss": 0, "mod_hit": 0, "mod_miss": 0}
+
+
+def cache_stats():
+    """返回 K/V 缓存与条件调制缓存的累计命中/未命中计数。"""
+    return dict(_CACHE_STATS)
+
 
 class CrossX1Cond(nn.Module):
     def __init__(self, x1: CrossX1, rank=64, dtype=torch.float32):
@@ -59,17 +67,36 @@ class CrossX1Cond(nn.Module):
         use_kv = os.environ.get("PYRAGATE_CROSS_KV", "1") != "0"
         cache = getattr(self, "_kv_cache", None) if use_kv else None
         # K/V 只依赖 context；用对象身份 is 判断（无 GPU→CPU 同步），不复制 context
-        if cache is not None and cache[0] is context and cache[1].shape[1] == m:
+        if cache is not None and cache[0] is context and cache[1].shape[2] == m:
+            # k 已 transpose 为 [b, nh, m, hd]，序列长在 dim=2（V1.0.1/1.0.2 误判 shape[1]=nh
+            # 导致缓存从未命中，实测 kv_hit=0/kv_miss=1440）
             k, v = cache[1], cache[2]
+            _CACHE_STATS["kv_hit"] += 1
         else:
             k = self.x1.norm_k((context @ self.x1.Vs_k) @ self.x1.A_k + self.x1.b_k).view(b, m, self.x1.nh, self.x1.hd).transpose(1, 2)
             v = ((context @ self.x1.Vs_v) @ self.x1.A_v + self.x1.b_v).view(b, m, self.x1.nh, self.x1.hd)
             if use_kv:
                 self._kv_cache = (context, k, v)
+            _CACHE_STATS["kv_miss"] += 1
         # 无 GPU→CPU 同步：gate 用张量直接参与运算，不依赖装配期缓存
         # （FAGCC gate=0.1 恒非零，本就必须计算 mod；gate=0 时 0*mod=0 亦恒等，数学恒正确）
-        cs = context.mean(dim=1).to(self.w1.weight.dtype)                 # [B,d]
-        mod = torch.tanh(self.w2(F.silu(self.w1(cs))))                    # [B,d]
+        # 条件调制 mod = tanh(W2(silu(W1 mean(context)))) 只依赖 context 与共享的 w1/w2/gate；
+        # 30 层共享同一套权重，同一次前向/同一采样步内 30 层重复计算 30 次。
+        # 缓存在 w1 对象上（按 context 对象身份 is 判定，无同步、不复制 context）：
+        # 共享权重时 30 层共用一次计算，跨采样步 context 不变时复用同一结果。
+        # 回滚：PYRAGATE_CROSS_MOD_CACHE=0
+        use_mod = os.environ.get("PYRAGATE_CROSS_MOD_CACHE", "1") != "0"
+        w1 = self.w1
+        mc = getattr(w1, "_mod_cache", None) if use_mod else None
+        if mc is not None and mc[0] is context and mc[1].shape[0] == b:
+            mod = mc[1]
+            _CACHE_STATS["mod_hit"] += 1
+        else:
+            cs = context.mean(dim=1).to(w1.weight.dtype)                  # [B,d]
+            mod = torch.tanh(self.w2(F.silu(w1(cs))))                     # [B,d]
+            if use_mod:
+                w1._mod_cache = (context, mod)
+            _CACHE_STATS["mod_miss"] += 1
         v = v * (1.0 + self.gate.to(v.dtype) * mod.to(v.dtype)).view(b, 1, self.x1.nh, self.x1.hd)
         v = v.transpose(1, 2)
         force_math = os.environ.get("PYRAGATE_CROSS_MATH", "0") == "1"

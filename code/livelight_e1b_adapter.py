@@ -38,36 +38,58 @@ class AnalyticBasisAdapter(nn.Module):
         self.Tb = nn.Parameter(torch.zeros(k, n_tokens, dim))
         self.register_buffer("coef", torch.zeros(k, dtype=torch.float32))
         self.tok_max = 0.20
+        # 缓存 tok：coef/Tb 版本不变时，同一次采样只算一次，所有浅层共享
+        self._tok_cache = None
+        self._cache_key = None
 
     def set_cond(self, light):
         with torch.no_grad():
             self.coef.copy_(analytic_coeffs(light))
 
     def forward(self):
+        key = (self.coef.data_ptr(), self.coef._version,
+               self.Tb.data_ptr(), self.Tb._version, self.tok_max)
+        if self._cache_key == key and self._tok_cache is not None:
+            return self._tok_cache
         tok = (self.coef.view(1, self.k, 1, 1) * self.Tb.unsqueeze(0)).sum(1)
-        return self.tok_max * torch.tanh(tok / self.tok_max)
+        tok = self.tok_max * torch.tanh(tok / self.tok_max)
+        self._tok_cache = tok
+        self._cache_key = key
+        return tok
 
     @property
     def n_params(self):
         return sum(p.numel() for p in self.parameters())
 
 
-def _lighting_attn(x, tok, proj_k, proj_v, proj_q, norm_k, norm_q, proj_o, nh, hd, is_lowrank):
-    """用投影函数计算 lighting token 的独立 cross-attn 分支输出。"""
-    b, s, d = x.shape
+def _static_kv(tok, proj_k, proj_v, norm_k, nh, hd, is_lowrank):
+    """lighting token 的静态 K/V，只依赖 tok 与冻结投影权重 -> 可按层缓存。"""
     nt = tok.shape[1]
     if is_lowrank:
-        # CrossX1 低秩: (z @ Vs) @ A + b
         ck = norm_k((tok @ proj_k[0]) @ proj_k[1] + proj_k[2]).view(1, nt, nh, hd).transpose(1, 2)
         cv = ((tok @ proj_v[0]) @ proj_v[1] + proj_v[2]).view(1, nt, nh, hd).transpose(1, 2)
-        q = norm_q((x @ proj_q[0]) @ proj_q[1] + proj_q[2]).view(b, s, nh, hd).transpose(1, 2)
     else:
         ck = norm_k(proj_k(tok)).view(1, nt, nh, hd).transpose(1, 2)
         cv = proj_v(tok).view(1, nt, nh, hd).transpose(1, 2)
+    return ck, cv
+
+
+def _lighting_attn_cached(x, ck, cv, proj_q, norm_q, proj_o, nh, hd, is_lowrank):
+    """Q 按当前输入 x 动态计算，K/V 复用按层缓存的静态张量，其余逐位不变。"""
+    b, s, d = x.shape
+    if is_lowrank:
+        q = norm_q((x @ proj_q[0]) @ proj_q[1] + proj_q[2]).view(b, s, nh, hd).transpose(1, 2)
+    else:
         q = norm_q(proj_q(x)).view(b, s, nh, hd).transpose(1, 2)
     with sdpa_kernel(SDPBackend.MATH):
         yl = F.scaled_dot_product_attention(q, ck, cv)
     return proj_o(yl.transpose(1, 2).contiguous().view(b, s, d))
+
+
+def _lighting_attn(x, tok, proj_k, proj_v, proj_q, norm_k, norm_q, proj_o, nh, hd, is_lowrank):
+    """保留原签名（向后兼容）：每步现算静态 K/V。热路径用 _static_kv + _lighting_attn_cached。"""
+    ck, cv = _static_kv(tok, proj_k, proj_v, norm_k, nh, hd, is_lowrank)
+    return _lighting_attn_cached(x, ck, cv, proj_q, norm_q, proj_o, nh, hd, is_lowrank)
 
 
 def apply_livelight_e1b(E, light=DEFAULT_LIGHT, ckpt=None, layers=None,
@@ -114,6 +136,7 @@ def apply_livelight_e1b(E, light=DEFAULT_LIGHT, ckpt=None, layers=None,
             pk = ca.k; pv = ca.v; pq = ca.q; po = ca.o; nk = ca.norm_k; nq = ca.norm_q
             nh, hd = ca.num_heads, ca.head_dim
         def make_w(ofwd, pk, pv, pq, po, nk, nq, nh, hd, lowrank):
+            cache = {"key": None, "ck": None, "cv": None}  # 每层独立缓存静态 K/V
             def wrapped(in_x, ctx, transformer_options={}, **kwargs):
                 x0 = ofwd(in_x, ctx, transformer_options=transformer_options, **kwargs)
                 if not state["enabled"]:
@@ -121,7 +144,12 @@ def apply_livelight_e1b(E, light=DEFAULT_LIGHT, ckpt=None, layers=None,
                 state["calls"] += 1
                 with torch.no_grad():
                     tok = ad().to(DT)
-                    delta = _lighting_attn(in_x, tok, pk, pv, pq, nk, nq, po, nh, hd, lowrank)
+                    key = ad._cache_key
+                    if cache["key"] != key or cache["ck"] is None:
+                        cache["ck"], cache["cv"] = _static_kv(tok, pk, pv, nk, nh, hd, lowrank)
+                        cache["key"] = key
+                    delta = _lighting_attn_cached(in_x, cache["ck"], cache["cv"],
+                                                  pq, nq, po, nh, hd, lowrank)
                     return x0 + state["strength"] * delta
             return wrapped
         ca.forward = make_w(ofwd, pk, pv, pq, po, nk, nq, nh, hd, is_fgcc)
