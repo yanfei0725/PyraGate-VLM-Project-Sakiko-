@@ -5,7 +5,13 @@ backbone, with self-developed attention compression (self + cross), structured F
 propagation, frequency-guided detail synthesis, a calibrated lighting-control adapter,
 and training-free sampling enhancements.
 
-> **Latest release — V1.0.3 (4.2190B)**: V1.0 Flash + **Sakiko Native Fusion v3** (training-free, zero-new-parameter). Fixes both source-code audit rounds on top of v1.0.2: Flash/Preview path dispatch, 27L SageAttention in the public assembly, tile-streamed SXPL, RoPE fast kernel, cached cross-attention modulation, online RefGAP, plus a full cleanup of GPU→CPU syncs, redundant Q/K/V projections and large intermediate tensors (CLU, LiveLight/E1b, RSDDA-VHead, FlowMo, NFP). Identical weights (4,219,023,246 backbone params); code/docs only. 720P 5s 24-step: **215.40 s / 9.527 GB** peak (from 283.83 s / 12.21 GB on V1.0.1 = **−24.1% / −22.0%**); quality preserved (PSNR 29.75 dB / SSIM 0.9344 vs unoptimized). TeDiO timing-consistency is now explicit opt-in (`--tedio`) and repaired to run on the full optimized chain. See the
+> **Latest release — V1.0.4 (4.2190B)**: NURA-SDS V1 contract audit & decision
+> consolidation — bitwise-equivalent to V1.0.3 (identical weights/code), records
+> stages N0–N6 and the formal relaxation of the ≤4.0B target in favor of quality.
+> See the [`v1.0.4` branch / release](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v1.0.4)
+> and [Hugging Face (`revision=v1.0.4`)](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.0.4).
+>
+> **V1.0.3 (4.2190B)**: V1.0 Flash + **Sakiko Native Fusion v3** (training-free, zero-new-parameter). Fixes both source-code audit rounds on top of v1.0.2: Flash/Preview path dispatch, 27L SageAttention in the public assembly, tile-streamed SXPL, RoPE fast kernel, cached cross-attention modulation, online RefGAP, plus a full cleanup of GPU→CPU syncs, redundant Q/K/V projections and large intermediate tensors (CLU, LiveLight/E1b, RSDDA-VHead, FlowMo, NFP). Identical weights (4,219,023,246 backbone params); code/docs only. 720P 5s 24-step: **215.40 s / 9.527 GB** peak (from 283.83 s / 12.21 GB on V1.0.1 = **−24.1% / −22.0%**); quality preserved (PSNR 29.75 dB / SSIM 0.9344 vs unoptimized). TeDiO timing-consistency is now explicit opt-in (`--tedio`) and repaired to run on the full optimized chain. See the
 > [`v1.0.3` branch / release](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v1.0.3) and
 > [Hugging Face (`revision=v1.0.3`)](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.0.3).
 >
@@ -25,7 +31,8 @@ and training-free sampling enhancements.
 | Release | Backbone params | Cross-attention | Lighting | Branch / tag |
 |---|---:|---|---|---|
 | **V1.0 Flash** (recommended) | **4,219,023,246 (4.2190B)** | FAGCC: 30L `CrossX1`(r=922) + shared `CrossX1Cond`(rank=64) | LiveLight E1b (98,304, FAGCC-calibrated) | `v1.0-Flash` / `v1.0Flash` |
-| **V1.0.3** (latest, Flash weights) | **4,219,023,246 (4.2190B)** | FAGCC + Native Fusion v3 (v2 + audit fixes, tile stream, RoPE fast, Sage public, sync/redundancy cleanup) | LiveLight E1b | `v1.0.3` / `v1.0.3` |
+| **V1.0.4** (latest, bitwise = V1.0.3) | **4,219,023,246 (4.2190B)** | FAGCC + NURA-SDS V1 contract audit (N0–N6), ≤4.0B target relaxed, identical weights/code | LiveLight E1b | `v1.0.4` / `v1.0.4` |
+| **V1.0.3** (Flash weights) | **4,219,023,246 (4.2190B)** | FAGCC + Native Fusion v3 (v2 + audit fixes, tile stream, RoPE fast, Sage public, sync/redundancy cleanup) | LiveLight E1b | `v1.0.3` / `v1.0.3` |
 | V1.0.2 | 4,219,023,246 (4.2190B) | FAGCC + Native Fusion v2 (SpatialRipple/FWHT kernels, Sage stride, VAE offload) | LiveLight E1b | `v1.0.2` / `v1.0.2` |
 | V1.0.1 (Flash weights) | 4,219,023,246 (4.2190B) | FAGCC + Native Fusion v1 | LiveLight E1b | `v1.0.1` / `v1.0.1` |
 | V1.0 Preview mini | 4,558,147,469 (4.5581B) | Teacher cross-attention (30L) | LiveLight (~1M) | `main` / `V1.0-Preview-mini` |
@@ -293,3 +300,40 @@ uses a `_differentiable_backend` gradient context) and makes it explicit opt-in 
 Quality (all24 vs unoptimized base24, tile_t=21 decode): PSNR **29.75 dB**, SSIM **0.9344**,
 MAD 3.664/255, grad/lap/hf/lf ratio ≈ 1.0 — **no quality loss**. Full details in
 `docs/NATIVE_FUSION_V103_FULL_VERDICT.md`. All switches remain reversible.
+
+## V1.0.4 — NURA-SDS V1 契约验收与决策固化 (training-free, bitwise-equivalent)
+
+V1.0.4 is a **bitwise-equivalent consolidation** of V1.0.3: identical weights
+(4,219,023,246 backbone params), identical code (51 files unchanged), zero new
+parameters. It records the full NURA-SDS V1 frozen-blueprint audit (stages N0–N6)
+and the formal decision to relax the ≤4.0B parameter target in favor of quality.
+
+| Stage | Scope | Verdict | Evidence |
+|---|---|---|---|
+| N0 | Weight inventory & reconciliation | PASS | 4,219,023,246 reconciled to 0 diff across 92 sections + 4 addon files |
+| N1 | SDS-M0 dual-strand exact regroup (World 1536 + Appearance 1536) | PASS | param diff 0, reassembly maxdiff 0, output rel ≤1.5e-6 |
+| N2 | Activation-aware channel pruning + output ridge recovery | **REJECTED** | saved 220.2M (3.9988B ≤ 4.0B) but 30-layer chain rel=0.72096 / −1.24 dB; underdetermined ridge overfitting + nonlinear ChebRational conflict — not tunable |
+| N3 | ReferencePack opt-in entry + ASP-X²/CrossX1 contract audit | PASS | zero new params, 512 fixed budget, A/B identity cosine 0.0066 |
+| N4 | Unified shared state container (WorldState/MGS/AST/STN/GSP/AGO) | PASS | CrossX1Cond 30L truly share 1×393,217 params; a_base 8×8 bitwise-identical across 30L |
+| N5 | AMFR / low-level operator fusion | PASS | fused ON 11.38 s / 8.345 GiB vs OFF 30.42 s / 10.451 GiB (2.67×, −20.2% VRAM); `fused_rational` ON/OFF latent rel=0 / maxdiff=0 |
+| N6 | Full regression, 3 calib sets + 4 gates + real decode | PASS | 3 seeds latent rel=0.0 / 120 dB / 30-layer chain rel=0; params diff 0; peak 8.345 GiB unchanged; VAE full decode `[33,480,704,3]` real image verified |
+
+**Decision (user-approved 2026-12-29):** relax the ≤4.0B / strictly-fewer-params
+target; keep V1.0.3 frozen baseline forward bitwise-equivalent. Three rounds of N2
+experiments plus prior R4 low-rank SVD truncation show that FFN/SXPL-width
+compression and quality are mathematically in conflict (deleting nonlinear
+channel contributions cannot be recovered by linear ridge regression when
+N ≪ ~34M degrees of freedom). No quality-degrading compression is released.
+
+**Performance accounting (RX 7900 XT / ROCm, 12-step euler, CFG 6.0,
+latent `[1,48,9,30,44]`, sampling and decoding in separate processes):**
+- V1.0.4 vs V1.0.3: **no change** — 12-step latent median ≈11.5 s, peak
+  8.345 GiB, both bitwise-identical (N6 three seeds: baseline
+  12.12/11.50/11.49 s vs M0 11.51/11.51/11.54 s; peak 8.345 GiB on both).
+- AMFR fusion ON vs OFF (the source of the 2.67× speedup, **already enabled by
+  default since V1.0.3**, not a V1.0.4 increment): 11.38 s / 8.345 GiB vs
+  30.42 s / 10.451 GiB = **−19.04 s (−62.6%) / −2.107 GiB (−20.2%)**.
+- Historical V1.0.1 → V1.0.3 (720P 5s 24-step): 283.83 s / 12.21 GB →
+  215.40 s / 9.527 GB = **−68.43 s (−24.1%) / −2.683 GB (−22.0%)**.
+
+See `docs/NURA_SDS_V1_VERDICT.md` and `docs/NATIVE_FUSION_V103_FULL_VERDICT.md`.

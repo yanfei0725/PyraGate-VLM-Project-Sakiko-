@@ -23,7 +23,12 @@ pipeline_tag: text-to-video
 
 # PyraGate-Sakiko
 
-> **Latest — V1.0.3 (4.2190B, Flash weights)**: Sakiko Native Fusion v3, a training-free,
+> **Latest — V1.0.4 (4.2190B, Flash weights)**: NURA-SDS V1 contract audit &
+> decision consolidation, bitwise-equivalent to V1.0.3 (identical weights/code).
+> Records stages N0–N6 and the formal relaxation of the ≤4.0B target in favor
+> of quality. Use `revision=v1.0.4`.
+>
+> **V1.0.3 (4.2190B)**: Sakiko Native Fusion v3, a training-free,
 > zero-new-parameter audit hardening of V1.0 Flash. Same 4,219,023,246 backbone params;
 > code/docs only. Use `revision=v1.0.3`. Fixes both source-audit rounds: Flash/Preview
 > path dispatch, 27L SageAttention in public assembly, SXPL tile streaming, RoPE fast kernel,
@@ -194,3 +199,40 @@ projections.
 720P 5s 24-step (default): **215.40 s / 9.527 GB** peak (−24.1% time / −22.0% VRAM vs V1.0.1's
 283.83 s / 12.21 GB); quality PSNR 29.75 dB / SSIM 0.9344 (no loss). TeDiO opt-in: 219.72 s /
 13.785 GB, finite. All switches reversible. See `docs/NATIVE_FUSION_V103_FULL_VERDICT.md`.
+
+## V1.0.4 — NURA-SDS V1 契约验收与决策固化 (training-free, bitwise-equivalent)
+
+V1.0.4 is a **bitwise-equivalent consolidation** of V1.0.3: identical weights
+(4,219,023,246 backbone params), identical code (51 files unchanged), zero new
+parameters. It records the full NURA-SDS V1 frozen-blueprint audit (stages N0–N6)
+and the formal decision to relax the ≤4.0B parameter target in favor of quality.
+
+| Stage | Scope | Verdict | Evidence |
+|---|---|---|---|
+| N0 | Weight inventory & reconciliation | PASS | 4,219,023,246 reconciled to 0 diff across 92 sections + 4 addon files |
+| N1 | SDS-M0 dual-strand exact regroup (World 1536 + Appearance 1536) | PASS | param diff 0, reassembly maxdiff 0, output rel ≤1.5e-6 |
+| N2 | Activation-aware channel pruning + output ridge recovery | **REJECTED** | saved 220.2M (3.9988B ≤ 4.0B) but 30-layer chain rel=0.72096 / −1.24 dB; underdetermined ridge overfitting + nonlinear ChebRational conflict — not tunable |
+| N3 | ReferencePack opt-in entry + ASP-X²/CrossX1 contract audit | PASS | zero new params, 512 fixed budget, A/B identity cosine 0.0066 |
+| N4 | Unified shared state container (WorldState/MGS/AST/STN/GSP/AGO) | PASS | CrossX1Cond 30L truly share 1×393,217 params; a_base 8×8 bitwise-identical across 30L |
+| N5 | AMFR / low-level operator fusion | PASS | fused ON 11.38 s / 8.345 GiB vs OFF 30.42 s / 10.451 GiB (2.67×, −20.2% VRAM); `fused_rational` ON/OFF latent rel=0 / maxdiff=0 |
+| N6 | Full regression, 3 calib sets + 4 gates + real decode | PASS | 3 seeds latent rel=0.0 / 120 dB / 30-layer chain rel=0; params diff 0; peak 8.345 GiB unchanged; VAE full decode `[33,480,704,3]` real image verified |
+
+**Decision (user-approved 2026-12-29):** relax the ≤4.0B / strictly-fewer-params
+target; keep V1.0.3 frozen baseline forward bitwise-equivalent. Three rounds of N2
+experiments plus prior R4 low-rank SVD truncation show that FFN/SXPL-width
+compression and quality are mathematically in conflict (deleting nonlinear
+channel contributions cannot be recovered by linear ridge regression when
+N ≪ ~34M degrees of freedom). No quality-degrading compression is released.
+
+**Performance accounting (RX 7900 XT / ROCm, 12-step euler, CFG 6.0,
+latent `[1,48,9,30,44]`, sampling and decoding in separate processes):**
+- V1.0.4 vs V1.0.3: **no change** — 12-step latent median ≈11.5 s, peak
+  8.345 GiB, both bitwise-identical (N6 three seeds: baseline
+  12.12/11.50/11.49 s vs M0 11.51/11.51/11.54 s; peak 8.345 GiB on both).
+- AMFR fusion ON vs OFF (the source of the 2.67× speedup, **already enabled by
+  default since V1.0.3**, not a V1.0.4 increment): 11.38 s / 8.345 GiB vs
+  30.42 s / 10.451 GiB = **−19.04 s (−62.6%) / −2.107 GiB (−20.2%)**.
+- Historical V1.0.1 → V1.0.3 (720P 5s 24-step): 283.83 s / 12.21 GB →
+  215.40 s / 9.527 GB = **−68.43 s (−24.1%) / −2.683 GB (−22.0%)**.
+
+See `docs/NURA_SDS_V1_VERDICT.md` and `docs/NATIVE_FUSION_V103_FULL_VERDICT.md`.
