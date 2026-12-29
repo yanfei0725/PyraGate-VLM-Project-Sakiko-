@@ -140,17 +140,25 @@ class DTCWT6Guide(nn.Module):
     def _mid(self, tok_s, n, grid=None):
         """Gabor 六方向分析 + 动态阈值软掩码 + 合成 + 保留低频；全在小通道上。
 
-        grid 语义（V1.0.3）：默认保持训练/旧版硬编码映射以确保逐位等价；
-        仅当 PYRAGATE_GUIDE_GRID=1 且 adapter 传入真实 (F,H,W) 时，才用真实
-        时空网格（修复非默认分辨率下把整段 token 当成单行 (1,1,n) 的画质问题）。
-        该开关改变输出分布，属质量修复而非等价工程优化，需真出图对照后再默认启用。
+        grid 语义（P0 动态网格修复）：
+          - 只要上游经 attach_grid_hook -> set_grid() 传入有效 (F,H,W)，默认即使用真实
+            时空网格，消除非默认分辨率下退化为 (1,1,n) 的错误布局；
+          - 强制校验 F*H*W == n，不匹配明确报错，不静默忽略；
+          - 默认 720P 的真实网格 (9,15,22) 与旧硬编码一致 -> 逐位等价；
+          - 回滚：PYRAGATE_GUIDE_GRID=0 恢复旧硬编码映射（仅调试用）。
         """
         b = tok_s.shape[0]
-        use_real_grid = (grid is not None and os.environ.get("PYRAGATE_GUIDE_GRID", "0") == "1")
-        fl, hl, wl = (int(grid[0]), int(grid[1]), int(grid[2])) if use_real_grid else \
-                     ((9, 15, 22) if n == 2970 else ((9, 7, 8) if n == 504 else (1, 1, n)))
-        if use_real_grid and fl * hl * wl != n:
-            raise ValueError(f"[guide] grid {grid} 乘积 {fl*hl*wl} != token 数 {n}")
+        force_legacy = os.environ.get("PYRAGATE_GUIDE_GRID", "1") == "0"
+        valid_grid = (grid is not None and len(grid) == 3
+                      and all(int(x) > 0 for x in grid))
+        use_real_grid = valid_grid and not force_legacy
+        if use_real_grid:
+            fl, hl, wl = int(grid[0]), int(grid[1]), int(grid[2])
+        else:
+            fl, hl, wl = (9, 15, 22) if n == 2970 else ((9, 7, 8) if n == 504 else (1, 1, n))
+        if fl * hl * wl != n:
+            raise ValueError(f"[guide] grid {(fl, hl, wl)} 乘积 {fl*hl*wl} != token 数 {n}"
+                             f"（上游 grid={grid}, force_legacy={force_legacy}）")
         c = self.c_ch
         s = tok_s.reshape(b, fl, hl, wl, c).permute(0, 1, 4, 2, 3).reshape(b * fl, c, hl, wl)
         s2 = s / (s.float().pow(2).mean(dim=(2, 3), keepdim=True).sqrt() + 1e-6)

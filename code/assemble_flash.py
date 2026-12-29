@@ -22,7 +22,12 @@ MODEL_NAME = "PyraGate-Sakiko V1.0 Flash"
 LICENSE = "LicenseRef-MITNC-1.1"
 FAGCC_PARAMS = 4_219_023_246  # 实测 count_params: FAGCC 4,219,023,245 + 共享 cond gate 标量 1
 LIVELIGHT_E1B_PARAMS = 98_304  # 旁挂闭包适配器（与 V1.0 Preview mini LiveLight 同口径，不计入主干参数账）
-TOTAL_PARAMS = FAGCC_PARAMS  # 4,219,023,246
+TOTAL_PARAMS = FAGCC_PARAMS  # 4,219,023,246（磁盘权重/verify metadata 口径，不变）
+# V1.1 N7 确定性死权重剥离：推理路径 cond=None、StateUpdate 用 scale，
+# 每层 functional.cond_down(49152)+cond_up(1024)+update.log_alpha(1)=50177 参不被调用。
+DEAD_PER_LAYER = 50177
+DEAD_STRIP_PARAMS = DEAD_PER_LAYER * 30  # 1,505,310（≈2.87 MiB BF16）
+ACTIVE_PARAMS = TOTAL_PARAMS - DEAD_STRIP_PARAMS  # 4,217,517,936（装配后活跃参数账）
 
 SKELETON = {"num_layers": 30, "dim": 3072, "num_heads": 24, "in_dim": 48,
             "skeleton_probe_ffn_dim": 14336}
@@ -222,6 +227,14 @@ def _make_core(ck, device, dtype):
     if missing or unexpected:
         raise RuntimeError(f"L{ck['li']} 加载不齐: missing={missing[:8]} unexpected={unexpected[:8]}")
     assert sum(p.numel() for p in mod.parameters()) == sum(v.numel() for v in sd.values())
+    # V1.1/N7 确定性死权重剥离（磁盘权重不动，仅装配后内存模型移除）：
+    #   - FunctionalRipple.forward(cond=None) 不读 cond_down/cond_up（_SXPLCoreAdapter 不传 cond）
+    #   - STI.install() 已把 StateUpdate.forward 换成用 self.scale，不读 log_alpha
+    # 三参数前向逐位等价；回滚：PYRAGATE_STRIP_DEAD=0
+    if os.environ.get("PYRAGATE_STRIP_DEAD", "1") != "0":
+        delattr(mod.functional, "cond_down")
+        delattr(mod.functional, "cond_up")
+        delattr(mod.update, "log_alpha")
     mod.spatial.skip = False; mod.coupling.skip = False
     return mod.to(device, dtype).eval()
 
@@ -243,14 +256,18 @@ def _apply_fagcc(mods, pref, wdir, device, dtype):
     from cross_x1_cond import CrossX1Cond
     csd = torch.load(wdir / "cross_x1_cond_shared.pt", map_location="cpu", weights_only=False)
     shared = None  # 30 层真正共享同一套 cond 参数（1 份 393,216 参）
+    ranks = []
     for l in range(SKELETON["num_layers"]):
         orig_ca = mods[f"{pref}blocks.{l}"].cross_attn
         obj = torch.load(wdir / "cross_x1" / f"L{l:02d}.pt", map_location="cpu", weights_only=False)
         sd = obj["state_dict"] if isinstance(obj, dict) and "state_dict" in obj else obj
         sd = {k: v.to(device, dtype) for k, v in sd.items()}
-        w = CrossX1(orig_ca, r=int(sd["Vs_q"].shape[1]), dtype=dtype, device=device, init_sd=sd)
+        rl = int(sd["Vs_q"].shape[1])
+        ranks.append(rl)
+        w = CrossX1(orig_ca, r=rl, dtype=dtype, device=device, init_sd=sd)
         w.to(device, dtype).eval()
         cm = CrossX1Cond(w, rank=int(csd["rank"])).to(device, dtype)
+        cm.layer_id = l   # V1.1/P3：绑定层号，供共享分层路由器读取 alpha_l
         if shared is None:
             with torch.no_grad():
                 cm.w1.weight.copy_(csd["w1.weight"].to(device, dtype))
@@ -262,7 +279,7 @@ def _apply_fagcc(mods, pref, wdir, device, dtype):
         cm.eval()
         for p in cm.parameters(): p.requires_grad_(False)
         mods[f"{pref}blocks.{l}"].cross_attn = cm
-    return {"enabled": True, "layers": list(range(30)), "r": 922,
+    return {"enabled": True, "layers": list(range(30)), "r": max(ranks), "ranks": ranks,
             "cond_rank": int(csd["rank"]), "cond_gate": float(csd["gate"]),
             "cond_shared": True}
 
@@ -281,6 +298,17 @@ def assemble(weights_dir: str | Path, device: str = "cuda", dtype=None,
     backbone = wdir / BACKBONE_FILE
     dtype = dtype or torch.bfloat16
     sd, meta = comfy.utils.load_torch_file(str(backbone), return_metadata=True)
+    # V1.1/N7 骨架探针瘦身兼容：ComfyUI model_detection.py:743 只读
+    # blocks.0.ffn.0.weight.shape[0](=14336) 识别 WAN22_T2V；磁盘探针可压到
+    # [14336,1](28KiB) 等极小占位。装配时在内存补齐完整 [14336,3072] 供骨架
+    # Linear 加载，随后 30 层 FFN 全部替换为 BDLR-SXPL，探针数值不参与前向。
+    # 完整 [14336,3072] 磁盘权重保持原样、逐位不变（零行为差异）。
+    _pk = "blocks.0.ffn.0.weight"
+    if _pk in sd:
+        _p = sd[_pk]
+        _need = (SKELETON["skeleton_probe_ffn_dim"], SKELETON["dim"])
+        if tuple(_p.shape) != _need and int(_p.shape[0]) == SKELETON["skeleton_probe_ffn_dim"]:
+            sd[_pk] = torch.zeros(_need, dtype=_p.dtype, device=_p.device)
     mp = comfy.sd.load_diffusion_model_state_dict(sd, model_options={"dtype": dtype},
                                                   metadata=meta, disable_dynamic=True)
     # 公开装配的 diffusion_model.dtype 默认继承 fp16，与 bf16 权重不一致会让采样流被
@@ -371,8 +399,21 @@ def assemble(weights_dir: str | Path, device: str = "cuda", dtype=None,
 
     n_asm = count_params(mp)
     ident["assembled_params"] = n_asm
-    if n_asm != TOTAL_PARAMS:
-        raise ValueError(f"assembled parameter count {n_asm:,} != TOTAL_PARAMS {TOTAL_PARAMS:,}")
+    # V1.1/N7：装配期剥离死权重后活跃参数账 = ACTIVE_PARAMS；
+    # PYRAGATE_STRIP_DEAD=0 回滚时仍应精确等于磁盘权重账 TOTAL_PARAMS。
+    strip_dead = os.environ.get("PYRAGATE_STRIP_DEAD", "1") != "0"
+    # CrossX1 rank 压缩时按实际加载的每层 rank 扣减账目（默认 922 全层 = 0 扣减）
+    _ranks = ident.get("fagcc", {}).get("ranks", [922] * SKELETON["num_layers"])
+    cross_saved = 6 * D * sum(922 - int(r) for r in _ranks)
+    expected_params = (ACTIVE_PARAMS if strip_dead else TOTAL_PARAMS) - cross_saved
+    ident["dead_strip"] = {"enabled": strip_dead,
+                           "stripped_params": DEAD_STRIP_PARAMS if strip_dead else 0,
+                           "cross_rank_saved": cross_saved,
+                           "expected_params": expected_params,
+                           "disk_params": TOTAL_PARAMS}
+    if n_asm != expected_params:
+        raise ValueError(f"assembled parameter count {n_asm:,} != expected {expected_params:,} "
+                         f"(PYRAGATE_STRIP_DEAD={int(strip_dead)}, cross_saved={cross_saved:,})")
     stamp_comfy_model(mp, ident)
     return mp, ident
 

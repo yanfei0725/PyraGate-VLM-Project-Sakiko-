@@ -1,11 +1,23 @@
 # PyraGate-Sakiko
 
+> **Latest release — V1.0.5 (4.2190B on-disk / 4.2175B active)**: two bitwise-equivalent
+> safety cleanups on top of V1.0.4 — deterministic dead-weight stripping at assembly
+> (−1,505,310 unused params: SXPL cond_down/cond_up/log_alpha, rollback via
+> PYRAGATE_STRIP_DEAD=0) and 84 MiB → 28 KiB skeleton detection probe
+> (blocks.0.ffn.0.weight [14336,3072] → [14336,1], in-memory zero-pad at assembly).
+> Backbone safetensors shrinks 496,345,088 → 408,293,136 B (−88,051,712 B ≈ 84 MiB).
+> End-to-end 12-step latent bitwise-identical to V1.0.4 (maxdiff=0.0, rel=0.0) across
+> all three seeds; no quality change, zero new parameters, no training. CrossX1 rank
+> 922→832 / shared-subspace compression was audited and REJECTED (30-layer chain
+> real-image regression) and is NOT included. See the [`v1.0.5` release](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v1.0.5)
+> and [Hugging Face (`revision=v1.0.5`)](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.0.5).
+>
 A structured-extensible propagation video diffusion model built on a 5B flow-matching
 backbone, with self-developed attention compression (self + cross), structured FFN
 propagation, frequency-guided detail synthesis, a calibrated lighting-control adapter,
 and training-free sampling enhancements.
 
-> **Latest release — V1.0.4 (4.2190B)**: NURA-SDS V1 contract audit & decision
+> **Previous release — V1.0.4 (4.2190B)**: NURA-SDS V1 contract audit & decision
 > consolidation — bitwise-equivalent to V1.0.3 (identical weights/code), records
 > stages N0–N6 and the formal relaxation of the ≤4.0B target in favor of quality.
 > See the [`v1.0.4` branch / release](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v1.0.4)

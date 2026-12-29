@@ -23,7 +23,15 @@ pipeline_tag: text-to-video
 
 # PyraGate-Sakiko
 
-> **Latest — V1.0.4 (4.2190B, Flash weights)**: NURA-SDS V1 contract audit &
+> **Latest — V1.0.5 (4.2190B on-disk / 4.2175B active, Flash weights)**: two
+> bitwise-equivalent safety cleanups on V1.0.4 — assembly-time dead-weight stripping
+> (−1,505,310 unused params; PYRAGATE_STRIP_DEAD=0 to roll back) and 84 MiB → 28 KiB
+> skeleton detection probe (in-memory zero-pad at assembly). Backbone safetensors
+> 496,345,088 → 408,293,136 B (−84 MiB). 12-step latent bitwise-identical to V1.0.4
+> (maxdiff=0.0). CrossX1 compression audited and REJECTED, not included. Use
+> .
+>
+> **Previous — V1.0.4 (4.2190B, Flash weights)**: NURA-SDS V1 contract audit &
 > decision consolidation, bitwise-equivalent to V1.0.3 (identical weights/code).
 > Records stages N0–N6 and the formal relaxation of the ≤4.0B target in favor
 > of quality. Use `revision=v1.0.4`.

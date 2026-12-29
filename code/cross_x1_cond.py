@@ -49,6 +49,7 @@ class CrossX1Cond(nn.Module):
                                  requires_grad=False)
         self.impl = "cross_x1_cond"
         self._gate_is_zero = True  # 装配后由 set_gate 同步（一次 .item()）
+        self.layer_id = -1         # V1.1/P3：装配期绑定层号，读共享分层系数
 
     @torch.no_grad()
     def set_gate(self, value):
@@ -97,7 +98,17 @@ class CrossX1Cond(nn.Module):
             if use_mod:
                 w1._mod_cache = (context, mod)
             _CACHE_STATS["mod_miss"] += 1
-        v = v * (1.0 + self.gate.to(v.dtype) * mod.to(v.dtype)).view(b, 1, self.x1.nh, self.x1.hd)
+        # V1.1/P3 Vera 分层身份读取：共享路由器给出逐层系数 alpha_l，调制 mod 强度；
+        # alpha_l=0（默认）时 layer_scale=1 -> 与原式逐位等价，零新增可训练参数。
+        layer_scale = 1.0
+        if 0 <= self.layer_id < 30:
+            try:
+                import multi_ref as _MR
+                if _MR.SIDE.enabled:
+                    layer_scale = 1.0 + float(_MR.SIDE.layer_coeff[self.layer_id])
+            except Exception:
+                pass
+        v = v * (1.0 + layer_scale * self.gate.to(v.dtype) * mod.to(v.dtype)).view(b, 1, self.x1.nh, self.x1.hd)
         v = v.transpose(1, 2)
         force_math = os.environ.get("PYRAGATE_CROSS_MATH", "0") == "1"
         chunk = int(os.environ.get("PYRAGATE_CROSS_CHUNK", "4096"))
