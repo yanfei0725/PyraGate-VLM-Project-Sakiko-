@@ -314,41 +314,65 @@ def apply_refgap_online(E, gamma_edit=0.6, gamma_keep=0.8, region="all_edit",
 
             # --- Pass 1 (no_grad): 在线测每个生成帧 query 的参考注意力质量 rho_i (Eq.1/2) ---
             with torch.no_grad():
-                rho_chunks = []
-                for st in range(REF_LEN, s, Bc):
-                    ed = min(st + Bc, s)
-                    qc = qh[:, :, st:ed, :]
-                    s_ref = torch.matmul(qc.float(), k_ref.float().transpose(-2, -1)) * scale_s
-                    s_rest = torch.matmul(qc.float(), k_rest.float().transpose(-2, -1)) * scale_s
-                    mx = torch.maximum(s_ref.max(dim=-1, keepdim=True).values,
-                                       s_rest.max(dim=-1, keepdim=True).values)
-                    er = torch.exp(s_ref - mx).sum(dim=-1)      # [B,nh,Bc]
-                    eo = torch.exp(s_rest - mx).sum(dim=-1)
-                    rho_chunks.append(er / (er + eo).clamp_min(1e-12))
-                rho_all = torch.cat(rho_chunks, dim=-1)          # [B,nh,S-REF_LEN]
+                # V1.0.3：all_edit 只需全局均值 -> 分块累加（不建 rho_chunks、不 cat）；
+                # 偏置全在 GPU 上算（无 float()/round() 同步），日志默认关闭。
+                _log_on = os.environ.get("PYRAGATE_REFGAP_LOG", "0") == "1"
                 if region == "mass_split":
+                    rho_chunks = []
+                    for st in range(REF_LEN, s, Bc):
+                        ed = min(st + Bc, s)
+                        qc = qh[:, :, st:ed, :]
+                        s_ref = torch.matmul(qc.float(), k_ref.float().transpose(-2, -1)) * scale_s
+                        s_rest = torch.matmul(qc.float(), k_rest.float().transpose(-2, -1)) * scale_s
+                        mx = torch.maximum(s_ref.max(dim=-1, keepdim=True).values,
+                                           s_rest.max(dim=-1, keepdim=True).values)
+                        er = torch.exp(s_ref - mx).sum(dim=-1)      # [B,nh,Bc]
+                        eo = torch.exp(s_rest - mx).sum(dim=-1)
+                        rho_chunks.append(er / (er + eo).clamp_min(1e-12))
+                    rho_all = torch.cat(rho_chunks, dim=-1)          # [B,nh,S-REF_LEN]
                     med = rho_all.median()
                     edit_m = (rho_all < med)
-                    rho_edit = float(rho_all[edit_m].mean()) if edit_m.any() else float(rho_all.mean())
-                    rho_keep = float(rho_all[~edit_m].mean()) if (~edit_m).any() else rho_edit
+                    rho_edit = (rho_all * edit_m).sum() / edit_m.sum().clamp_min(1)
+                    rho_keep = (rho_all * (~edit_m)).sum() / (~edit_m).sum().clamp_min(1)
                 else:  # all_edit
                     med = None; edit_m = None
-                    rho_edit = float(rho_all.mean()); rho_keep = rho_edit
-                b_edit = min(max(ge * math.log(1.0 / max(rho_edit, floor)) * sc, 0.0), edit_clip)
-                b_keep = -gk * math.log(1.0 / max(rho_keep, floor)) * sc
+                    rho_sum = None; n_q = 0
+                    for st in range(REF_LEN, s, Bc):
+                        ed = min(st + Bc, s)
+                        qc = qh[:, :, st:ed, :]
+                        s_ref = torch.matmul(qc.float(), k_ref.float().transpose(-2, -1)) * scale_s
+                        s_rest = torch.matmul(qc.float(), k_rest.float().transpose(-2, -1)) * scale_s
+                        mx = torch.maximum(s_ref.max(dim=-1, keepdim=True).values,
+                                           s_rest.max(dim=-1, keepdim=True).values)
+                        er = torch.exp(s_ref - mx).sum(dim=-1)
+                        eo = torch.exp(s_rest - mx).sum(dim=-1)
+                        r = er / (er + eo).clamp_min(1e-12)
+                        rho_sum = r.sum() if rho_sum is None else (rho_sum + r.sum())
+                        n_q += r.numel()
+                    rho_edit = rho_sum / max(n_q, 1)
+                    rho_keep = rho_edit
+                # 全 GPU 标量：不做 float() 同步
+                b_edit = torch.clamp(ge * torch.log(1.0 / torch.clamp(rho_edit, min=floor)) * sc,
+                                     min=0.0, max=edit_clip)
+                b_keep = -gk * torch.log(1.0 / torch.clamp(rho_keep, min=floor)) * sc
                 state["mass"][li] = rho_edit
                 state["delta_last"][li] = b_edit
-                state["b_log"].append({"layer": li, "rho_edit": round(rho_edit, 6),
-                                       "rho_keep": round(rho_keep, 6),
-                                       "b_edit": round(b_edit, 4), "b_keep": round(b_keep, 4)})
+                if _log_on:
+                    state["b_log"].append({"layer": li, "rho_edit": round(float(rho_edit), 6),
+                                           "rho_keep": round(float(rho_keep), 6),
+                                           "b_edit": round(float(b_edit), 4),
+                                           "b_keep": round(float(b_keep), 4)})
 
             # --- Pass 2: 施加 Eq.4/5 偏置, log-sum-exp 组合输出 ---
             out = torch.empty_like(qh)
             # 首帧 query: 无偏置, sdpa flash
-            with torch.no_grad():
-                sr = torch.matmul(qh[:, :, :REF_LEN, :].float(),
-                                  k_ref.float().transpose(-2, -1)) * scale_s
-                state["mass_ref"][li] = float(_F.softmax(sr, dim=-1).mean())
+            # V1.0.3：mass_ref 只是诊断统计（不参与输出），此前每层每步额外算一遍
+            # 首帧 QK^T 仅用于记录；默认关闭（PYRAGATE_REFGAP_DIAG=1 可开）。
+            if os.environ.get("PYRAGATE_REFGAP_DIAG", "0") == "1":
+                with torch.no_grad():
+                    sr = torch.matmul(qh[:, :, :REF_LEN, :].float(),
+                                      k_ref.float().transpose(-2, -1)) * scale_s
+                    state["mass_ref"][li] = float(_F.softmax(sr, dim=-1).mean())
             out[:, :, :REF_LEN, :] = _F.scaled_dot_product_attention(
                 qh[:, :, :REF_LEN, :], kh, vh)
             off = 0
@@ -358,9 +382,7 @@ def apply_refgap_online(E, gamma_edit=0.6, gamma_keep=0.8, region="all_edit",
                 s_ref = torch.matmul(qc.float(), k_ref.float().transpose(-2, -1)) * scale_s
                 s_rest = torch.matmul(qc.float(), k_rest.float().transpose(-2, -1)) * scale_s
                 if region == "mass_split":
-                    bq = torch.where(edit_m[:, :, off:off + (ed - st)],
-                                     torch.tensor(b_edit, device=q.device, dtype=torch.float32),
-                                     torch.tensor(b_keep, device=q.device, dtype=torch.float32))
+                    bq = torch.where(edit_m[:, :, off:off + (ed - st)], b_edit, b_keep)
                     s_ref = s_ref + bq.unsqueeze(-1)
                 else:
                     s_ref = s_ref + b_edit
@@ -487,8 +509,13 @@ def apply_self_refining(E, start_step=0, guided_steps=3, K=2,
     return comfy.samplers.KSAMPLER(sampler_fn), logs
 
 
-def apply_tedio(E, start_step=9, guided_steps=3, niters=3, eta_rel=0.005, topk=1, block=2):
-    """挂可选 TeDiO (需 p0_samplers/tedio_p0 在路径中), 返回定制 sampler_fn 或 None。"""
+def apply_tedio(E, start_step=9, guided_steps=3, niters=3, eta_rel=0.005, topk=1, block=2,
+                frames=None):
+    """挂可选 TeDiO (需 p0_samplers/tedio_p0 在路径中), 返回定制 sampler_fn 或 None。
+
+    frames=None 时从采样输入 latent 的 T 维动态推断（不再硬编码 9），兼容任意帧数；
+    梯度期由 tedio_grad_at 临时切回可微后端，避免与 rope_fast / adaln fast / KV 缓存冲突。
+    """
     try:
         from p0_samplers import sample_euler_tedio
     except Exception:
@@ -496,8 +523,9 @@ def apply_tedio(E, start_step=9, guided_steps=3, niters=3, eta_rel=0.005, topk=1
     attn = E["asp_attn"][block]
     logs = []
     def sampler_fn(model, x, sigmas, extra_args=None, callback=None, disable=None):
+        nf = int(frames) if frames is not None else (int(x.shape[2]) if x.dim() == 5 else 9)
         return sample_euler_tedio(model, x, sigmas, extra_args=extra_args, callback=callback,
-                                  disable=disable, attn_mod=attn, frames=9, num_heads=24, head_dim=128,
+                                  disable=disable, attn_mod=attn, frames=nf, num_heads=24, head_dim=128,
                                   topk=topk, guided_steps=guided_steps, niters=niters, eta_rel=eta_rel,
                                   start_step=start_step, log=logs)
     return comfy.samplers.KSAMPLER(sampler_fn), logs
@@ -529,6 +557,8 @@ def apply_sage_attn(E, layers=None):
     orig = {li: m._attn_core for li, m in asp_attn.items() if li in layers}
     state = {"enabled": True, "n_layers": len(orig), "calls": 0}
 
+    # stride 免拷贝：native ROCm kernel 按真实 stride 读取，与 .contiguous() 逐位等价(maxdiff=0)
+    strided = os.environ.get("PYRAGATE_SAGE_STRIDED", "1").strip().lower() not in ("0", "false", "no", "off")
     def sage_core(li):
         m = asp_attn[li]
         nh, hd = m.num_heads, m.head_dim
@@ -538,9 +568,14 @@ def apply_sage_attn(E, layers=None):
             state["calls"] += 1
             b, s, _ = q.shape
             kl, vl = k.shape[1], v.shape[1]
-            qh = q.view(b, s, nh, hd).transpose(1, 2).contiguous()      # [B,nh,S,hd] HND
-            kh = k.view(b, kl, nh, hd).transpose(1, 2).contiguous()
-            vh = v.view(b, vl, nh, hd).transpose(1, 2).contiguous()
+            if strided:
+                qh = q.view(b, s, nh, hd).transpose(1, 2)
+                kh = k.view(b, kl, nh, hd).transpose(1, 2)
+                vh = v.view(b, vl, nh, hd).transpose(1, 2)
+            else:
+                qh = q.view(b, s, nh, hd).transpose(1, 2).contiguous()  # [B,nh,S,hd] HND
+                kh = k.view(b, kl, nh, hd).transpose(1, 2).contiguous()
+                vh = v.view(b, vl, nh, hd).transpose(1, 2).contiguous()
             o = sageattention.sageattn(qh, kh, vh, tensor_layout="HND")
             return o.transpose(1, 2).reshape(b, s, nh * hd)
         return core
@@ -765,7 +800,9 @@ def make_rpu_x2_sampler(order_max: int = 3, damping: bool = False,
                             P2 = P3 = P4 = None
                         else:
                             if fast:
-                                Pall = pred_multi(vec_t, p_cap)
+                                # V1.0.3：自适应判阶只需要 P2/P3/P4；先把 pred_multi 截到 4 阶，
+                                # 5/6 阶仅在实际选中时才补算（pred() 与 pred_multi 逐位一致）。
+                                Pall = pred_multi(vec_t, min(p_cap, 4))
                                 P2 = Pall.get(2); P3 = Pall.get(3); P4 = Pall.get(4)
                             else:
                                 P2 = pred(2, q, vec_t)
@@ -807,8 +844,13 @@ def make_rpu_x2_sampler(order_max: int = 3, damping: bool = False,
                                 d_n = torch.zeros((), device=q.device)
                                 p_n = p_cap
                             if p_n >= 3 and alpha_n > 0.0 and P2 is not None:
-                                Ppn = (Pall.get(p_n) if fast else
-                                       {3: P3, 4: P4}.get(p_n, pred(p_n, q, vec_t)))
+                                if fast:
+                                    Ppn = Pall.get(p_n)
+                                    if Ppn is None:
+                                        # 仅在自适应真正选中 5/6 阶时补算
+                                        Ppn = pred(p_n, q, vec_t)
+                                else:
+                                    Ppn = {3: P3, 4: P4}.get(p_n, pred(p_n, q, vec_t))
                                 if Ppn is not None:
                                     x2 = x2 + alpha_n * (Ppn - P2)
                         if trace_on:

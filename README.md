@@ -1,27 +1,20 @@
-# PyraGate-Sakiko
+# PyraGate-Sakiko V1.0 Flash (Release v1.1.0)
 
-A structured-extensible propagation video diffusion model built on a 5B flow-matching
-backbone, with self-developed attention compression (self + cross), structured FFN
-propagation, frequency-guided detail synthesis, a calibrated lighting-control adapter,
-and training-free sampling enhancements.
+A **4.2191B** structured-extensible propagation video diffusion model — the Flash
+variant of PyraGate-Sakiko that completes the cross-attention replacement (FAGCC)
+and adds a FAGCC-calibrated lighting-control adapter (LiveLight E1b).
 
-> **Latest release — V1.0 Flash (4.2190B)**: the recommended build, with the full
-> cross-attention replacement (FAGCC) and the FAGCC-calibrated LiveLight E1b adapter.
-> Weights are published on the
-> [`v1.0-Flash` branch / release](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/v1.0Flash)
-> and on [Hugging Face (`revision=v1.0-Flash`)](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.0-Flash).
->
-> **Previous release — V1.0 Preview mini (4.5581B)**: retained on `main` for
-> reproducibility; see [`V1.0-Preview-mini`](https://github.com/yanfei0725/PyraGate-VLM-Project-Sakiko-/releases/tag/V1.0-Preview-mini).
+> **v1.1.0** adds opt-in **A/B dual physical layers** (59,335,152 params,
+> `weights/ab_physical.pt`), **FusedAdaLN / UAM-AdaLN 2.0** (Triton-fused AdaLN takeover),
+> default-on **Modulation Guidance** text-pooling injection (`weights/modguid_P.pt`),
+> and V1.1 P1–P3 / dead-weight-strip / probe-min fixes. See
+> [`docs/RELEASE_NOTES_V1_1.md`](docs/RELEASE_NOTES_V1_1.md).
 
-## Releases at a glance
+> **V1.0 Flash** — research preview, single-stream architecture. Built on the
+> V1.0 Preview mini (4.5581B) by replacing all 30 teacher cross-attention layers
+> with self-developed low-rank FAGCC modules and installing the lighting adapter.
 
-| Release | Backbone params | Cross-attention | Lighting | Branch / tag |
-|---|---:|---|---|---|
-| **V1.0 Flash** (recommended) | **4,219,023,246 (4.2190B)** | FAGCC: 30L `CrossX1`(r=922) + shared `CrossX1Cond`(rank=64) | LiveLight E1b (98,304, FAGCC-calibrated) | `v1.0-Flash` / `v1.0Flash` |
-| V1.0 Preview mini | 4,558,147,469 (4.5581B) | Teacher cross-attention (30L) | LiveLight (~1M) | `main` / `V1.0-Preview-mini` |
-
-## V1.0 Flash — model at a glance
+## Model at a glance
 
 | Item | Value |
 |---|---|
@@ -30,16 +23,32 @@ and training-free sampling enhancements.
 | Backbone | Wan2.2-compatible 30L flow-matching DiT shell (dim 3072, 24 heads) |
 | Self-developed FFN width | **12800** (BDLR-SXPL core, `m=width=12800`) — not 14336 |
 | Self-attention | **ASP-X²** (27L, r-ratio 0.30/0.45/0.60) + 3 retained backbone layers (L22–24) |
-| Cross-attention | **FAGCC**: 30L `CrossX1` (r=922, 793.50M) + shared `CrossX1Cond` (rank=64, gate=0.1) |
-| Lighting control | **LiveLight E1b** (98,304 params), 8D analytic-coeff bounded basis, FAGCC-calibrated; neutral light = bitwise pass-through, strength 0.10 |
+| Cross-attention | **FAGCC**: 30L `CrossX1` (r=922) + shared `CrossX1Cond` (rank=64, gate=0.1) |
+| Lighting control | **LiveLight E1b** (98,304 params), 8D analytic-coeff bounded basis, FAGCC-calibrated |
 | Frequency guidance | **DTCWT6Guide** on L13/14/15 |
 | Default solver | **RPU-Solver-X2 (E4_fast)** + first-frame-anchored I2V + RefGAP online + SageAttention ROCm 8-bit + bf16 RoPE |
-| Peak sampling VRAM | **11.879 GB** (vs 13.017 GB Preview mini; **−1.138 GB / −8.7%**), 12-step in **17.43 s** (RX 7900 XT / ROCm) |
+
+## What's new vs V1.0 Preview mini (4.5581B)
+
+1. **Full cross-attention replacement — FAGCC (4,219,023,245 params)**
+   The 30 teacher cross-attention layers (1,133,015,040 params) are replaced by
+   30 tuned `CrossX1` modules (r=922, 793,497,600 params) plus a shared
+   `CrossX1Cond` condition-aware projection (rank=64, gate=0.1). This completes
+   the structured propagation design across both self- and cross-attention while
+   reducing total parameters to ~4.22B.
+2. **FAGCC-calibrated LiveLight E1b lighting adapter (98,304 params)**
+   An 8-dimensional analytic-lighting-coefficient basis with bounded token output
+   (`s_max·tanh`), calibrated under the exact CFG dual-branch sampling path on the
+   FAGCC backbone. At neutral light `(0,0,0.5,1,1,1,1)` the coefficients are
+   identically zero, so the adapter is a bitwise pass-through with zero overhead;
+   set `light` / `strength` to enable directional brightness, color temperature,
+   and lighting-direction control.
 
 ## Efficiency: V1.0 Flash vs V1.0 Preview mini
 
-Identical settings (RX 7900 XT / ROCm, 12-step euler/simple, CFG 6.0, seed 1234,
-`[1,48,9,30,44]`, sampling and decoding in separate processes, peak allocated VRAM):
+Measured on RX 7900 XT / ROCm, identical settings (12-step euler/simple, CFG 6.0,
+seed 1234, latent `[1,48,9,30,44]`, sampling and decoding in separate processes,
+`torch.cuda.max_memory_allocated()` peak):
 
 | Metric | Preview mini (4.5581B) | V1.0 Flash (4.2190B) | Delta |
 |---|---:|---:|---:|
@@ -48,12 +57,23 @@ Identical settings (RX 7900 XT / ROCm, 12-step euler/simple, CFG 6.0, seed 1234,
 | Decode peak VRAM | 12.569 GB | 12.569 GB | 0 (independent VAE) |
 | Backbone params | 4,558,147,469 | 4,219,023,246 | −339,124,223 (−7.4%) |
 
-Replacing the 1.133B full-rank teacher cross-attention with 793.50M low-rank `CrossX1`
-+ shared `CrossX1Cond` saves ~0.68 GB of BF16 weights and shrinks the attention
-projection from `3072×3072` to `3072→922→3072`, yielding both lower VRAM and faster
-sampling.
+The 1.138 GB sampling-VRAM reduction comes from replacing the 1.133B full-rank
+teacher cross-attention with 793.50M low-rank `CrossX1` + shared `CrossX1Cond`
+(BF16 weights alone save ~0.68 GB). Sampling is also ~23% faster because the
+low-rank cross-attention projects `3072→922→3072` instead of full `3072×3072`.
 
-## V1.0 Flash parameter breakdown
+## Model identity & ComfyUI detection
+
+The authoritative identity is **`PyraGate-Sakiko-V1.0-Flash`**
+(`total_params = 4,219,023,246`), declared in `code/assemble_flash.py` and stamped
+into the backbone checkpoint metadata. ComfyUI's `model_detection` still reports
+`WAN22_T2V` with `ffn_dim = 14336` from the retained probe key
+`blocks.0.ffn.0.weight` — this is a skeleton detection constant only, **not** our
+FFN width (real BDLR-SXPL width = 12800). `assemble_flash.verify()` hard-asserts
+the skeleton, the absence of teacher cross-attention keys, and the Flash metadata
+before loading.
+
+## Parameter breakdown
 
 | Component | Layers | Parameters |
 |---|---:|---:|
@@ -65,47 +85,18 @@ sampling.
 | FAGCC shared CrossX1Cond (incl. gate) | shared | 393,217 |
 | DTCWT6Guide | 3 (L13–15) | 1,336,533 |
 | **Total (backbone)** | | **4,219,023,246** |
+| *LiveLight E1b lighting adapter (pass-through module, not counted in backbone)* | *6 (L0–L5)* | *98,304* |
 
-*Plus LiveLight E1b (98,304 params), a pass-through lighting adapter not counted in
-the backbone parameter account (same convention as Preview mini's LiveLight).*
+> Note: exact assembled parameter count is verified at load time by
+> `assemble_flash.count_params()` against `TOTAL_PARAMS`; `weights_manifest.json`
+> lists exact byte sizes and SHA-256 checksums of every released tensor.
 
-## Model identity & ComfyUI detection
-
-The authoritative identity for V1.0 Flash is **`PyraGate-Sakiko-V1.0-Flash`**
-(`total_params = 4,219,023,246`), declared in `code/assemble_flash.py` and stamped
-in the backbone metadata. Because the DiT outer shell is protocol-compatible with
-Wan2.2-T2V-5B, ComfyUI's `model_detection` reports `WAN22_T2V` and infers
-`ffn_dim = 14336` from the retained probe key `blocks.0.ffn.0.weight`. **That 14336
-is a skeleton detection constant only** — the real BDLR-SXPL FFN width is **12800**.
-`assemble_flash.verify()` hard-asserts the skeleton, the absence of teacher
-cross-attention keys, and the Flash identity before loading.
-
-## Core modules
-
-- **FAGCC** (`cross_x1.py`, `cross_x1_cond.py`): 30 tuned `CrossX1` low-rank
-  cross-attention modules (r=922) + shared `CrossX1Cond` condition-aware projection
-  (rank=64, gate=0.1); replaces all 30 teacher cross-attention layers.
-- **ASP-X²** (`asp_x2.py`): Jacobian-basis-initialized low-rank structured attention
-  (r-ratio 0.30/0.45/0.60) on 27 self-attention layers.
-- **SXPL** (`sxpl_core.py`, `true_sxpl_core_native.py`): structured propagation FFN
-  (SpatialRipple + FunctionalRipple + active CrossDomainCoupling + StateUpdate),
-  BDLR-compressed, 30 layers, core width 12800.
-- **DTCWT6Guide** (`dtcwt6_guide.py`): six-orientation high-frequency guidance (L13–15).
-- **LiveLight E1b** (`livelight_e1b_adapter.py`): 8D analytic-lighting-coefficient
-  bounded basis (98,304 params), calibrated on FAGCC under CFG=6.0 dual-branch
-  sampling; neutral light = bitwise pass-through; positive gain at strength 0.10
-  (brightness ±0.018, R/B separation 0.104, direction 0.047, no extra overexposure).
-- **8-bit attention** / **optimized RoPE**: SageAttention ROCm (INT8 QK + FP16 PV),
-  bf16 `comfy_kitchen.apply_rope1` + cross-attn K/V step caching.
-- **Solvers**: RPU-Solver-X2 (E4_fast, default) / Euler / UniPC 2M / Flow-WLS /
-  Self-Refining / FlowMo / SADrift; first-frame-anchored I2V, RefGAP online.
-
-## Assembly & usage (V1.0 Flash)
+## Assembly & usage
 
 ```bash
 pip install -q huggingface_hub torch safetensors
 huggingface-cli download yanfei0725/PyraGate-VLM-Project-Sakiko \
-    --repo-type model --revision v1.0-Flash --local-dir ./pyragate-flash
+    --repo-type model --revision v1.1 --local-dir ./pyragate-flash
 python code/assemble_flash.py --weights ./pyragate-flash/weights --json
 ```
 
@@ -113,10 +104,10 @@ python code/assemble_flash.py --weights ./pyragate-flash/weights --json
 from assemble_flash import assemble, DEFAULT_LIGHT
 mp, ident = assemble("./pyragate-flash/weights", device="cuda",
                      light=DEFAULT_LIGHT, strength=0.10)
-# Neutral light (default) = bitwise pass-through; to enable lighting control:
+# Neutral light (default) = bitwise pass-through; set a non-neutral light to enable:
 # mp, ident = assemble(..., light=(0.0, 0.0, 0.5, 1.5, 1.0, 1.0, 1.0))
 ```
 
-For the earlier 4.5581B build, see `docs/ARCHITECTURE.md` (V1.0 Preview mini section)
-and the `V1.0-Preview-mini` release. **License**: MITNC-1.1 (MIT + No Capture License,
-Source-Available, not OSI Open Source) — see `LICENSE`.
+See `docs/WEIGHTS.md`, `docs/ARCHITECTURE.md`, and `docs/COMPARISON_VS_WAN22.md`
+for details. **License**: MITNC-1.1 (MIT + No Capture License, Source-Available,
+not OSI Open Source) — see `LICENSE`.

@@ -33,6 +33,9 @@ ap.add_argument("--prompt", default=None, help="提示词文本 (public 且无 c
 ap.add_argument("--seed", type=int, default=UE.SEED)
 ap.add_argument("--steps", type=int, default=UE.STEPS)
 ap.add_argument("--ref-image", default=None, help="参考图路径：.npy[33,H,W,3] 或 .png/.jpg (默认按 prompt_idx 取)")
+ap.add_argument("--ref-images", default=None, help="V1.1/P1 多参考 JSON 文件 (list[dict]: path/role/identity_id/region)；默认 None 走单参考逐位等价路径")
+ap.add_argument("--identity-phase", default=None, help="V1.1/P2 PoCo 身份侧信息 JSON ({identity_id: phase})；默认 None 关闭 R_id 逐位等价")
+ap.add_argument("--layer-coeff", default=None, help="V1.1/P3 Vera 30 层系数 JSON (长度 30)；默认 None 全 0 逐位等价")
 ap.add_argument("--ref-frame", type=int, default=16, help="参考图来自 .npy 时取哪一帧")
 ap.add_argument("--pure-t2v", action="store_true", help="一键关闭全部叠加，逐位对齐冻结基线 4.5581B (maxdiff=0.0)")
 ap.add_argument("--no-i2v", action="store_true", help="关闭首帧锚定 I2V")
@@ -48,7 +51,7 @@ ap.add_argument("--gamma-edit", type=float, default=0.6)
 ap.add_argument("--gamma-keep", type=float, default=0.8)
 ap.add_argument("--online-region", default="all_edit", choices=["all_edit", "mass_split"])
 ap.add_argument("--online-scale", type=float, default=1.0)
-ap.add_argument("--tedio", action="store_true", default=True, help="默认启用：TeDiO 时序对角带平滑")
+ap.add_argument("--tedio", action="store_true", default=False, help="显式 opt-in：TeDiO 时序对角带平滑（默认关闭）")
 ap.add_argument("--tedio-start", type=int, default=9)
 ap.add_argument("--tedio-eta", type=float, default=0.005)
 ap.add_argument("--mist-ia", type=float, default=0.0, help="MIST 思想 IA 去线性漂移强度 (0=关)")
@@ -156,13 +159,25 @@ t0 = time.time()
 _eng = a.engine
 if _eng == "auto":
     _wd = a.weights_dir or os.environ.get("PYRA_WEIGHTS_DIR") or str(Path(__file__).resolve().parent.parent / "weights")
-    _eng = "public" if (Path(_wd) / "PyraGate-Sakiko-V1.0-Preview-mini.safetensors").exists() else "internal"
+    # V1.0.3 P0：auto 同时识别 Flash (4.2190B) 与 Preview mini (4.5581B) 权重，
+    # 统一走公开装配入口；此前只看 Preview 文件名，Flash 权重会被误判成 internal。
+    _fl = None
+    try:
+        import public_runtime as _PR
+        _fl = _PR.detect_flavor(_wd)
+    except Exception:
+        _fl = None
+    if _fl is None and (Path(_wd) / "PyraGate-Sakiko-V1.0-Preview-mini.safetensors").exists():
+        _fl = "preview"
+    _eng = "public" if _fl else "internal"
+    print(f"[sample] auto engine -> {_eng} (flavor={_fl}, weights={_wd})", flush=True)
 if _eng == "public":
     import public_runtime as PR
     E = PR.build_engine(prompt_idx=a.prompt_idx, prompt=a.prompt, weights_dir=a.weights_dir,
                         vae_ckpt=a.vae_ckpt, text_enc=a.text_encoder,
-                        cond_cache=a.cond_cache, steps=a.steps)
-    print(f"[sample] engine=public weights={E['ident']['weights_dir']} "
+                        cond_cache=a.cond_cache, steps=a.steps,
+                        need_vae=bool(ref_image) or bool(a.ref_images))
+    print(f"[sample] engine=public flavor={E.get('flavor')} weights={E['ident']['weights_dir']} "
           f"params={E['ident'].get('assembled_params')} livelight={E['ident'].get('livelight')}", flush=True)
 else:
     E = UE.build_engine(a.prompt_idx)
@@ -174,9 +189,16 @@ lat_init = None; dmask = None; sampler = E["samp"]
 ref_lat = None; restore = lambda: None; rg_state = {}; tedio_logs = []
 sage_restore = lambda: None; sage_state = {}
 if a.sage_attn:
-    # 安装顺序：Sage 核在最底层，RefGAP/TeDiO 在其之上 patch，restore 时逐层回退
-    sage_restore, sage_state = UE.apply_sage_attn(E)
-    print(f"[sample] SageAttention-ROCm installed on {sage_state['n_layers']} self-attn layers", flush=True)
+    # Flash 装配入口已自带 Sage（assemble_flash.sage_attn_fusion），避免重复安装
+    _installed = (E.get("ident", {}) or {}).get("sage_attn", {}) or {}
+    if _installed.get("enabled"):
+        sage_state = dict(_installed)
+        print(f"[sample] SageAttention-ROCm already installed by assemble "
+              f"({sage_state.get('n_layers')} self-attn layers, strided={sage_state.get('strided')})", flush=True)
+    else:
+        # 安装顺序：Sage 核在最底层，RefGAP/TeDiO 在其之上 patch，restore 时逐层回退
+        sage_restore, sage_state = UE.apply_sage_attn(E)
+        print(f"[sample] SageAttention-ROCm installed on {sage_state['n_layers']} self-attn layers", flush=True)
 
 if ref_image:
     p = Path(ref_image)
@@ -188,6 +210,42 @@ if ref_image:
     ref_lat = UE.encode_ref_image(E, img)
     lat_init, dmask = UE.i2v_init(E, ref_lat)
     print("[sample] ref image loaded:", tuple(ref_lat.shape), flush=True)
+
+# V1.1 P1/P2/P3：多参考输入与侧信息（全部 opt-in，默认逐位等价 v1.0.4）
+if a.ref_images or a.identity_phase or a.layer_coeff:
+    import json as _json
+    import multi_ref as _MR
+    if a.ref_images:
+        _spec = _json.load(open(a.ref_images, encoding="utf-8"))
+        _pack = _MR.MultiRefPack.from_json(_spec)
+        _MR.encode_multi_ref(E, _pack, ref_frame=a.ref_frame)
+        _MR.encode_ref_tokens(E, _pack)
+        # 首张 person 参考沿用首帧锚定路径；其余参考进入 pack 供 P2/P3 消费（不改 30 层主干）
+        if lat_init is None:
+            _p0 = _pack.by_role("person")[:1]
+            if _p0 and _p0[0].latent is not None:
+                lat_init, dmask = UE.i2v_init(E, _p0[0].latent)
+        print(f"[sample] P1 MultiRefPack: {len(_pack.refs)} refs, roles="
+              f"{ {r: len(_pack.by_role(r)) for r in _MR.VALID_ROLES} }, "
+              f"identities={_pack.identity_ids}", flush=True)
+    if a.identity_phase:
+        _MR.set_identity_phase(_json.load(open(a.identity_phase, encoding="utf-8")))
+        print("[sample] P2 PoCo identity side-info enabled", flush=True)
+    if a.layer_coeff:
+        _MR.set_layer_coeff(_json.load(open(a.layer_coeff, encoding="utf-8")))
+        print("[sample] P3 Vera layer-routing coeff enabled", flush=True)
+
+# 采样阶段不使用 VAE（正式解码由独立进程 fast_vae_decode.py 完成）。
+# 将 VAE 移出 GPU，释放约 1.31 GiB 常驻显存（单步峰值 12.321→11.227 GiB，lat_std 逐位不变）。
+if E.get("vae") is None:
+    print("[sample] VAE 未加载（纯 T2V，need_vae=False），跳过 offload", flush=True)
+elif os.environ.get("PYRAGATE_VAE_OFFLOAD", "1").strip().lower() not in ("0", "false", "no", "off"):
+    try:
+        E["vae"].first_stage_model.to("cpu")
+        torch.cuda.empty_cache()
+        print("[sample] VAE offloaded to CPU for sampling (frees ~1.31 GiB GPU)", flush=True)
+    except Exception as _exc:
+        print("[sample] VAE offload skipped:", _exc, flush=True)
 
 if use_refgap_online:
     restore, rg_state = UE.apply_refgap_online(
@@ -363,7 +421,7 @@ meta = {
                "online": use_refgap_online, "gamma_edit": a.gamma_edit, "gamma_keep": a.gamma_keep,
                "region": a.online_region, "scale": a.online_scale,
                "n_layers": len(rg_state.get("mass", {})),
-               "mass_mean": round(float(np.mean(list(rg_state["mass"].values()))), 5) if rg_state.get("mass") else None,
+               "mass_mean": round(float(np.mean([float(v) for v in rg_state["mass"].values()])), 5) if rg_state.get("mass") else None,
                "b_log_head": rg_state.get("b_log", [])[:6]},
     "tedio": bool(use_tedio), "tedio_n": len(tedio_logs),
     "self_refining": {"enabled": bool(a.self_refining), "steps": a.sr_steps, "K": a.sr_k,

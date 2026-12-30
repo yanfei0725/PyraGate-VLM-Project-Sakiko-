@@ -68,14 +68,29 @@ def _load_cond(prompt_idx, prompt, text_enc, cond_cache):
     return cond, empty
 
 
+def detect_flavor(weights_dir: str | None) -> str | None:
+    """按权重文件判定装配分支：flash (4.2190B) / preview (4.5581B) / None。"""
+    if not weights_dir:
+        return None
+    wd = Path(weights_dir)
+    if (wd / "PyraGate-Sakiko-V1.0-Flash.safetensors").exists():
+        return "flash"
+    if (wd / "PyraGate-Sakiko-V1.0-Preview-mini.safetensors").exists():
+        return "preview"
+    return None
+
+
 def build_engine(prompt_idx: int = 0, prompt: str | None = None,
                  weights_dir: str | None = None, vae_ckpt: str | None = None,
                  text_enc: str | None = None, cond_cache: str | None = None,
                  device: str | torch.device = DEV, dtype=None,
-                 steps: int = STEPS):
-    """用发布权重装配推理引擎（公开路径）。"""
-    import assemble_pyragate as AP
+                 steps: int = STEPS, need_vae: bool = True):
+    """用发布权重装配推理引擎（公开路径）。
 
+    V1.0.3：按权重目录自动区分 Flash（assemble_flash）与 Preview（assemble_pyragate），
+    避免 Flash 权重被送进旧 Preview 装配路径。need_vae=False 时跳过 VAE 加载（纯 T2V 采样
+    不需要 VAE，解码由独立进程完成）。
+    """
     weights_dir = weights_dir or default_weights_dir()
     if not weights_dir:
         raise RuntimeError("未找到发布权重目录：请设置 PYRA_WEIGHTS_DIR 或 --weights-dir")
@@ -85,28 +100,43 @@ def build_engine(prompt_idx: int = 0, prompt: str | None = None,
     dtype = dtype or DT
     dev = torch.device(device) if isinstance(device, str) else device
 
-    mp, ident = AP.assemble(weights_dir, device=str(dev), dtype=dtype)
+    flavor = detect_flavor(weights_dir)
+    if flavor == "flash":
+        import assemble_flash as AF
+        mp, ident = AF.assemble(weights_dir, device=str(dev), dtype=dtype)
+        asp_plan = AF.ASP_PLAN
+    else:
+        import assemble_pyragate as AP
+        mp, ident = AP.assemble(weights_dir, device=str(dev), dtype=dtype)
+        asp_plan = AP.ASP_PLAN
+    ident["flavor"] = flavor or "preview"
+    ident["weights_dir"] = weights_dir
     mods = dict(mp.model.named_modules())
     pref = "diffusion_model."
-    asp_attn = {li: mods[f"{pref}blocks.{li}"].self_attn for li in AP.ASP_PLAN}
+    asp_attn = {li: mods[f"{pref}blocks.{li}"].self_attn for li in asp_plan}
 
     cond, empty = _load_cond(prompt_idx, prompt, text_enc, cond_cache)
     cond = _to_dev(cond, dev)
     empty = _to_dev(empty, dev)
 
-    if not vae_ckpt:
-        raise RuntimeError("需要 --vae-ckpt（Wan2.2 兼容 VAE safetensors）或 PYRA_VAE_CKPT")
-    sd_v, md_v = comfy.utils.load_torch_file(vae_ckpt, return_metadata=True)
-    vae = comfy.sd.VAE(sd=sd_v, metadata=md_v)
-    vae.first_stage_model = vae.first_stage_model.to(dev, dtype=dtype).eval()
-    del sd_v, md_v
-    torch.cuda.empty_cache()
+    vae = None
+    if need_vae:
+        if not vae_ckpt:
+            raise RuntimeError("需要 --vae-ckpt（Wan2.2 兼容 VAE safetensors）或 PYRA_VAE_CKPT")
+        sd_v, md_v = comfy.utils.load_torch_file(vae_ckpt, return_metadata=True)
+        vae = comfy.sd.VAE(sd=sd_v, metadata=md_v)
+        vae.first_stage_model = vae.first_stage_model.to(dev, dtype=dtype).eval()
+        del sd_v, md_v
+        torch.cuda.empty_cache()
+    else:
+        print("[runtime] need_vae=False：跳过 VAE 加载（纯 T2V 采样不用 VAE）", flush=True)
 
     ks = comfy.samplers.KSampler(mp, steps=steps, device=str(dev),
                                  sampler="euler", scheduler="simple", denoise=1.0)
     samp = comfy.samplers.KSAMPLER(comfy.samplers.k_diffusion_sampling.sample_euler)
     return dict(mp=mp, vae=vae, cond=cond, empty=empty, asp_attn=asp_attn,
-                ks=ks, samp=samp, mods=mods, pref=pref, ident=ident, engine="public")
+                ks=ks, samp=samp, mods=mods, pref=pref, ident=ident, engine="public",
+                flavor=flavor or "preview")
 
 
 def _to_dev(o, dev):

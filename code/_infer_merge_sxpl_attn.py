@@ -59,12 +59,20 @@ class SXPLCoreAdapter(torch.nn.Module):
 
     def forward(self, x, *args, **kwargs):
         # 与 _infer_combo.py 同口径: FFN 槽返回残差 delta, 由块加残差 x + delta
-        y = self._core(x, grid=self.grid) - x
+        y = self._core(x, grid=self.grid)
+        if y is x:
+            y = torch.zeros_like(x)
+        else:
+            y.sub_(x)
         if self.guide is not None:
             self.guide.float()
             with torch.autocast(device_type="cuda", enabled=False):
-                delta, g = self.guide(y.float())
-            y = y + (g.to(y.dtype) * delta.to(y.dtype))
+                if (hasattr(self.guide, "add_residual_inplace")
+                        and os.environ.get("PYRAGATE_DTCWT6_FAST", "1") != "0"):
+                    self.guide.add_residual_inplace(y, grid=getattr(self, 'grid', None))
+                else:
+                    delta, g = self.guide(y.float())
+                    y.add_(g.to(y.dtype) * delta.to(y.dtype))
         return y
 
 

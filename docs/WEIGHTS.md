@@ -6,7 +6,7 @@ See `weights_manifest.json` for exact byte sizes and SHA-256 checksums.
 
 | File | Description | Approx size |
 |---|---|---:|
-| `PyraGate-Sakiko-V1.0-Flash.safetensors` | pruned BF16 DiT skeleton: non-FFN/non-self-attn body + retained L22–24 self-attn + `blocks.0.ffn.0.weight` detection probe; **teacher cross-attn removed** (136 live keys) | 0.496 GB |
+| `PyraGate-Sakiko-V1.0-Flash.safetensors` | pruned BF16 DiT skeleton: non-FFN/non-self-attn body + retained L22–24 self-attn + minimal `blocks.0.ffn.0.weight` detection probe (84 MiB N7 min, expanded in memory at assembly); **teacher cross-attn removed** (136 live keys) | 0.408 GB |
 | `cross_x1/L{xx}.pt` | 30 FAGCC `CrossX1` low-rank cross-attention modules (r=922, BF16) | 1.587 GB |
 | `cross_x1_cond_shared.pt` | shared `CrossX1Cond` condition-aware projection (rank=64, gate=0.1) | 1.5 MB |
 | `livelight_e1b_facco.pt` | LiveLight E1b lighting adapter (98,304 params, FAGCC-calibrated) | 0.2 MB |
@@ -14,6 +14,8 @@ See `weights_manifest.json` for exact byte sizes and SHA-256 checksums.
 | `ffn_bdlr/L{xx}.pt` | 30 BDLR-compressed SXPL FFN modules (BF16, width=12800) | 4.9 GB |
 | `dtcwt6_guide.pt` | DTCWT6Guide for L13/14/15 | 5.1 MB |
 | `rational.pt` | Chebyshev-rational parameters | 6 KB |
+| `modguid_P.pt` | Modulation Guidance `TextModProj` (2,883,584 params, default on, injected into AdaLN via pooled text) | 11.5 MB |
+| `ab_physical.pt` | A(STGM)+B(LMR) physical residual layers (59,335,152 params, opt-in `PYRAGATE_AB=1`) | 118.7 MB |
 
 **Difference vs V1.0 Preview mini**: the 1,133,015,040 teacher cross-attention weights
 are removed from the backbone and replaced by `cross_x1/` (793,497,600 params) + a

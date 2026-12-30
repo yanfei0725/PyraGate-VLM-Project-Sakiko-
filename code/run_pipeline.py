@@ -69,7 +69,7 @@ def main():
     ap.add_argument("--gamma-keep", type=float, default=0.8)
     ap.add_argument("--online-region", default="all_edit", choices=["all_edit", "mass_split"])
     ap.add_argument("--online-scale", type=float, default=1.0)
-    ap.add_argument("--tedio", action="store_true", default=True)
+    ap.add_argument("--tedio", action="store_true", default=False, help="显式 opt-in：Euler 模式启用 TeDiO（默认关闭，保持纯原生对照）")
     ap.add_argument("--mist-ia", type=float, default=0.0)
     ap.add_argument("--mist-st", type=float, default=0.0)
     ap.add_argument("--mist-scope", default="channel", choices=["channel", "global"])

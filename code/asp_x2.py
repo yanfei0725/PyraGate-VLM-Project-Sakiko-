@@ -252,11 +252,13 @@ class StructuredOutputProjection(nn.Module):
         return self.d + 2 * self.d * self.r_o + self.d
 
     def forward(self, y):
+        # V1.0.3：原地累加，避免 3 份完整 [B,N,D] 中间结果（H*g / +lowrank / +y*d_o），
+        # 加法顺序与原实现一致（H*g -> +lowrank -> +y*d_o），逐位等价。
         H = fwht_headwise(y, self.num_heads, self.head_dim)
-        o = H * self.g.to(y.dtype)
-        o = o + (y @ self.Vo.to(y.dtype)) @ self.Uo.to(y.dtype)
-        o = o + y * self.d_o.to(y.dtype)
-        return o
+        H.mul_(self.g.to(y.dtype))
+        H.add_((y @ self.Vo.to(y.dtype)) @ self.Uo.to(y.dtype))
+        H.add_(y * self.d_o.to(y.dtype))
+        return H
 
     def from_teacher(self, t_attn, Y, lam=1e-4):
         """XSP 输出重构热启动。"""
@@ -606,13 +608,44 @@ class ASPX2Attention(nn.Module):
         out = torch.matmul(attn.to(vh.dtype), vh)
         return out.permute(0, 2, 1, 3).reshape(b, s, nh * hd)
 
+    @staticmethod
+    def _apply_id_rot(x4, phase):
+        """V1.1/P2 PoCo 身份侧信息旋转 R_id：在 3D RoPE 之后逐 token 叠加身份相位。
+
+        x4: [b,s,n,d]; phase: [b,s] 弧度（同身份同相位 -> 注意力按身份关系匹配）。
+        块对角 2×2 旋转，零可训练参数；phase 全 0 时 R_id=I（逐位等价）。
+        """
+        if phase is None:
+            return x4
+        b, s, n, d = x4.shape
+        ph = phase.to(x4.device, x4.dtype).view(b, s, 1, 1)
+        idx = torch.arange(0, d, 2, device=x4.device, dtype=torch.float32)
+        inv = 1.0 / (2.0 ** (idx * 2.0 / max(d, 2)))   # 成对频率，类 RoPE
+        ang = (ph.float() * inv.view(1, 1, 1, -1))
+        c = torch.cos(ang).to(x4.dtype); sn = torch.sin(ang).to(x4.dtype)
+        even = x4[..., 0::2]; odd = x4[..., 1::2]
+        rot = torch.stack([even * c - odd * sn, even * sn + odd * c], dim=-1).reshape(b, s, n, d)
+        return rot
+
     def _qkv_full(self, x, freqs):
         """从全量 x 计算 q/k/v/z (含 norm/RoPE/head_interaction), 供全量与子采样前向共用。"""
         b, s = x.shape[:2]
         n, d = self.num_heads, self.head_dim
         q, k, v, z = self.qkv(x)
-        q = _apply_rope1(self.norm_q(q).view(b, s, n, d), freqs).reshape(b, s, n * d)
-        k = _apply_rope1(self.norm_k(k).view(b, s, n, d), freqs).reshape(b, s, n * d)
+        q4 = _apply_rope1(self.norm_q(q).view(b, s, n, d), freqs)
+        k4 = _apply_rope1(self.norm_k(k).view(b, s, n, d), freqs)
+        # V1.1/P2：身份侧旋转（默认 SIDE.id_phase_tensor=None -> 逐位等价）
+        try:
+            import multi_ref as _MR
+            idp = _MR.SIDE.id_phase_tensor if _MR.SIDE.enabled else None
+        except Exception:
+            idp = None
+        if idp is not None:
+            ph = idp if idp.shape[:2] == (b, s) else idp[:b, :s]
+            q4 = self._apply_id_rot(q4, ph)
+            k4 = self._apply_id_rot(k4, ph)
+        q = q4.reshape(b, s, n * d)
+        k = k4.reshape(b, s, n * d)
         v = v.view(b, s, n, d)
         if self.head_interaction and self.hi is not None:
             v = self.hi(v)
@@ -620,6 +653,10 @@ class ASPX2Attention(nn.Module):
 
     def forward(self, x, freqs, transformer_options={}):
         q, k, v, z = self._qkv_full(x, freqs)
+        # dynamic_slots=False 时 self.slots 为 None，z 不再被使用：提前释放
+        # [B,N,r] 共享子空间激活，不等到 attention/proj 结束。
+        if self.slots is None:
+            z = None
         y = self._attn_core(q, k, v)  # [B,S,d]
         o = self.proj(y)
         if self.slots is not None:

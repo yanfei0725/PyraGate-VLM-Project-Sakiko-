@@ -247,12 +247,17 @@ class CrossDomainCoupling(nn.Module):
         ms = 1.0 + g * gs * torch.tanh(self.s_from_f(p_f))
         mf = 1.0 + g * gf * torch.tanh(self.f_from_s(p_s))
         ps, pf = p_s * ms, p_f * mf
-        # Telemetry：RMS 放大比 ρ_s / ρ_f，防耦合失控
-        eps = 1e-6
-        rho_s = (ps.float().square().mean().sqrt() / (p_s.float().square().mean().sqrt() + eps)).item()
-        rho_f = (pf.float().square().mean().sqrt() / (p_f.float().square().mean().sqrt() + eps)).item()
-        return ps, pf, {"rho_s": rho_s, "rho_f": rho_f,
-                        "gamma_s": float(gs.item()), "gamma_f": float(gf.item()),
+        # Telemetry：RMS 放大比 ρ_s / ρ_f，防耦合失控。
+        # .item() 触发 GPU->CPU 同步（CFG 双分支 30 层 ~240 次/步）；推理期跳过。
+        if self.training and getattr(self, "collect_telemetry", True):
+            eps = 1e-6
+            rho_s = (ps.float().square().mean().sqrt() / (p_s.float().square().mean().sqrt() + eps)).item()
+            rho_f = (pf.float().square().mean().sqrt() / (p_f.float().square().mean().sqrt() + eps)).item()
+            return ps, pf, {"rho_s": rho_s, "rho_f": rho_f,
+                            "gamma_s": float(gs.item()), "gamma_f": float(gf.item()),
+                            "coupling_warmup": g}
+        return ps, pf, {"rho_s": 1.0, "rho_f": 1.0,
+                        "gamma_s": 0.0, "gamma_f": 0.0,
                         "coupling_warmup": g}
 
 
@@ -336,7 +341,12 @@ class SXPLCore(nn.Module):
         ps, pf, tel = self.coupling(p_s, p_f, step=step)
         # 供 ACT 抗塌缩 loss（VICReg / SIGReg / 正交）读取双域投影，
         # 保留计算图（shadow 反传只更新 SXPL/ACT 自己的参数）。
-        self.last_p_s, self.last_p_f = ps, pf
+        # 推理(eval)期无需这些完整 [B,N,D] 投影缓存；解除引用避免逐层显存留存。
+        if self.training and getattr(self, "capture_projections", True):
+            self.last_p_s, self.last_p_f = ps, pf
+        else:
+            self.last_p_s = None
+            self.last_p_f = None
         p_sxpl = ps + pf
         self.telemetry = {"rho_s": tel["rho_s"], "rho_f": tel["rho_f"],
                           "coupling_warmup": tel.get("coupling_warmup", 1.0),
