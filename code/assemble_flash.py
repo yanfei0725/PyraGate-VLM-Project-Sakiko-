@@ -14,7 +14,7 @@
     mp, ident = assemble("../weights", device="cuda", light=DEFAULT_LIGHT)
 """
 from __future__ import annotations
-import os, re, json
+import os, re, json, importlib, sys
 from pathlib import Path
 
 MODEL_ID = "PyraGate-Sakiko-V1.0-Flash"
@@ -46,7 +46,7 @@ PYRAGATE_SPEC = {
     "uam_fused": "FusedAdaLN Triton kernel taking over AdaLN modulate + UAM 2.0 (opt-in, PYRAGATE_UAM_FUSED=1)",
     "ab_physical": "A(STGM)@block12 + B(LMR)@block16 zero-init physical residual layers (opt-in, PYRAGATE_AB=1)",
     "ab_physical_params": 59335152,
-    "release_version": "v1.1.0",
+    "release_version": "v1.1.1-flash",
 }
 BACKBONE_FILE = f"{MODEL_ID}.safetensors"
 ASP_PLAN = list(range(0, 22)) + list(range(25, 30))
@@ -393,6 +393,28 @@ def assemble(weights_dir: str | Path, device: str = "cuda", dtype=None,
 
     apply_all(mp.model)
     ident["fagcc"] = _apply_fagcc(mods, pref, wdir, device, dtype)
+
+    # SNAO Runtime Patch：P1 RoPE 频率缓存 / P2 文本 embedding 身份缓存 / P3 CrossX1 多槽 KV LRU
+    # 严格逐位等价、免训练；均由环境变量控制，可单独关闭。
+    try:
+        import snao_runtime_cache as SNAO
+        ident["snao"] = SNAO.install_all(importlib.import_module("cross_x1_cond"))
+        SNAO.install_text_cache_instances(mp)
+    except Exception as e:  # noqa: BLE001
+        ident["snao"] = {"enabled": False, "error": f"{type(e).__name__}: {e}"}
+
+    # V1.1.1-flash：C++/HIP 整条 AdaLN 调制路径（opt-in: PYRAGATE_ADALN_HIP=1）。
+    # 3 个原生 HIP kernel 接管 LayerNorm+scale/shift+UAM Δ+residual gate，
+    # 零额外全尺寸临时张量；默认关闭时与 v1.1.0 逐位等价。
+    try:
+        from pathlib import Path as _P
+        _cpp = str(_P(__file__).resolve().parent / "cpp_adaln")
+        if _cpp not in sys.path:
+            sys.path.insert(0, _cpp)
+        import adaln_hip_install as AHI
+        _hip, ident["adaln_hip"] = AHI.install_default(mp.model.diffusion_model, device=device)
+    except Exception as e:  # noqa: BLE001
+        ident["adaln_hip"] = {"installed": False, "error": f"{type(e).__name__}: {e}"}
 
     import livelight_e1b_adapter as LLB
     ll_restore, ll_state = LLB.apply_livelight_e1b(

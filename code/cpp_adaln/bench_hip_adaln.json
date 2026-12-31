@@ -1,0 +1,50 @@
+{
+  "base": {
+    "sec_median": 11.36,
+    "sec_all": [
+      11.34,
+      11.36,
+      11.39
+    ],
+    "peak_GiB": 8.34,
+    "peak_all": [
+      8.34,
+      8.34,
+      8.34
+    ]
+  },
+  "hip_e0": {
+    "sec_median": 11.43,
+    "sec_all": [
+      11.42,
+      11.43,
+      11.44
+    ],
+    "peak_GiB": 8.34,
+    "peak_all": [
+      8.34,
+      8.34,
+      8.34
+    ]
+  },
+  "hip_e0_diff": {
+    "max": 5.773021,
+    "rms": 0.108087,
+    "bitwise": false
+  },
+  "hip_nonzero": {
+    "sec_median": 11.24,
+    "sec_all": [
+      11.22,
+      11.24,
+      11.25
+    ],
+    "peak_GiB": 8.34,
+    "peak_all": [
+      8.34,
+      8.34,
+      8.34
+    ]
+  },
+  "hip_nonzero_delta_vs_base": 1.779613
+}

@@ -22,7 +22,7 @@
   PYRAGATE_NATIVE_CHUNK=N   分块 token 数（默认 16384）
   PYRAGATE_NATIVE_CLENSHAW=0 关闭 Clenshaw/Horner，用原显式 T0..T5（仅作 A/B 对照）
 """
-import os
+import os, sys
 import torch
 import torch.nn.functional as F
 
@@ -183,7 +183,19 @@ def install_native_fusion(rat, chunk=None, clenshaw=None):
     import sxpl_core as SC
     chunk = int(chunk or os.environ.get("PYRAGATE_NATIVE_CHUNK", "16384"))
     clenshaw = (os.environ.get("PYRAGATE_NATIVE_CLENSHAW", "1") != "0") if clenshaw is None else bool(clenshaw)
-    act = NativeRationalActivator(rat, clenshaw=clenshaw) if _HAS_TRITON else None
+    _hip_on = os.environ.get("PYRAGATE_SXPL_HIP", "0").strip().lower() in ("1", "true", "yes")
+    if _hip_on:
+        # 原生 HIP/C++ 后端：逐位等价 Triton 版，unroll-4 实测更快
+        from pathlib import Path as _P
+        _here = _P(__file__).resolve().parent / "cpp_adaln"
+        _cpp = str(_here if _here.is_dir()
+                   else (_P(__file__).resolve().parents[2] / "_doc_in" / "nura_audit" / "cpp_adaln"))
+        if _cpp not in sys.path:
+            sys.path.insert(0, _cpp)
+        import sxpl_rational_hip as _SH
+        act = _SH.HipRationalActivator(rat, clenshaw=clenshaw)
+    else:
+        act = NativeRationalActivator(rat, clenshaw=clenshaw) if _HAS_TRITON else None
     orig = SC.FunctionalRipple.forward
 
     def fr_native(self, x, cond=None, query_idx=None, kv_idx=None):
@@ -257,4 +269,4 @@ def install_native_fusion(rat, chunk=None, clenshaw=None):
 
     SC.SXPLCore.forward = core_native
     return {"chunk": chunk, "clenshaw": clenshaw, "triton": _HAS_TRITON,
-            "couple_chunk": True}
+            "hip": _hip_on, "couple_chunk": True}

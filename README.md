@@ -1,8 +1,15 @@
-# PyraGate-Sakiko V1.0 Flash (Release v1.1.0)
+# PyraGate-Sakiko V1.0 Flash (Release v1.1.1-flash)
 
 A **4.2191B** structured-extensible propagation video diffusion model — the Flash
 variant of PyraGate-Sakiko that completes the cross-attention replacement (FAGCC)
 and adds a FAGCC-calibrated lighting-control adapter (LiveLight E1b).
+
+> **v1.1.1-flash** adds zero-weight-change runtime/operator patches: **SNAO V1.0.5**
+> RoPE/text/KV caches, **C++/HIP AdaLN modulation path** (`PYRAGATE_ADALN_HIP=1`,
+> −1.06% time / +0MiB with non-zero UAM Δ), **C++/HIP SXPL ChebRational**
+> (`PYRAGATE_SXPL_HIP=1`, bitwise-equal, +10% kernel), FusedAdaLN/UAM clean
+> accounting and E1 training fixes. Default forward remains bitwise-compatible
+> with v1.1.0. See [`docs/RELEASE_NOTES_V1_1_1_FLASH.md`](docs/RELEASE_NOTES_V1_1_1_FLASH.md).
 
 > **v1.1.0** adds opt-in **A/B dual physical layers** (59,335,152 params,
 > `weights/ab_physical.pt`), **FusedAdaLN / UAM-AdaLN 2.0** (Triton-fused AdaLN takeover),
@@ -96,7 +103,7 @@ before loading.
 ```bash
 pip install -q huggingface_hub torch safetensors
 huggingface-cli download yanfei0725/PyraGate-VLM-Project-Sakiko \
-    --repo-type model --revision v1.1 --local-dir ./pyragate-flash
+    --repo-type model --revision v1.1.1-flash --local-dir ./pyragate-flash
 python code/assemble_flash.py --weights ./pyragate-flash/weights --json
 ```
 

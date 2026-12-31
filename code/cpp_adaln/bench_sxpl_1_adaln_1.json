@@ -1,0 +1,18 @@
+{
+  "sxpl_hip": "1",
+  "adaln_hip": "1",
+  "run": {
+    "sec_median": 11.41,
+    "sec_all": [
+      11.38,
+      11.41,
+      11.43
+    ],
+    "peak_GiB": 8.34
+  },
+  "vs_triton": {
+    "max": 5.773021,
+    "rms": 0.108087,
+    "bitwise": false
+  }
+}

@@ -1,0 +1,23 @@
+{
+ "tag": "FULL_s2",
+ "steps": 12,
+ "seed": 1234,
+ "slots": 1,
+ "load_s": 21.1,
+ "sample_s": 12.13,
+ "peak_GiB": 14.216,
+ "stats": {
+  "rope_cache_hit": 23,
+  "rope_cache_miss": 1,
+  "text_cache_hit": 22,
+  "text_cache_miss": 2,
+  "cross_kv_hit": 660,
+  "cross_kv_miss": 60,
+  "installed": {
+   "rope_cache": true,
+   "cross_kv_lru": 2,
+   "text_cache": 1
+  }
+ },
+ "latent": "snao_ablation\\FULL_s2_latent.pt"
+}

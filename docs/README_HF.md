@@ -21,21 +21,27 @@ tags:
 pipeline_tag: text-to-video
 ---
 
-# PyraGate-Sakiko V1.0 Flash — Release v1.1.0
+# PyraGate-Sakiko V1.0 Flash — Release v1.1.1-flash
 
-> **Current weights — ready to use (当前权重，可直接使用)** · **Revision `v1.1`**
+> **Current weights — ready to use (当前权重，可直接使用)** · **Revision `v1.1.1-flash`**
 >
 > `PyraGate-Sakiko-V1.0-Flash` (BF16, **4,219,023,246** backbone params / **4,217,517,936** active)
 > are published in
-> [`weights/`](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.1/weights)
+> [`weights/`](https://huggingface.co/yanfei0725/PyraGate-VLM-Project-Sakiko/tree/v1.1.1-flash/weights)
 > of this revision and can be downloaded and assembled directly — no training required:
 >
 > ```bash
 > pip install -q huggingface_hub
 > huggingface-cli download yanfei0725/PyraGate-VLM-Project-Sakiko \
->     --repo-type model --revision v1.1 --local-dir ./pyragate-flash
+>     --repo-type model --revision v1.1.1-flash --local-dir ./pyragate-flash
 > python code/assemble_flash.py --weights ./pyragate-flash/weights
 > ```
+>
+> **v1.1.1-flash**: zero weight changes; default forward bitwise-compatible with v1.1.0.
+> Adds SNAO V1.0.5 runtime caches, C++/HIP AdaLN modulation path (`PYRAGATE_ADALN_HIP=1`,
+> −1.06% time / +0MiB with non-zero UAM Δ), C++/HIP SXPL ChebRational
+> (`PYRAGATE_SXPL_HIP=1`, bitwise-equal, +10% kernel), and UAM/FusedAdaLN clean accounting
+> + E1 training fixes. Details: [`docs/RELEASE_NOTES_V1_1_1_FLASH.md`](docs/RELEASE_NOTES_V1_1_1_FLASH.md).
 >
 > **v1.1.0 additions**: opt-in A/B dual physical layers (`PYRAGATE_AB=1`, `weights/ab_physical.pt`,
 > 59.3M params), opt-in FusedAdaLN Triton takeover (`PYRAGATE_UAM_FUSED=1`) / UAM-AdaLN 2.0

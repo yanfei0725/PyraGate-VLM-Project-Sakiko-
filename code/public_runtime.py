@@ -41,6 +41,20 @@ def default_weights_dir() -> str | None:
     return str(cand) if cand.is_dir() else None
 
 
+_CLIP_CACHE = {}  # 同一 text_enc 只加载一次 UMT5-XXL，供多条件编码复用
+
+
+def _get_clip(text_enc):
+    key = os.path.abspath(text_enc)
+    if key not in _CLIP_CACHE:
+        emb_dir = os.path.join(os.environ.get("COMFY_DIR", ""), "models", "embeddings")
+        _CLIP_CACHE[key] = comfy.sd.load_clip(
+            ckpt_paths=[text_enc], embedding_directory=emb_dir,
+            clip_type=comfy.sd.CLIPType.WAN,
+            model_options={"load_device": DEV, "offload_device": DEV})
+    return _CLIP_CACHE[key]
+
+
 def _load_cond(prompt_idx, prompt, text_enc, cond_cache):
     """返回 (cond, empty)。优先用预计算缓存；否则用 UMT5-XXL 现算。"""
     if cond_cache:
@@ -56,15 +70,9 @@ def _load_cond(prompt_idx, prompt, text_enc, cond_cache):
         raise RuntimeError("需要 --text-encoder（UMT5-XXL safetensors）或 --cond-cache 目录")
     if prompt is None:
         raise RuntimeError("需要 --prompt 文本（无 cond cache 时）")
-    emb_dir = os.path.join(os.environ.get("COMFY_DIR", ""), "models", "embeddings")
-    clip = comfy.sd.load_clip(
-        ckpt_paths=[text_enc], embedding_directory=emb_dir,
-        clip_type=comfy.sd.CLIPType.WAN,
-        model_options={"load_device": DEV, "offload_device": DEV})
+    clip = _get_clip(text_enc)
     cond = clip.encode_from_tokens_scheduled(clip.tokenize(prompt), show_pbar=False)
     empty = clip.encode_from_tokens_scheduled(clip.tokenize(""), show_pbar=False)
-    del clip
-    torch.cuda.empty_cache()
     return cond, empty
 
 

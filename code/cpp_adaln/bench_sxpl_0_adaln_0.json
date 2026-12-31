@@ -1,0 +1,13 @@
+{
+  "sxpl_hip": "0",
+  "adaln_hip": "0",
+  "run": {
+    "sec_median": 11.33,
+    "sec_all": [
+      11.33,
+      11.33,
+      11.35
+    ],
+    "peak_GiB": 8.34
+  }
+}

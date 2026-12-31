@@ -1,0 +1,21 @@
+{
+ "tag": "cache",
+ "steps": 12,
+ "seed": 1234,
+ "slots": 2,
+ "load_s": 22.4,
+ "stats": {
+  "rope_cache_hit": 23,
+  "rope_cache_miss": 1,
+  "text_cache_hit": 22,
+  "text_cache_miss": 2,
+  "cross_kv_hit": 660,
+  "cross_kv_miss": 60,
+  "installed": {
+   "rope_cache": true,
+   "cross_kv_lru": 2,
+   "text_cache": 1
+  }
+ },
+ "latent": "snao_verify\\cache_latent.pt"
+}

@@ -1,0 +1,17 @@
+{
+ "tag": "base",
+ "steps": 12,
+ "seed": 1234,
+ "slots": 1,
+ "load_s": 21.1,
+ "stats": {
+  "rope_cache_hit": 0,
+  "rope_cache_miss": 0,
+  "text_cache_hit": 0,
+  "text_cache_miss": 0,
+  "cross_kv_hit": 0,
+  "cross_kv_miss": 0,
+  "installed": {}
+ },
+ "latent": "snao_verify\\base_latent.pt"
+}
